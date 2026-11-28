@@ -18,6 +18,9 @@ public sealed record ProfileRow(string Name, string DisplayName, string CountTex
 /// </summary>
 public partial class ProfileManagerWindow : Window
 {
+    /// <summary>多个段名之间的顿号。写成转义，源码里不留中文字面量。</summary>
+    private const string SectionSeparator = "\u3001";
+
     private readonly Func<IReadOnlyList<string>> _collectSelection;
 
     /// <summary>用户点了某行的「载入」后带回的优化项 id；null 表示本次没有载入动作。</summary>
@@ -48,8 +51,20 @@ public partial class ProfileManagerWindow : Window
         var profiles = ProfileStore.Load();
         EmptyHint.Visibility = profiles.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         ProfileList.ItemsSource = profiles
-            .Select(p => new ProfileRow(p.Name, p.Name, Str.T("Str.ProfileItemsCount", p.Ids.Count)))
+            .Select(p => new ProfileRow(p.Name, p.Name, Describe(p)))
             .ToList();
+    }
+
+    /// <summary>一行里说清这条方案都存了什么：优化项数 + 系统设置段。</summary>
+    private static string Describe(OptProfile profile)
+    {
+        var parts = new List<string>(2);
+        if (profile.Ids.Count > 0)
+            parts.Add(Str.T("Str.ProfileItemsCount", profile.Ids.Count));
+        var sections = profile.Extras?.SectionLabels() ?? [];
+        if (sections.Count > 0)
+            parts.Add(string.Join(SectionSeparator, sections));
+        return parts.Count == 0 ? Str.T("Str.ProfileBroken", profile.Name) : string.Join(" · ", parts);
     }
 
     private void ProfileNameBox_KeyDown(object sender, KeyEventArgs e)
@@ -70,7 +85,15 @@ public partial class ProfileManagerWindow : Window
             return;
         }
         var ids = _collectSelection().ToList();
-        if (ids.Count == 0)
+        var extras = IncludeSystemCheck.IsChecked == true ? ProfileCapture.Capture(AppState.GamePath) : null;
+        if (extras is not null && extras.IsEmpty)
+            extras = null;
+        if (IncludeSystemCheck.IsChecked == true && extras is null && ids.Count > 0)
+        {
+            // 勾了却什么都没抓到：说清这次只存了哪部分，别让用户以为声音和显卡也进了方案。
+            DialogService.Info(Str.T("Str.Profiles"), Str.T("Str.ProfileSystemEmpty"));
+        }
+        if (ids.Count == 0 && extras is null)
         {
             DialogService.Warning(Str.T("Str.Profiles"), Str.T("Str.NoItemsSelected"));
             return;
@@ -81,7 +104,7 @@ public partial class ProfileManagerWindow : Window
             && !DialogService.Confirm(Str.T("Str.Profiles"), Str.T("Str.ProfileOverwriteConfirm", name), danger: true))
             return;
         profiles.RemoveAll(p => p.Name == name);
-        profiles.Add(new OptProfile(name, ids));
+        profiles.Add(new OptProfile(name, ids, extras));
         if (!ProfileStore.TrySave(profiles, out var error))
         {
             DialogService.Warning(Str.T("Str.Profiles"), Str.T("Str.ProfileSaveFailed", error ?? ""));
@@ -96,9 +119,26 @@ public partial class ProfileManagerWindow : Window
         if ((sender as FrameworkElement)?.Tag is not ProfileRow row)
             return;
         var hit = ProfileStore.Load().FirstOrDefault(p => p.Name == row.Name);
-        if (hit is null || hit.Ids is null || hit.Ids.Count == 0)
+        if (hit is null || (hit.Ids.Count == 0 && (hit.Extras is null || hit.Extras.IsEmpty)))
         {
             DialogService.Warning(Str.T("Str.Profiles"), Str.T("Str.ProfileBroken", row.Name));
+            RefreshList();
+            return;
+        }
+        if (hit.Extras is { IsEmpty: false } extras)
+        {
+            // 系统段有副作用（会切分辨率、改显卡配置），先讲清要动什么再执行。
+            var labels = string.Join(SectionSeparator, extras.SectionLabels());
+            if (DialogService.Confirm(Str.T("Str.Profiles"), Str.T("Str.ProfileApplySystemConfirm", labels), danger: true))
+            {
+                var steps = ProfileApply.Run(extras, AppState.GamePath);
+                var detail = string.Join("\n", steps.Select(s => (s.Ok ? "✓ " : "· ") + s.Message));
+                DialogService.Info(Str.T("Str.Profiles"),
+                    Str.T("Str.ProfileApplySystemDone") + "\n\n" + detail);
+            }
+        }
+        if (hit.Ids.Count == 0)
+        {
             RefreshList();
             return;
         }
@@ -194,3 +234,4 @@ public partial class ProfileManagerWindow : Window
         if (e.LeftButton == MouseButtonState.Pressed) DragMove();
     }
 }
+

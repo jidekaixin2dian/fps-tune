@@ -75,7 +75,8 @@
                     Margin="0,16,0,0">
                 <StackPanel>
                     <TextBlock Text="{DynamicResource Str.ProfileSaveCurrent}"
-                               Style="{StaticResource MutedTextStyle}"/>
+                               Style="{StaticResource MutedTextStyle}"
+                               Margin="0,0,0,6"/>
                     <Grid Margin="0,8,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
@@ -94,6 +95,16 @@
                                 Margin="10,0,0,0"
                                 Click="Save_Click"/>
                     </Grid>
+                    <CheckBox x:Name="IncludeSystemCheck"
+                              Content="{DynamicResource Str.ProfileIncludeSystem}"
+                              IsChecked="True"
+                              FontSize="12.5"
+                              Foreground="{DynamicResource TextSecondaryBrush}"
+                              Margin="0,10,0,0"/>
+                    <TextBlock Text="{DynamicResource Str.ProfileIncludeSystemHint}"
+                               Style="{StaticResource MutedTextStyle}"
+                               TextWrapping="Wrap"
+                               Margin="22,4,0,0"/>
                 </StackPanel>
             </Border>
 
@@ -129,6 +140,7 @@
                                             <TextBlock Text="{Binding CountText}"
                                                        Foreground="{DynamicResource TextMutedBrush}"
                                                        FontSize="13"
+                                                       TextWrapping="Wrap"
                                                        Margin="0,2,0,0"/>
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">

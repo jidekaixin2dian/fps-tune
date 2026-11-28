@@ -282,14 +282,17 @@ public static class StateStore
 }
 
 
-public sealed record OptProfile(string Name, IReadOnlyList<string> Ids);
+public sealed record OptProfile(string Name, IReadOnlyList<string> Ids, ProfileExtras? Extras = null);
 
 /// <summary>优化页"配置方案"的本地持久化（%LOCALAPPDATA%\FpsTune\profiles.json）。</summary>
 public static class ProfileStore
 {
     internal static void ValidateImport(OptProfile? profile)
     {
-        if (profile is null || string.IsNullOrWhiteSpace(profile.Name) || profile.Ids is null || profile.Ids.Count == 0)
+        // 只存系统设置、没勾任何优化项的方案也是合法方案（用户就想整段恢复声音/显卡/分辨率）。
+        var onlySystem = profile is { Ids.Count: 0, Extras.IsEmpty: false };
+        if (profile is null || string.IsNullOrWhiteSpace(profile.Name) || profile.Ids is null
+            || (profile.Ids.Count == 0 && !onlySystem))
             throw new InvalidOperationException("方案必须包含名称和优化项列表。");
         var known = FpsTune.Wpf.Core.OptimizationCatalog.ItemOrder.ToHashSet(StringComparer.Ordinal);
         if (profile.Ids.Any(id => string.IsNullOrWhiteSpace(id) || !known.Contains(id)))
