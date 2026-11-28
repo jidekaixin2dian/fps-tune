@@ -46,6 +46,36 @@
    </WrapPanel>
    <TextBlock Text="{DynamicResource Str.EqFollowHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,0"/>
   </StackPanel></Border>
+  <!-- 先给「不知道怎么调十段」的人一条通路：三个旋钮换一条曲线，生成后照样能手改。 -->
+  <Border Style="{StaticResource CardStyle}" Margin="0,16,0,0"><StackPanel>
+   <TextBlock Text="{DynamicResource Str.GameAudioTitle}" Style="{StaticResource CardTitleStyle}"/>
+   <TextBlock Text="{DynamicResource Str.GameAudioIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,16"/>
+   <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" MinWidth="96"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto" MinWidth="48"/></Grid.ColumnDefinitions>
+    <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+    <TextBlock Grid.Row="0" Grid.Column="0" Text="{DynamicResource Str.GameAudioWind}" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/>
+    <Slider x:Name="WindSlider" Grid.Row="0" Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" ValueChanged="GameAudio_Changed" Margin="8,0,8,0" AutomationProperties.Name="{DynamicResource Str.GameAudioWind}"/>
+    <TextBlock x:Name="WindValueText" Grid.Row="0" Grid.Column="2" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" HorizontalAlignment="Right"/>
+    <TextBlock Grid.Row="1" Grid.Column="0" Text="{DynamicResource Str.GameAudioFootstep}" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center" Margin="0,10,0,0"/>
+    <Slider x:Name="StepSlider" Grid.Row="1" Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" ValueChanged="GameAudio_Changed" Margin="8,10,8,0" AutomationProperties.Name="{DynamicResource Str.GameAudioFootstep}"/>
+    <TextBlock x:Name="StepValueText" Grid.Row="1" Grid.Column="2" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,10,0,0"/>
+    <TextBlock Grid.Row="2" Grid.Column="0" Text="{DynamicResource Str.GameAudioTamer}" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center" Margin="0,10,0,0"/>
+    <Slider x:Name="TamerSlider" Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" ValueChanged="GameAudio_Changed" Margin="8,10,8,0" AutomationProperties.Name="{DynamicResource Str.GameAudioTamer}"/>
+    <TextBlock x:Name="TamerValueText" Grid.Row="2" Grid.Column="2" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,10,0,0"/>
+   </Grid>
+   <Border Background="{DynamicResource SurfaceBrush}" CornerRadius="8" Padding="10,8" Margin="0,16,0,0">
+    <Canvas x:Name="ResponseCanvas" Height="64" ClipToBounds="True" SizeChanged="ResponseCanvas_SizeChanged">
+     <Line x:Name="ResponseBaseline" Stroke="{DynamicResource AccentBrush}" Opacity="0.3" StrokeThickness="1" StrokeDashArray="3 3"/>
+     <Polyline x:Name="ResponseLine" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" StrokeLineJoin="Round"/>
+    </Canvas>
+   </Border>
+   <TextBlock x:Name="GameAudioSummaryText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,0"/>
+   <TextBlock Text="{DynamicResource Str.GameAudioHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+   <WrapPanel Margin="0,14,0,0">
+    <Button x:Name="GameAudioGenerateButton" Content="{DynamicResource Str.GameAudioGenerate}" Style="{StaticResource SecondaryButtonStyle}" Click="GameAudioGenerate_Click" Margin="0,0,8,0"/>
+    <Button x:Name="GameAudioResetButton" Content="{DynamicResource Str.GameAudioReset}" Style="{StaticResource SecondaryButtonStyle}" Click="GameAudioReset_Click"/>
+   </WrapPanel>
+  </StackPanel></Border>
   <Border Style="{StaticResource CardStyle}" Margin="0,16,0,0"><StackPanel>
    <TextBlock Text="{DynamicResource Str.EqBands}" Style="{StaticResource CardTitleStyle}"/>
    <ComboBox x:Name="EqualizerPresetCombo" Style="{StaticResource SelectComboBoxStyle}" SelectionChanged="Preset_Changed" AutomationProperties.Name="{DynamicResource Str.EqPreset}" Margin="0,12,0,10"/>

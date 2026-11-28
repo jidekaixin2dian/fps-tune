@@ -24,6 +24,8 @@ public sealed class AppSettings
     public double WallpaperOpacity { get; set; } = 0.18;
     public GamePreparationOptions Preparation { get; set; } = new();
     public EqualizerSettings? EqualizerDraft { get; set; }
+    /// <summary>「游戏听声」三个旋钮的上次取值；只用于回填滑块，曲线本身仍以 <see cref="EqualizerDraft"/> 为准。</summary>
+    public GameAudioTuning? GameAudioTuningDraft { get; set; }
     public MemoryAutoCleanupOptions MemoryAutoCleanup { get; set; } = new();
     public List<string> MemoryBackgroundApps { get; set; } = [];
     public bool AutoRecordEnabled { get; set; }

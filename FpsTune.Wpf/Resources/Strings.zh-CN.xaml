@@ -1344,6 +1344,17 @@
     <s:String x:Key="Str.EqDeviceSetup">配置输出设备</s:String>
     <s:String x:Key="Str.EqRefresh">刷新设备</s:String>
     <s:String x:Key="Str.EqOutput">均衡器输出设备</s:String>
+    <s:String x:Key="Str.GameAudioTitle">游戏听声</s:String>
+    <s:String x:Key="Str.GameAudioIntro">三个旋钮换一条曲线：风噪抵消压掉低频轰鸣，脚步增强抬起摩擦声，防炸耳给枪声和爆炸留出余量。生成后仍是普通的十段曲线，可以继续手动微调。</s:String>
+    <s:String x:Key="Str.GameAudioWind">风噪抵消</s:String>
+    <s:String x:Key="Str.GameAudioFootstep">脚步增强</s:String>
+    <s:String x:Key="Str.GameAudioTamer">防炸耳</s:String>
+    <s:String x:Key="Str.GameAudioSummary">低频衰减 {0:0.#} dB · 4 kHz 提升 {1:0.#} dB · 额外前级 {2:0.#} dB</s:String>
+    <s:String x:Key="Str.GameAudioHint">风噪是按 31.5–250 Hz 判断的，风声突变时要几秒重新适应；防炸耳拉得越高，枪声爆炸越柔、脚步也越沉。</s:String>
+    <s:String x:Key="Str.GameAudioGenerate">生成曲线</s:String>
+    <s:String x:Key="Str.GameAudioReset">恢复推荐曲线</s:String>
+    <s:String x:Key="Str.GameAudioGenerated">已生成十段曲线，点“应用到输出设备”才会写入系统。</s:String>
+    <s:String x:Key="Str.GameAudioResetDone">已恢复推荐曲线，点“应用到输出设备”才会写入系统。</s:String>
     <s:String x:Key="Str.EqBands">10 段均衡</s:String>
     <s:String x:Key="Str.EqPreset">音效预设</s:String>
     <s:String x:Key="Str.EqPreampLabel">前级增益 / dB</s:String>

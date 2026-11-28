@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using FpsTune.Wpf.Services;
 
@@ -14,7 +15,7 @@ public partial class AudioEqualizerPanel : UserControl
     // 默认输出由系统策略决定，注册表里没有「谁是默认」的标记，只能按固定节流问一次系统。
     private readonly DispatcherTimer _deviceWatch = new() { Interval = TimeSpan.FromMilliseconds(AudioEqualizerService.PollIntervalMs) };
     private EqualizerEngine? _engine;
-    private bool _busy, _syncing, _bandsLoaded, _watching;
+    private bool _busy, _syncing, _bandsLoaded, _watching, _loadedTuning;
     private bool _reconcileOutput;
     private static readonly (string Name, double[] Gains)[] Presets = [
         (Str.T("Str.EqFlat"), new double[10]), (Str.T("Str.EqFootsteps"), [-4,-3,-2,0,1,2,3,3,1,0]),
@@ -45,6 +46,7 @@ public partial class AudioEqualizerPanel : UserControl
             panel.Children.Add(title); panel.Children.Add(slider); panel.Children.Add(value); BandsGrid.Children.Add(panel); _bands.Add(slider);
         }
         EqualizerPresetCombo.ItemsSource = Presets.Select(p => p.Name); EqualizerPresetCombo.SelectedIndex = 0;
+        UpdateGameAudioPreview();
         _deviceWatch.Tick += async (_, _) => await WatchDefaultOutputAsync();
         // 只有这一页真的在屏幕上时才轮询默认输出，切走就停，避免后台一直问系统。
         Unloaded += (_, _) => _deviceWatch.Stop();
@@ -65,6 +67,82 @@ public partial class AudioEqualizerPanel : UserControl
         UpdateHeadroom();
     }
     private void Preamp_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateHeadroom();
+
+    /// <summary>当前三个旋钮的取值。设置文件里存的就是它，用来下次回填。</summary>
+    private GameAudioTuning ReadTuning()
+        => new(WindSlider.Value, StepSlider.Value, TamerSlider.Value);
+
+    private void GameAudio_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateGameAudioPreview();
+
+    private void ResponseCanvas_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateGameAudioPreview();
+
+    /// <summary>
+    /// 把旋钮值算成曲线画出来。这里**只预览、不写盘**——真正落到十段滑块是「生成曲线」按钮的事，
+    /// 免得用户随手拖一下就把手上调好的曲线覆盖掉。
+    /// </summary>
+    private void UpdateGameAudioPreview()
+    {
+        if (ResponseLine is null || WindValueText is null) return;
+        var tuning = ReadTuning();
+        var result = GameAudioProfile.Compute(tuning);
+
+        WindValueText.Text = tuning.WindNoise.ToString("0") + "%";
+        StepValueText.Text = tuning.Footstep.ToString("0") + "%";
+        TamerValueText.Text = tuning.ExplosionTamer.ToString("0") + "%";
+        GameAudioSummaryText.Text = Str.T("Str.GameAudioSummary",
+            result.WindCut, result.FootstepBoost, result.TamerHeadroom);
+
+        var width = ResponseCanvas.ActualWidth;
+        var height = ResponseCanvas.ActualHeight;
+        // 还没布局出来的时候 ActualWidth/Height 都是 0，画不出东西；等 SizeChanged 再来一次。
+        if (width < 2 || height < 2) return;
+
+        var points = new PointCollection(result.Gains.Length);
+        for (var i = 0; i < result.Gains.Length; i++)
+        {
+            // 纵轴固定 -12..+12 dB：换任何曲线都在同一个刻度上，才看得出强弱变化。
+            var x = width * i / (result.Gains.Length - 1);
+            var y = (12 - result.Gains[i]) / 24 * height;
+            points.Add(new Point(x, y));
+        }
+        ResponseLine.Points = points;
+
+        // 0 dB 参考线，让人一眼看出哪几段是往下压的。
+        var zero = height / 2;
+        ResponseBaseline.X1 = 0; ResponseBaseline.X2 = width;
+        ResponseBaseline.Y1 = zero; ResponseBaseline.Y2 = zero;
+    }
+
+    /// <summary>把算出来的曲线写进十段滑块（不起应用，仍要用户点「应用」才写系统）。</summary>
+    private void PushCurve(GameAudioResult result)
+    {
+        _syncing = true;
+        try
+        {
+            for (var i = 0; i < _bands.Count; i++) _bands[i].Value = result.Gains[i];
+            PreampSlider.Value = result.Preamp;
+            EqualizerPresetCombo.SelectedIndex = -1;
+        }
+        finally { _syncing = false; }
+        UpdateHeadroom();
+        UpdateGameAudioPreview();
+    }
+
+    private void GameAudioGenerate_Click(object sender, RoutedEventArgs e)
+    {
+        PushCurve(GameAudioProfile.Compute(ReadTuning()));
+        EqStatus.Text = Str.T("Str.GameAudioGenerated");
+    }
+
+    private void GameAudioReset_Click(object sender, RoutedEventArgs e)
+    {
+        // 恢复推荐 = 三个旋钮回零 + 曲线回到推荐起点，两个动作一起做才不会留下「旋钮 60% 但曲线是默认」的错位。
+        _syncing = true;
+        try { WindSlider.Value = 0; StepSlider.Value = 0; TamerSlider.Value = 0; }
+        finally { _syncing = false; }
+        PushCurve(GameAudioProfile.Compute(GameAudioTuning.Off));
+        EqStatus.Text = Str.T("Str.GameAudioResetDone");
+    }
     private void UpdateHeadroom()
     {
         if (PreampText is null || _bands.Count != 10) return;
@@ -94,6 +172,15 @@ public partial class AudioEqualizerPanel : UserControl
                 finally { _syncing = false; }
                 _bandsLoaded = true;
             }
+            if (!_loadedTuning)
+            {
+                var tuning = (SettingsService.Current.GameAudioTuningDraft ?? GameAudioTuning.Off).Normalized();
+                _syncing = true;
+                try { WindSlider.Value = tuning.WindNoise; StepSlider.Value = tuning.Footstep; TamerSlider.Value = tuning.ExplosionTamer; }
+                finally { _syncing = false; }
+                _loadedTuning = true;
+            }
+            UpdateGameAudioPreview();
             await UpdateOutputStateAsync();
             // 没有引擎就说没有，不拿「首次使用」含糊过去，更不假装写成功。
             EngineStatus.Text = _engine is null
@@ -176,9 +263,11 @@ public partial class AudioEqualizerPanel : UserControl
     private void Save_Click(object sender, RoutedEventArgs e)
     {
         var previous = SettingsService.Current.EqualizerDraft;
+        var previousTuning = SettingsService.Current.GameAudioTuningDraft;
+        // 曲线和三个旋钮是同一次「保存方案」的两半：只存一半会导致下次打开时旋钮显示 0% 但曲线是听声曲线。
         var result = SettingBinder.Persist(
-            () => SettingsService.Current.EqualizerDraft = ReadSettings(),
-            () => SettingsService.Current.EqualizerDraft = previous);
+            () => { SettingsService.Current.EqualizerDraft = ReadSettings(); SettingsService.Current.GameAudioTuningDraft = ReadTuning(); },
+            () => { SettingsService.Current.EqualizerDraft = previous; SettingsService.Current.GameAudioTuningDraft = previousTuning; });
         EqStatus.Text = result.Message(Str.T("Str.EqSaved"));
     }
     private async void Apply_Click(object sender, RoutedEventArgs e)
@@ -194,6 +283,7 @@ public partial class AudioEqualizerPanel : UserControl
             {
                 SettingsService.Current.AudioFollowDefaultOutput = follow;
                 SettingsService.Current.EqualizerDraft = settings;
+                SettingsService.Current.GameAudioTuningDraft = ReadTuning();
                 SettingsService.Save(SettingsService.Current);
             });
         }
