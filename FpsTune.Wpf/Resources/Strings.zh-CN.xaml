@@ -640,6 +640,35 @@
     <s:String x:Key="Str.ProfileImportFailed">导入失败：{0}</s:String>
     <s:String x:Key="Str.ProfileFileFilter">FPS 帧律方案 (*.fpsprofile.json)|*.fpsprofile.json</s:String>
     <s:String x:Key="Str.ProfileImportFilter">FPS 帧律方案 (*.fpsprofile.json)|*.fpsprofile.json|所有文件 (*.*)|*.*</s:String>
+    <!-- 方案里的系统设置段（见 ProfileExtras）：段标签 + 逐段应用结果 -->
+    <s:String x:Key="Str.ProfileSectionAudio">声音</s:String>
+    <s:String x:Key="Str.ProfileSectionPower">电源方案</s:String>
+    <s:String x:Key="Str.ProfileSectionDisplay">分辨率</s:String>
+    <s:String x:Key="Str.ProfileSectionNvidia">显卡配置</s:String>
+    <s:String x:Key="Str.ProfileSectionFullscreen">全屏模式优化</s:String>
+    <s:String x:Key="Str.ProfileSectionFilter">滤镜方案</s:String>
+    <s:String x:Key="Str.ProfileApplyAudioOk">声音已写回输出设备</s:String>
+    <s:String x:Key="Str.ProfileApplyAudioFailed">声音没写进去：{0}</s:String>
+    <s:String x:Key="Str.ProfileApplyPowerOk">电源方案已切回</s:String>
+    <s:String x:Key="Str.ProfileApplyPowerFailed">电源方案切换失败：{0}</s:String>
+    <s:String x:Key="Str.ProfileApplyDisplayOk">分辨率已切到 {0} × {1} · {2} Hz</s:String>
+    <s:String x:Key="Str.ProfileApplyDisplayFailed">分辨率没切成功：{0}</s:String>
+    <s:String x:Key="Str.ProfileApplyNvidiaOk">显卡配置已恢复 {0} 项</s:String>
+    <s:String x:Key="Str.ProfileApplyNvidiaPartial">显卡配置恢复 {0} 项，{1} 项驱动不支持</s:String>
+    <s:String x:Key="Str.ProfileApplyNvidiaFailed">显卡配置恢复失败：{0}</s:String>
+    <s:String x:Key="Str.ProfileApplyNvidiaNoGame">这条方案的显卡配置属于 {0}，当前选中的游戏不同，已跳过</s:String>
+    <s:String x:Key="Str.ProfileApplyFilterOk">滤镜方案「{0}」已套用：{1}</s:String>
+    <s:String x:Key="Str.ProfileApplyFilterFailed">滤镜方案没套上：{0}</s:String>
+    <s:String x:Key="Str.ProfileApplyFilterMissing">方案里那条滤镜已经被删了</s:String>
+    <!-- 保存/载入方案时的系统设置开关与结果 -->
+    <s:String x:Key="Str.ProfileIncludeSystem">同时保存系统设置</s:String>
+    <s:String x:Key="Str.ProfileApplyFullscreenOk">全屏模式优化已按方案设好</s:String>
+    <s:String x:Key="Str.ProfileApplyFullscreenOff">全屏模式优化已按方案关掉</s:String>
+    <s:String x:Key="Str.ProfileApplyFullscreenFailed">全屏模式优化没恢复：{0}</s:String>
+    <s:String x:Key="Str.ProfileIncludeSystemHint">声音、电源方案、显卡配置、分辨率、全屏模式优化、滤镜方案会一起存进这条方案，载入时可一并恢复。</s:String>
+    <s:String x:Key="Str.ProfileSystemEmpty">这次没读到可保存的系统设置，只存了勾选的优化项。声音、电源、显卡、分辨率都要先有实际配置才会被存下。</s:String>
+    <s:String x:Key="Str.ProfileApplySystemConfirm">这条方案还存了 {0}，现在一起恢复？（会切换分辨率、改写显卡配置与电源方案）</s:String>
+    <s:String x:Key="Str.ProfileApplySystemDone">系统设置已按方案恢复：</s:String>
 
     <!-- 备份页：文件状态列表（P2-11） -->
     <s:String x:Key="Str.BackupFilesCard">备份文件</s:String>
@@ -706,12 +735,12 @@
     <s:String x:Key="Str.SessionFps">帧率</s:String>
     <s:String x:Key="Str.FpsUnavailableShort">FPS 未记录：{0}</s:String>
     <s:String x:Key="Str.FpsDetail">平均 {0} FPS · 1% low {1} · p99 {2} ms · 卡顿 {3} 次 · {4} 帧</s:String>
-    <s:String x:Key="Str.FpsReasonNoPresentMon">未找到 PresentMon（安装官方 PresentMon 后可记录帧率）</s:String>
-    <s:String x:Key="Str.FpsReasonNoGameProcess">开始记录时未检测到游戏进程</s:String>
-    <s:String x:Key="Str.FpsReasonIncompatible">此版本 PresentMon 无法持续记录帧率。</s:String>
-    <s:String x:Key="Str.FpsReasonNoPermission">PresentMon 采集需要管理员权限。</s:String>
-    <s:String x:Key="Str.FpsReasonEventsLost">PresentMon 报告图形事件丢失，未取得有效帧率。</s:String>
-    <s:String x:Key="Str.FpsReasonParseFailed">PresentMon 采样解析失败</s:String>
+    <s:String x:Key="Str.FpsReasonNoPresentMon">内置采样器没读到帧：可安装官方 PresentMon 后再试，或用管理员身份运行</s:String>
+    <s:String x:Key="Str.FpsReasonNoGameProcess">开始记录时没找到游戏进程：先把游戏开到要测的画面，再点开始</s:String>
+    <s:String x:Key="Str.FpsReasonIncompatible">采样器版本对不上：装最新官方 PresentMon 后重开记录</s:String>
+    <s:String x:Key="Str.FpsReasonNoPermission">读帧需要管理员权限：右键以管理员身份运行后重试</s:String>
+    <s:String x:Key="Str.FpsReasonEventsLost">图形事件被系统拦下了：远程桌面或反作弊会这样，换本机直连显示器再试</s:String>
+    <s:String x:Key="Str.FpsReasonParseFailed">采样数据解析失败：重开记录；仍失败就换官方 PresentMon</s:String>
     <s:String x:Key="Str.FpsReasonLimit">FPS 采集达到容量上限，未生成不完整统计；硬件指标继续记录</s:String>
     <s:String x:Key="Str.SessionSaving">正在结束采集并保存会话，请稍候…</s:String>
     <s:String x:Key="Str.SessionSaveFailed">保存会话失败</s:String>
@@ -1798,7 +1827,7 @@
     <s:String x:Key="Str.WindowedGamesApplied">已开启窗口化游戏优化（对之后启动的游戏生效）</s:String>
     <s:String x:Key="Str.WindowedGamesReadbackMismatch">窗口化游戏优化写入后读回不一致，已保留还原备份。</s:String>
     <s:String x:Key="Str.TimerBoostTitle">游戏高精度计时器</s:String>
-    <s:String x:Key="Str.TimerBoostDesc">游戏库中的游戏运行时，向系统请求 0.5 毫秒计时精度，游戏退出后自动撤销。实际收益因 Windows 版本与游戏引擎而异，可用性能会话 A/B 对比。</s:String>
+    <s:String x:Key="Str.TimerBoostDesc">游戏库中的游戏运行时，向系统请求 0.5 毫秒计时精度，游戏退出后自动撤销。收益因 Windows 版本与游戏引擎而异，用性能会话对照前后即可看出。</s:String>
     <s:String x:Key="Str.TimerBoostToggle">游戏运行时保持 0.5 毫秒计时精度</s:String>
     <s:String x:Key="Str.TimerSaveFailed">保存失败：{0}</s:String>
     <s:String x:Key="Str.TimerStatusUnavailable">暂时无法读取计时器状态。</s:String>
@@ -1806,6 +1835,18 @@
     <s:String x:Key="Str.TimerCurrentMs">当前 {0:0.###} 毫秒</s:String>
     <s:String x:Key="Str.TimerStatusActive">游戏运行中：{0} · {1}</s:String>
     <s:String x:Key="Str.TimerStatusStandby">待机：未检测到游戏运行 · {0}</s:String>
+    <!-- 计时器状态两层显示：主句说状态，次句说数值与下一步（见 TimerReadoutText） -->
+    <s:String x:Key="Str.TimerStateOff">已关闭</s:String>
+    <s:String x:Key="Str.TimerStateIdle">待机中</s:String>
+    <s:String x:Key="Str.TimerStateActive">生效中</s:String>
+    <s:String x:Key="Str.TimerStateActiveNamed">生效中 · {0}</s:String>
+    <s:String x:Key="Str.TimerStateUnknown">读不到状态</s:String>
+    <s:String x:Key="Str.TimerDetailOff">打开后，游戏一启动就自动要求 0.5 毫秒精度，退出即还原</s:String>
+    <s:String x:Key="Str.TimerDetailRunning">当前 {0}，系统默认约 {1:0.#} 毫秒</s:String>
+    <s:String x:Key="Str.TimerDetailIdle">未检测到游戏运行 · 当前 {0}，系统默认约 {1:0.#} 毫秒</s:String>
+    <s:String x:Key="Str.TimerDetailUnknown">系统接口没回应，稍后自动重试</s:String>
+    <s:String x:Key="Str.TimerMsValue">{0:0.###} 毫秒</s:String>
+    <s:String x:Key="Str.TimerMsUnknown">精度未知</s:String>
     <s:String x:Key="Str.TimerReasonDisabled">开关已关闭</s:String>
     <s:String x:Key="Str.TimerReasonNoGame">游戏库为空</s:String>
     <s:String x:Key="Str.TimerReasonGameClosed">游戏已退出</s:String>
@@ -2905,6 +2946,13 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.ComparisonVerdictKeep">值得保留</s:String>
     <s:String x:Key="Str.ComparisonVerdictRollback">建议回滚</s:String>
     <s:String x:Key="Str.ComparisonVerdictInsufficient">证据不足</s:String>
+    <!-- 对照结论卡与悬浮窗共用的判定句（GainVerdict.ReasonKey 直接取这些键）。 -->
+    <s:String x:Key="Str.GainVerdictKeep">值得保留：平均帧提升，1% 低帧也一起变好</s:String>
+    <s:String x:Key="Str.GainVerdictTradeoff">不建议保留：平均帧有提升，但 1% 低帧变差，手感会更抖</s:String>
+    <s:String x:Key="Str.GainVerdictHarmful">建议回滚：平均帧与 1% 低帧都比改前差</s:String>
+    <s:String x:Key="Str.GainVerdictNegligible">没测出差别：变化在误差范围内，这次改动白做</s:String>
+    <s:String x:Key="Str.GainVerdictUncertain">波动太大：同一设置再对照一次再决定</s:String>
+    <s:String x:Key="Str.GainVerdictInsufficient">样本不足：把采样时长拉长后重试</s:String>
     <s:String x:Key="Str.ComparisonActionRolledBack">已回滚</s:String>
     <s:String x:Key="Str.ComparisonCardAvgFps">平均帧率</s:String>
     <s:String x:Key="Str.ComparisonCardP1Low">1% Low</s:String>
@@ -2964,3 +3012,4 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.StutterSwitches">HAGS {0} · MPO {1}</s:String>
     <s:String x:Key="Str.StutterStateDefault">未记录</s:String>
 </ResourceDictionary>
+
