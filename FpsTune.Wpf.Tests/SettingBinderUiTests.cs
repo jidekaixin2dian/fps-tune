@@ -117,12 +117,22 @@ public sealed class SettingBinderUiTests
                 var autoRefresh = (CheckBox)view.FindName("AutoRefreshCheck");
                 var autoAffinity = (CheckBox)view.FindName("AutoAffinityCheck");
                 var timerStatus = (TextBlock)view.FindName("TimerBoostStatus");
+                var timerHeadline = (TextBlock)view.FindName("TimerBoostHeadline");
+                var timerDot = (System.Windows.Shapes.Ellipse)view.FindName("TimerStatusDot");
                 var autoSessionStatus = (TextBlock)view.FindName("AutoSessionStatus");
 
                 // 成功路径：勾上就该落到 settings.json。
                 timerBoost.IsChecked = true;
                 Assert.True(SettingsService.Current.GameTimerBoostEnabled);
                 Assert.False(SettingsService.Current.AutoPreparationEnabled);
+
+                // 状态改成两层：主句说现在是什么状态、次句才给数值；顺带确认没有漏配的文案键。
+                Assert.False(string.IsNullOrWhiteSpace(timerHeadline.Text));
+                Assert.DoesNotContain("!Str.", timerHeadline.Text);
+                Assert.DoesNotContain("!Str.", timerStatus.Text);
+                Assert.NotEqual(timerHeadline.Text, timerStatus.Text);
+                Assert.NotNull(timerDot.Fill);
+                Assert.True(timerHeadline.ActualHeight > 0);
 
                 // 失败路径：settings.json 被独占打开，三个联动勾选框必须一起弹回并说清原因。
                 using (File.Open(Path.Combine(root, "settings.json"), FileMode.Open, FileAccess.Read, FileShare.Read))

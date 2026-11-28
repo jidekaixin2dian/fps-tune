@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using Microsoft.Win32;
 using FpsTune.Wpf.Services;
 
@@ -707,25 +708,32 @@ public partial class SettingsView : UserControl
 
     internal void UpdateTimerBoostStatus()
     {
-        if (TimerBoostStatus is null) return;
+        if (TimerBoostHeadline is null || TimerBoostStatus is null || TimerStatusDot is null) return;
         var service = App.GameTimer;
         if (service is null)
         {
-            TimerBoostStatus.Text = Str.T("Str.TimerStatusUnavailable");
+            ShowTimerReadout(TimerReadoutText.Describe(TimerState.Unknown, null, null));
             return;
         }
         var status = service.Status;
-        if (!status.Enabled)
+        var state = !status.Enabled ? TimerState.Off
+            : status.Active ? TimerState.Active
+            : TimerState.Idle;
+        double? milliseconds = status.CurrentResolution > 0 ? status.CurrentResolution / 10000.0 : null;
+        ShowTimerReadout(TimerReadoutText.Describe(state, status.Game, milliseconds));
+    }
+
+    private void ShowTimerReadout(TimerReadout readout)
+    {
+        TimerBoostHeadline.Text = readout.Headline;
+        TimerBoostStatus.Text = readout.Detail;
+        var brushKey = readout.State switch
         {
-            TimerBoostStatus.Text = Str.T("Str.TimerStatusIdleOff");
-            return;
-        }
-        var current = status.CurrentResolution > 0
-            ? Str.T("Str.TimerCurrentMs", status.CurrentResolution / 10000.0)
-            : Str.T("Str.TimerStatusUnavailable");
-        TimerBoostStatus.Text = status.Active
-            ? Str.T("Str.TimerStatusActive", status.Game ?? "", current)
-            : Str.T("Str.TimerStatusStandby", current);
+            TimerState.Active => "AccentBrush",
+            TimerState.Idle => "TextSecondaryBrush",
+            _ => "TextMutedBrush",
+        };
+        if (TryFindResource(brushKey) is Brush brush) TimerStatusDot.Fill = brush;
     }
 
     private bool TrySaveAutoBindings(out string? error)

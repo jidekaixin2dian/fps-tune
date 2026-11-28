@@ -389,8 +389,26 @@
                               Margin="0,10,0,0"
                               Checked="TimerBoostSetting_Changed"
                               Unchecked="TimerBoostSetting_Changed"/>
-                    <TextBlock x:Name="TimerBoostStatus"
-                               Style="{StaticResource MutedTextStyle}" FontSize="13" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                    <Border x:Name="TimerStatusPanel" Margin="0,12,0,0" Padding="12,10" CornerRadius="8"
+                            Background="{DynamicResource SurfaceAltBrush}"
+                            BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <Ellipse x:Name="TimerStatusDot" Width="8" Height="8" Margin="0,5,10,0"
+                                     VerticalAlignment="Top" Fill="{DynamicResource TextMutedBrush}"/>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock x:Name="TimerBoostHeadline"
+                                           FontSize="13.5" FontWeight="SemiBold" TextWrapping="Wrap"
+                                           Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                <TextBlock x:Name="TimerBoostStatus"
+                                           Style="{StaticResource MutedTextStyle}" FontSize="13"
+                                           TextWrapping="Wrap" Margin="0,3,0,0"/>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
                 </StackPanel>
             </Border>
 
@@ -578,3 +596,4 @@
             </StackPanel></ScrollViewer>
 </Grid></Grid></Grid>
 </UserControl>
+

@@ -95,8 +95,15 @@ public sealed class PreparationEngineUiTests
                     var settings = (FrameworkElement)((ContentControl)window.FindName("PageHost")).Content;
                     ((RadioButton)settings.FindName("SettingsNav2")).IsChecked = true; window.UpdateLayout();
                     DlssFeedbackTests.PumpUntil(() => ((CheckBox)settings.FindName("TimerBoostCheck")).IsChecked != null);
+                    // 状态条文案由每秒一次的定时器写入：先等它有字、布局把两行算进去，再截。
+                    DlssFeedbackTests.PumpUntil(() =>
+                        ((TextBlock)settings.FindName("TimerBoostStatus")).Text.Length > 0
+                        && ((TextBlock)settings.FindName("TimerBoostHeadline")).Text.Length > 0);
                     var timerCard = (FrameworkElement)((CheckBox)settings.FindName("TimerBoostCheck")).Parent;
                     Render(timerCard, $"timer-boost-{mode}", backdropKey: "ConsoleBackgroundBrush");
+                    // 整卡截图会被父级高度裁掉状态条第二行；状态条单独再截一张完整的。
+                    Render((FrameworkElement)settings.FindName("TimerStatusPanel"),
+                        $"timer-detail-{mode}", backdropKey: "ConsoleBackgroundBrush", selfOnly: true);
                     // 游戏自动化卡：两个 opt-in 开关
                     var prepCheck = (CheckBox)settings.FindName("AutoPreparationCheck");
                     Assert.NotNull(settings.FindName("AutoRefreshCheck"));
@@ -128,7 +135,8 @@ public sealed class PreparationEngineUiTests
         Render((FrameworkElement?)content ?? realized, name, backdropKey: "SurfaceBrush");
     }
 
-    private static void Render(FrameworkElement element, string name, string backdropKey = "SurfaceBrush")
+    private static void Render(FrameworkElement element, string name, string backdropKey = "SurfaceBrush",
+        bool selfOnly = false)
     {
         element.UpdateLayout();
         // 主题刷子换色后重绘排在 Render 优先级；UpdateLayout 不会 flush，
@@ -139,7 +147,20 @@ public sealed class PreparationEngineUiTests
         var bitmap = new RenderTargetBitmap((int)Math.Ceiling(element.ActualWidth * dpi.DpiScaleX), (int)Math.Ceiling(element.ActualHeight * dpi.DpiScaleY),
             dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Pbgra32);
         var bounds = new Rect(0, 0, element.ActualWidth, element.ActualHeight);
-        var brush = new VisualBrush(element) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = bounds };
+        // Absolute 视图盒按父级坐标取样，只适合本来就在 (0,0) 的元素；
+        // 截子元素（如卡片里的一条状态条）要用按元素自身边界取样的相对视图盒，否则截到空白。
+        var brush = new VisualBrush(element);
+        if (selfOnly)
+        {
+            brush.ViewboxUnits = BrushMappingMode.RelativeToBoundingBox;
+            brush.Viewbox = new Rect(0, 0, 1, 1);
+            brush.Stretch = Stretch.Fill;
+        }
+        else
+        {
+            brush.ViewboxUnits = BrushMappingMode.Absolute;
+            brush.Viewbox = bounds;
+        }
         var visual = new DrawingVisual(); using (var dc = visual.RenderOpen())
         {
             if (element.TryFindResource(backdropKey) is Brush surface)
