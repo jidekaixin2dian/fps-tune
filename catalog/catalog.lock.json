@@ -1,0 +1,26 @@
+{
+  "CatalogVersion": 1,
+  "ItemCount": 48,
+  "RebootItems": [
+    "dyntick-off",
+    "gpu-preemption-off",
+    "gpu-pstate-lock",
+    "hags",
+    "hibernate-off",
+    "keyboard-latency",
+    "large-system-cache",
+    "mem-compress-off",
+    "mouse-latency",
+    "mpo-off",
+    "net-nagle-off",
+    "nic-power-save-off",
+    "paging-exec",
+    "pcie-aspm-off",
+    "power-tuning",
+    "svchost-merge",
+    "sysmain-off",
+    "usb-power-save-off",
+    "wsearch-off"
+  ],
+  "Fingerprint": "24bade22180a0ec3"
+}

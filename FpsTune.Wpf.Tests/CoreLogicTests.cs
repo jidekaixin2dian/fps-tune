@@ -118,11 +118,14 @@ public class CoreLogicTests
     // ---------- catalog 完整性 ----------
 
     [Fact]
-    public void ItemCatalog_has_48_unique_items()
+    public void ItemCatalog_has_unique_ids_and_a_version()
     {
         var ids = OptimizationCatalog.Items.Select(x => x.Id).ToList();
-        Assert.Equal(48, ids.Count);
+        Assert.NotEmpty(ids);
         Assert.Equal(ids.Count, ids.Distinct().Count());
+        // 条数不再硬编码：以 catalog/catalog.lock.json 为契约（CatalogLockTests 守指纹与条数）
+        Assert.True(OptimizationCatalog.CatalogVersion >= 1,
+            "catalog.json 缺少 catalogVersion，或版本号小于 1");
     }
 
     // ---------- 预设展开（NativeOptimizationEngine.GetPresetIds）----------

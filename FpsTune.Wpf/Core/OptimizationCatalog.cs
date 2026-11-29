@@ -18,6 +18,13 @@ public static class OptimizationCatalog
         public List<OptimizationItemDefinition> Items { get; init; } = new();
         public List<string> Order { get; init; } = new();
         public JsonElement Presets { get; init; }
+        public int CatalogVersion { get; init; }
+    }
+
+    /// <summary>目录自身的版本号（catalog.json 的 catalogVersion），供锁文件与检测快照比对。</summary>
+    public static int CatalogVersion
+    {
+        get { return Ensure().CatalogVersion; }
     }
 
     public static IReadOnlyList<OptimizationItemDefinition> Items
@@ -136,7 +143,8 @@ public static class OptimizationCatalog
                         _ => i,
                     }).ToList(),
                     Order = data.Order,
-                    Presets = data.Presets
+                    Presets = data.Presets,
+                    CatalogVersion = data.CatalogVersion
                 };
             _cache = data;
             return _cache;
@@ -177,6 +185,7 @@ public static class OptimizationCatalog
             Items = parsed.Items,
             Order = parsed.Items.Select(x => x.Id).ToList(),
             Presets = parsed.Presets ?? default,
+            CatalogVersion = parsed.CatalogVersion,
         };
     }
 
@@ -202,5 +211,11 @@ public static class OptimizationCatalog
     {
         public List<OptimizationItemDefinition>? Items { get; set; }
         public JsonElement? Presets { get; set; }
+        /// <summary>
+        /// 目录自身的版本号（不是程序版本）。只在「目录语义发生变化」时递增，
+        /// 由 <see cref="CatalogLock"/> 与 catalog.lock.json 一起守门；
+        /// 旧的外部 catalog.json 没这个字段时按 0 处理，不报错。
+        /// </summary>
+        public int CatalogVersion { get; set; }
     }
 }

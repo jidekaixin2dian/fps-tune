@@ -1,6 +1,8 @@
 {
   "_comment": "优化项与预设的唯一数据源。C# GUI 与 PowerShell CLI 都从这里加载；修改时只改本文件。",
   "_i18n": "name/description/sideEffect 为中文（zh-CN），*En 为英文（en-US）。英文缺失时界面回退中文，绝不显示空白。详见 docs/dev/PLAN-P2-1-catalog-i18n.md。",
+  "_lock": "目录形状由 catalog.lock.json 守门。加项/删项/改 admin·reboot·default·common·group·kind 之后，运行 tools/update-catalog-lock.ps1 更新锁文件；只改文案不用动锁。",
+  "catalogVersion": 1,
   "items": [
     {
       "id": "wifi-performance-ac",

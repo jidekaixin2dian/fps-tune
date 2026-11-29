@@ -64,10 +64,14 @@ public class CatalogConsistencyTests
     }
 
     [Fact]
-    public void Catalog_has_48_unique_items()
+    public void Catalog_item_count_matches_the_lock_file()
     {
+        // 条数以前写死在这里（每扩一项就要改断言）。现在以 catalog/catalog.lock.json 为准：
+        // 这条守「测试读到的 JSON 条数与锁文件一致」，CatalogLockTests 守指纹与需重启集合。
         var (ids, _) = LoadCatalog();
-        Assert.Equal(48, ids.Count);
+        using var doc = JsonDocument.Parse(File.ReadAllText(RepoFile("catalog", "catalog.lock.json")));
+        var expected = doc.RootElement.GetProperty("ItemCount").GetInt32();
+        Assert.Equal(expected, ids.Count);
     }
 
     [Fact]
@@ -121,24 +125,17 @@ public class CatalogConsistencyTests
     }
 
     [Fact]
-    public void Reboot_items_match_conservative_snapshot()
+    public void Reboot_flags_match_the_lock_file()
     {
-        // gpu-pstate-lock 曾在 CLI 漏标需重启；此快照锁定保守口径
-        var expected = new HashSet<string>
-        {
-            "power-tuning", "hags", "mpo-off", "sysmain-off", "wsearch-off",
-            "hibernate-off", "paging-exec", "mem-compress-off",
-            "gpu-pstate-lock", "dyntick-off",
-            "keyboard-latency", "usb-power-save-off", "net-nagle-off",
-            // P3-10 扩展三项（catalog 36 项起）
-            "mouse-latency", "pcie-aspm-off", "nic-power-save-off",
-            // 0.7.0 起补的五项里，只有大系统缓存、显卡抢占与服务宿主合并需要重启
-            "large-system-cache",
-            // 0.7.0 新增：显卡抢占实验项与服务宿主合并都要重启才彻底生效
-            "gpu-preemption-off", "svchost-merge"
-        };
+        // 需重启口径以前是这里的一张硬编码快照，每加一项都要手改。
+        // 现在以 catalog.lock.json 为契约：翻转某个 reboot 标记会先让 CatalogLockTests 变红，
+        // 必须运行 tools/update-catalog-lock.ps1 显式更新锁文件——改了什么一眼能在 diff 里看到。
         var (_, reboot) = LoadCatalog();
         var actual = reboot.Where(kv => kv.Value).Select(kv => kv.Key).ToHashSet();
+        using var doc = JsonDocument.Parse(File.ReadAllText(RepoFile("catalog", "catalog.lock.json")));
+        var expected = doc.RootElement.GetProperty("RebootItems").EnumerateArray()
+            .Select(e => e.GetString()!)
+            .ToHashSet();
         Assert.Equal(expected, actual);
     }
 
