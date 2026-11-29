@@ -9,6 +9,7 @@ namespace FpsTune.Wpf.Tests;
 /// 自启项审查：命令解析、位置识别、停用/启用往返。
 /// 注册表全部走 <see cref="RegistryHelper"/> 的注入点，用例不碰真实系统。
 /// </summary>
+[Collection("BackupService serial")]
 public class StartupAuditTests
 {
     [Theory]

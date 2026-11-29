@@ -9,6 +9,7 @@ namespace FpsTune.Wpf.Tests;
 /// 检测还会永远说「未达标」——用户看到的就是一个永远消不掉的红点。
 /// 这里用注入的键存在性判断模拟两种机器，不碰真实注册表。
 /// </summary>
+[Collection("BackupService serial")]
 public class MissingKeySkipTests
 {
     private static OptimizationItemDefinition NvmeItem()
@@ -35,7 +36,8 @@ public class MissingKeySkipTests
     [Fact]
     public void Apply_skips_without_touching_the_registry()
     {
-        var previous = RegistryHelper.KeyExistsOverride;
+        var previousKey = RegistryHelper.KeyExistsOverride;
+        var previousSet = RegistryHelper.SetOverride;
         var written = false;
         RegistryHelper.KeyExistsOverride = (_, _) => false;
         RegistryHelper.SetOverride = (_, _, _, _, _) => written = true;
@@ -49,8 +51,8 @@ public class MissingKeySkipTests
         }
         finally
         {
-            RegistryHelper.KeyExistsOverride = previous;
-            RegistryHelper.SetOverride = null;
+            RegistryHelper.KeyExistsOverride = previousKey;
+            RegistryHelper.SetOverride = previousSet;
         }
     }
 
@@ -59,6 +61,7 @@ public class MissingKeySkipTests
     {
         var previousKey = RegistryHelper.KeyExistsOverride;
         var previousSnapshot = RegistryHelper.SnapshotOverride;
+        var previousSet = RegistryHelper.SetOverride;
         var written = new List<(RegistryHive Hive, string Path, string Name)>();
         RegistryHelper.KeyExistsOverride = (_, _) => true;
         RegistryHelper.SnapshotOverride = (_, _, _) => new RegistryHelper.Snapshot(false, null, RegistryValueKind.None);
@@ -77,7 +80,7 @@ public class MissingKeySkipTests
         {
             RegistryHelper.KeyExistsOverride = previousKey;
             RegistryHelper.SnapshotOverride = previousSnapshot;
-            RegistryHelper.SetOverride = null;
+            RegistryHelper.SetOverride = previousSet;
         }
     }
 }
