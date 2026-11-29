@@ -11,7 +11,8 @@ namespace FpsTune.Wpf.Services;
 
 public sealed record ProfileAudio(double[] Gains, double Preamp, bool Enabled, string? DeviceId, GameAudioTuning? Tuning = null);
 
-public sealed record ProfileDisplayState(string Identity, int Width, int Height, int Hz, int Bits, int Orientation);
+/// <summary>分辨率段只存宽高与刷新率：色深与旋转由系统沿用当前值，存了也恢复不了，不如不存。</summary>
+public sealed record ProfileDisplayState(string Identity, int Width, int Height, int Hz);
 
 public sealed record ProfileNvidiaOverride(uint SettingId, uint Value);
 
@@ -50,7 +51,22 @@ public sealed record ProfileExtras(
 public static class ProfileCapture
 {
     public static ProfileExtras Capture(string? gamePath)
-        => new(CaptureAudio(), CapturePowerPlan(), CaptureDisplay(), CaptureNvidia(gamePath), null, CaptureFullscreen());
+        => new(CaptureAudio(), CapturePowerPlan(), CaptureDisplay(), CaptureNvidia(gamePath), CaptureFilter(),
+            CaptureFullscreen());
+
+    private static string? CaptureFilter()
+    {
+        try
+        {
+            var id = SettingsService.Current.FilterSchemeId;
+            // 方案被删掉就当作没套过，别存一个指不到东西的 id。
+            return string.IsNullOrWhiteSpace(id) || FilterSchemeStore.Find(id) is null ? null : id;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private static ProfileFullscreen? CaptureFullscreen()
     {
@@ -100,7 +116,7 @@ public static class ProfileCapture
             if (display is null) return null;
             var identity = DisplayTopology.Identity(display);
             var current = ResolutionService.Read(identity).Current;
-            return new ProfileDisplayState(identity, current.Width, current.Height, current.Hz, current.Bits, current.Orientation);
+            return new ProfileDisplayState(identity, current.Width, current.Height, current.Hz);
         }
         catch
         {
@@ -158,9 +174,12 @@ public static class ProfileApply
     private static void ApplyFullscreen(ProfileFullscreen? fullscreen, List<ProfileApplyStep> steps)
     {
         if (fullscreen is null) return;
+        var settings = SettingsService.Current;
+        // 写盘失败要把四个字段退回去：留在内存里的方案值会被下一次随便什么保存顺带落盘。
+        var (oldEnabled, oldOnlyGames, oldChannel, oldName) = (settings.FullscreenPresetEnabled,
+            settings.FullscreenPresetOnlyForGames, settings.FullscreenPresetChannel, settings.FullscreenPresetName);
         try
         {
-            var settings = SettingsService.Current;
             settings.FullscreenPresetEnabled = fullscreen.Enabled;
             settings.FullscreenPresetOnlyForGames = fullscreen.OnlyForGames;
             settings.FullscreenPresetChannel = FullscreenPresetWatcher.NormalizeChannel(fullscreen.Channel);
@@ -173,6 +192,10 @@ public static class ProfileApply
         }
         catch (Exception ex)
         {
+            settings.FullscreenPresetEnabled = oldEnabled;
+            settings.FullscreenPresetOnlyForGames = oldOnlyGames;
+            settings.FullscreenPresetChannel = oldChannel;
+            settings.FullscreenPresetName = oldName;
             steps.Add(new("fullscreen", false, Str.T("Str.ProfileApplyFullscreenFailed", PrivacyScrub.Sanitize(ex.Message))));
         }
     }
@@ -250,10 +273,18 @@ public static class ProfileApply
                 applied += receipt.Items.Count(i => i.Outcome == DisplayQualityService.DrsSettingOutcome.Applied);
                 failed += receipt.Items.Count(i => i.Outcome != DisplayQualityService.DrsSettingOutcome.Applied);
             }
-            if (nvidia.VSync is { } vsync && Enum.TryParse<VSyncMode>(vsync, out var mode))
-                Count(DisplayQualityService.ApplyVSyncMode(exe, mode));
-            if (nvidia.PowerMode is { } power && Enum.TryParse<PowerMode>(power, out var powerMode))
-                Count(DisplayQualityService.ApplyPowerMode(exe, powerMode));
+            // 方案文件里的枚举字面量可能来自更早的版本或手改，解析不了要算失败，
+            // 否则「一项都没做」会显示成「已恢复 0 项」。
+            if (nvidia.VSync is { } vsync)
+            {
+                if (Enum.TryParse<VSyncMode>(vsync, out var mode)) Count(DisplayQualityService.ApplyVSyncMode(exe, mode));
+                else failed++;
+            }
+            if (nvidia.PowerMode is { } power)
+            {
+                if (Enum.TryParse<PowerMode>(power, out var powerMode)) Count(DisplayQualityService.ApplyPowerMode(exe, powerMode));
+                else failed++;
+            }
             if (nvidia.ForegroundLimit is not null || nvidia.BackgroundLimit is not null)
                 Count(DisplayQualityService.ApplyFrameLimits(exe, new DisplayQualityService.FrameLimits(nvidia.ForegroundLimit, nvidia.BackgroundLimit)));
             foreach (var item in nvidia.Advanced ?? [])

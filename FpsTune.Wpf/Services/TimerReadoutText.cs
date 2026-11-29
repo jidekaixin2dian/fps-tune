@@ -19,6 +19,16 @@ public static class TimerReadoutText
     // Windows 默认定时器精度约 15.625 毫秒，界面上取 15.6。
     public const double DefaultMilliseconds = 15.625;
 
+    /// <summary>
+    /// 服务状态到界面状态的映射。放在这里是为了能被单测直接锁住：
+    /// Describe 会把传入的 state 原样带回来，光测它等于什么都没测。
+    /// </summary>
+    public static TimerState StateOf(bool? enabled, bool active)
+        => enabled is null ? TimerState.Unknown
+            : !enabled.Value ? TimerState.Off
+            : active ? TimerState.Active
+            : TimerState.Idle;
+
     public static TimerReadout Describe(TimerState state, string? game, double? milliseconds)
     {
         switch (state)

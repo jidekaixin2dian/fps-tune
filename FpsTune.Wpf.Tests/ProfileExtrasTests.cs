@@ -11,7 +11,7 @@ namespace FpsTune.Wpf.Tests;
 public class ProfileExtrasTests
 {
     private static ProfileAudio Audio => new([0, 0, 0, 0, 0, 0, 0, 0, 0, 0], -3, true, "dev-1");
-    private static ProfileDisplayState Display => new(@"\\?\DISPLAY#X#1", 2560, 1600, 240, 32, 0);
+    private static ProfileDisplayState Display => new(@"\\?\DISPLAY#X#1", 2560, 1600, 240);
     private static ProfileNvidiaState Nvidia => new("game.exe", "Off", "PreferMaximumPerformance", 240, 60);
     private static ProfileFullscreen Fullscreen => new(true, true, "icc", "Vivid");
 

@@ -677,6 +677,8 @@ public partial class ScreenColorPanel : UserControl
         VibranceSuggested?.Invoke(scheme.Vibrance);
         _dirty = true; MarkDraft(); Availability(); UpdatePreview();
         ColorStatus.Text = Str.T("Str.FilterSchemeLoaded", scheme.Name);
+        // 载入方案 = 这条方案现在代表桌面状态，「我的方案」保存时按它抓滤镜段。
+        FilterSchemeApplier.Remember(scheme.Id);
     }
 
     private void DeleteScheme_Click(object sender, RoutedEventArgs e)

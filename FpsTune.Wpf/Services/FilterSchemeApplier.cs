@@ -28,6 +28,23 @@ internal static class FilterSchemeApplier
            ?? DisplayTopology.GetDisplays().FirstOrDefault(d => d.Independent)?.Identity
            ?? throw new InvalidOperationException(Str.T("Str.DisplayDisconnected"));
 
+    /// <summary>
+    /// 记下「当前生效的滤镜方案」。只做记账：写盘失败不该让已经套好的桌面变失败，
+    /// 下次套方案会再写一遍。
+    /// </summary>
+    internal static void Remember(string schemeId)
+    {
+        try
+        {
+            SettingsService.Current.FilterSchemeId = schemeId;
+            SettingsService.Save(SettingsService.Current);
+        }
+        catch
+        {
+            // 记账失败不影响套方案结果。
+        }
+    }
+
     /// <summary>把一条方案套到桌面（主屏）。返回给气泡/托盘的结果文本。</summary>
     internal static string ApplyToDesktop(FilterScheme scheme)
     {
@@ -40,8 +57,10 @@ internal static class FilterSchemeApplier
             : new ScreenColorSettings();
         // 滤镜页的口径：屏参数通道支持才写（不支持时只写 ICC/振动，不整个失败）。
         var applyScreen = ScreenColorService.GetState(identity).Supported;
-        return ColorWorkspaceService.Apply(identity, settings, iccMode: preset is not null || file is not null,
+        var outcome = ColorWorkspaceService.Apply(identity, settings, iccMode: preset is not null || file is not null,
             preset, file, scheme.Vibrance, applyScreen, restoreIcc: false);
+        Remember(scheme.Id);
+        return outcome;
     }
 
     /// <summary>

@@ -323,9 +323,14 @@ public static class ProfileStore
                 return true;
             }
 
-            profiles = JsonSerializer.Deserialize<List<OptProfile>>(
-                           File.ReadAllText(ProfilesFile, Encoding.UTF8))
-                       ?? new List<OptProfile>();
+            // ids 为 null 的文件能正常反序列化（不会抛），所以在这里统一补成空列表，
+            // 免得「我的方案」窗口在计数和载入时对 null 解引用。
+            profiles = (JsonSerializer.Deserialize<List<OptProfile>>(
+                            File.ReadAllText(ProfilesFile, Encoding.UTF8))
+                        ?? new List<OptProfile>())
+                       .Where(p => p is not null)
+                       .Select(p => p.Ids is null ? p with { Ids = Array.Empty<string>() } : p)
+                       .ToList();
             error = null;
             return true;
         }

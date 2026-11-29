@@ -26,6 +26,8 @@ public sealed class AppSettings
     public EqualizerSettings? EqualizerDraft { get; set; }
     /// <summary>「游戏听声」三个旋钮的上次取值；只用于回填滑块，曲线本身仍以 <see cref="EqualizerDraft"/> 为准。</summary>
     public GameAudioTuning? GameAudioTuningDraft { get; set; }
+    /// <summary>最近一次套到桌面的滤镜方案 id；「我的方案」保存时按它抓滤镜段，删掉方案后自然失效。</summary>
+    public string? FilterSchemeId { get; set; }
     public MemoryAutoCleanupOptions MemoryAutoCleanup { get; set; } = new();
     public List<string> MemoryBackgroundApps { get; set; } = [];
     public bool AutoRecordEnabled { get; set; }

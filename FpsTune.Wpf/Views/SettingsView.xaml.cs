@@ -716,9 +716,7 @@ public partial class SettingsView : UserControl
             return;
         }
         var status = service.Status;
-        var state = !status.Enabled ? TimerState.Off
-            : status.Active ? TimerState.Active
-            : TimerState.Idle;
+        var state = TimerReadoutText.StateOf(status.Enabled, status.Active);
         double? milliseconds = status.CurrentResolution > 0 ? status.CurrentResolution / 10000.0 : null;
         ShowTimerReadout(TimerReadoutText.Describe(state, status.Game, milliseconds));
     }

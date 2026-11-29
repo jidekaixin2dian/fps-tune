@@ -434,14 +434,18 @@ public static partial class BackupService
                 };
             case "mmcss-games":
             {
-                // 四个值逐条备份，还原时逐条按原值恢复。
+                // Tasks\Games 的四项加上 SystemProfile 的两个总开关，逐条备份，还原时逐条按原值恢复。
+                // 只备份四项的话，还原后 NoLazyMode/AlwaysOn 会留在改后的值上，检测侧也会继续报「已生效」。
                 const string basePath = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games";
+                const string profilePath = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
                 return new[]
                 {
                     CreateRegistryBackup(id, RegistryHive.LocalMachine, basePath, "GPU Priority", RegistryValueKind.DWord),
                     CreateRegistryBackup(id, RegistryHive.LocalMachine, basePath, "Priority", RegistryValueKind.DWord),
                     CreateRegistryBackup(id, RegistryHive.LocalMachine, basePath, "Scheduling Category", RegistryValueKind.String),
                     CreateRegistryBackup(id, RegistryHive.LocalMachine, basePath, "SFIO Priority", RegistryValueKind.String),
+                    CreateRegistryBackup(id, RegistryHive.LocalMachine, profilePath, "NoLazyMode", RegistryValueKind.DWord),
+                    CreateRegistryBackup(id, RegistryHive.LocalMachine, profilePath, "AlwaysOn", RegistryValueKind.DWord),
                 };
             }
             default:

@@ -3,12 +3,24 @@ using Xunit;
 
 namespace FpsTune.Wpf.Tests;
 
-// 计时器状态的两层显示：状态映射错了比文案写错更难发现（界面只是少了一句），
-// 所以这里锁住四个状态到 TimerState 的映射，文案细节交给真渲染用例。
+// 计时器状态的两层显示：状态映射错了比文案写错更难发现（界面只是少了一句、或者状态点颜色不对），
+// 所以这里锁的是「服务状态 → 界面状态」这一步。Describe 会把传入的 state 原样带回来，
+// 只测它等于什么都没测；文案细节交给真渲染用例。
 public sealed class TimerReadoutTextTests
 {
     [Fact]
-    public void Off_state_reports_off()
+    public void StateOf_maps_service_status_to_readout_state()
+    {
+        Assert.Equal(TimerState.Unknown, TimerReadoutText.StateOf(null, false));
+        Assert.Equal(TimerState.Off, TimerReadoutText.StateOf(false, false));
+        // 关着的时候即便底层还挂着一次限时请求，界面也不该报「生效中」。
+        Assert.Equal(TimerState.Off, TimerReadoutText.StateOf(false, true));
+        Assert.Equal(TimerState.Idle, TimerReadoutText.StateOf(true, false));
+        Assert.Equal(TimerState.Active, TimerReadoutText.StateOf(true, true));
+    }
+
+    [Fact]
+    public void Off_state_uses_the_off_detail()
     {
         var readout = TimerReadoutText.Describe(TimerState.Off, "game", 1.0);
         Assert.Equal(TimerState.Off, readout.State);

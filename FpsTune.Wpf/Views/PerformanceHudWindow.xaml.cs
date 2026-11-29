@@ -200,13 +200,15 @@ public partial class PerformanceHudWindow : Window
                 snapshot?.MedianMs ?? 0,
                 _session.CurrentLiveFps?.Fps ?? 0,
                 _session.CurrentLiveFps?.P1Low ?? 0)).ConfigureAwait(true);
-            CaptureStatus.Text = path is null
+            CaptureNote.Text = path is null
                 ? Str.T("Str.HudEvidenceFailed", "")
                 : Str.T("Str.HudEvidenceTaken", path);
+            CaptureNote.Visibility = Visibility.Visible;
         }
         catch (Exception ex)
         {
-            CaptureStatus.Text = Str.T("Str.HudEvidenceFailed", PrivacyScrub.Sanitize(ex.Message));
+            CaptureNote.Text = Str.T("Str.HudEvidenceFailed", PrivacyScrub.Sanitize(ex.Message));
+            CaptureNote.Visibility = Visibility.Visible;
         }
         finally
         {
@@ -232,13 +234,19 @@ public partial class PerformanceHudWindow : Window
         EvidenceButton.Visibility = layout.Compact ? Visibility.Collapsed : Visibility.Visible;
         HudBody.Margin = new Thickness(layout.Compact ? 6 : 8);
         HudBackdrop.Opacity = 1 - _appearance.Transparency / 100;
-        ScopeText.Visibility = _appearance.Layout == "card" ? Visibility.Visible : Visibility.Collapsed;
+        // 与 Refresh 里的规则保持一致：非 card 布局只在有交互错误时露出状态句，
+        // 否则每秒刷新会把这里的 Collapsed 又翻回去，错误句会闪一下才消失。
+        ScopeText.Visibility = _appearance.Layout != "card" && _interactionError is null
+            ? Visibility.Collapsed : Visibility.Visible;
         ShowInteractionState();
         var clear = _appearance.Transparency >= 75;
-        foreach (var text in MetricText(HudMetrics).Append(CaptureStatus).Append(ScopeText).Append(CaptureReason))
+        foreach (var text in MetricText(HudMetrics).Append(CaptureStatus).Append(ScopeText).Append(CaptureReason).Append(CaptureNote))
         {
             if (clear) text.Foreground = Brushes.White;
-            else text.SetResourceReference(Control.ForegroundProperty, text == CaptureStatus || text == ScopeText || text == CaptureReason ? "TextSecondaryBrush" : "TextPrimaryBrush");
+            else text.SetResourceReference(Control.ForegroundProperty,
+                text == CaptureNote ? "TextMutedBrush"
+                : text == CaptureStatus || text == ScopeText || text == CaptureReason ? "TextSecondaryBrush"
+                : "TextPrimaryBrush");
         }
         HudMetrics.Effect = clear ? new DropShadowEffect { Color = Colors.Black, BlurRadius = 3, ShadowDepth = 1, Opacity = .9 } : null;
         if (IsLoaded)
