@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from fontTools import subset
 from fontTools.ttLib import TTFont
+from fontTools.ttLib.tables._n_a_m_e import NameRecord
 from fontTools.varLib.instancer import instantiateVariableFont
 
 root = Path(__file__).resolve().parent.parent
@@ -55,6 +56,21 @@ for weight, face in ((400, 'Regular'), (500, 'Medium'), (600, 'SemiBold')):
     for record in font['name'].names:
         if record.nameID in names:
             record.string = names[record.nameID].encode(record.getEncoding())
+    # System variable fonts may not carry ID 16/17 at all. WPF groups faces by the
+    # typographic family, so without them Medium/SemiBold land in separate families
+    # and silently fall back to Regular.
+    present = {record.nameID for record in font['name'].names}
+    template = next(record for record in font['name'].names if record.nameID == 1)
+    for missing in (16, 17):
+        if missing in present:
+            continue
+        record = NameRecord()
+        record.platformID = template.platformID
+        record.platEncID = template.platEncID
+        record.langID = template.langID
+        record.nameID = missing
+        record.string = names[missing].encode(template.getEncoding())
+        font['name'].names.append(record)
     font.flavor = None
     font.recalcTimestamp = False
     path = output / ('FpsTuneText-' + face + '.ttf')
