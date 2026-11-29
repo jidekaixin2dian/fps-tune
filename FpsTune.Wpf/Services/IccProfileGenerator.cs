@@ -79,6 +79,30 @@ public static class IccProfileGenerator
     // Bump this suffix when changing preset transforms; keep active older profiles intact.
     internal static string FileNameFor(IccFilterPreset preset) => $"FpsTune-{preset}-v4.icc";
 
+    /// <summary>
+    /// 文件名反查预设。只认本工具生成的名字（<c>FpsTune-&lt;Preset&gt;.icc</c>、
+    /// <c>FpsTune-&lt;Preset&gt;-v4.icc</c> 这一族）；系统自带的 profile 返回 null——
+    /// 那是用户在 Windows 颜色管理里配的，跨机恢复会套错。
+    /// </summary>
+    internal static IccFilterPreset? PresetFromFileName(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName))
+            return null;
+
+        var name = Path.GetFileName(fileName);
+        if (!name.StartsWith("FpsTune-", StringComparison.OrdinalIgnoreCase)
+            || !name.EndsWith(".icc", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var stem = name["FpsTune-".Length..^".icc".Length];
+        // 去掉结尾的 -v4 / -v3 这类版本后缀
+        var dash = stem.LastIndexOf('-');
+        if (dash > 0 && stem[(dash + 1)..].Length <= 3 && char.ToLowerInvariant(stem[dash + 1]) == 'v')
+            stem = stem[..dash];
+
+        return Enum.TryParse<IccFilterPreset>(stem, ignoreCase: true, out var preset) ? preset : null;
+    }
+
     public static PresetParams ParamsFor(IccFilterPreset preset)
     {
         var settings = ScreenColorSettings.ForPreset(preset);

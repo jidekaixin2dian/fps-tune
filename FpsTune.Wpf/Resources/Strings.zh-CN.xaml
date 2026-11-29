@@ -648,6 +648,8 @@
     <s:String x:Key="Str.ProfileSectionNvidia">显卡配置</s:String>
     <s:String x:Key="Str.ProfileSectionFullscreen">全屏模式优化</s:String>
     <s:String x:Key="Str.ProfileSectionFilter">滤镜方案</s:String>
+    <s:String x:Key="Str.ProfileSectionIcc">ICC 滤色</s:String>
+    <s:String x:Key="Str.ProfileSectionVibrance">数字振动</s:String>
     <s:String x:Key="Str.ProfileApplyAudioOk">声音已写回输出设备</s:String>
     <s:String x:Key="Str.ProfileApplyAudioFailed">声音没写进去：{0}</s:String>
     <s:String x:Key="Str.ProfileApplyPowerOk">电源方案已切回</s:String>
@@ -661,14 +663,20 @@
     <s:String x:Key="Str.ProfileApplyFilterOk">滤镜方案「{0}」已套用：{1}</s:String>
     <s:String x:Key="Str.ProfileApplyFilterFailed">滤镜方案没套上：{0}</s:String>
     <s:String x:Key="Str.ProfileApplyFilterMissing">方案里那条滤镜已经被删了</s:String>
+    <s:String x:Key="Str.ProfileApplyIccOk">ICC 滤色已切到 {0}</s:String>
+    <s:String x:Key="Str.ProfileApplyIccFailed">ICC 滤色没切成：{0}</s:String>
+    <s:String x:Key="Str.ProfileApplyIccSkipForeign">「{0}」不是本工具生成的配色文件，跳过不套（套错比不套更糟）</s:String>
+    <s:String x:Key="Str.ProfileApplyVibranceOk">数字振动已设为 {0}%</s:String>
+    <s:String x:Key="Str.ProfileApplyVibranceFailed">数字振动没写进去：{0}</s:String>
+    <s:String x:Key="Str.ProfileApplyVibranceUnsupported">当前驱动不支持</s:String>
     <!-- 保存/载入方案时的系统设置开关与结果 -->
     <s:String x:Key="Str.ProfileIncludeSystem">同时保存系统设置</s:String>
     <s:String x:Key="Str.ProfileApplyFullscreenOk">全屏模式优化已按方案设好</s:String>
     <s:String x:Key="Str.ProfileApplyFullscreenOff">全屏模式优化已按方案关掉</s:String>
     <s:String x:Key="Str.ProfileApplyFullscreenFailed">全屏模式优化没恢复：{0}</s:String>
-    <s:String x:Key="Str.ProfileIncludeSystemHint">声音、电源方案、显卡配置、分辨率、全屏模式优化、滤镜方案会一起存进这条方案，载入时可一并恢复。</s:String>
+    <s:String x:Key="Str.ProfileIncludeSystemHint">声音、电源方案、显卡配置、分辨率、全屏模式优化、滤镜方案、ICC 滤色与数字振动会一起存进这条方案，载入时可一并恢复。</s:String>
     <s:String x:Key="Str.ProfileSystemEmpty">这次没读到可保存的系统设置，只存了勾选的优化项。声音、电源、显卡、分辨率都要先有实际配置才会被存下。</s:String>
-    <s:String x:Key="Str.ProfileApplySystemConfirm">这条方案还存了 {0}，现在一起恢复？（会切换分辨率、改写显卡配置与电源方案）</s:String>
+    <s:String x:Key="Str.ProfileApplySystemConfirm">这条方案还存了 {0}，现在一起恢复？（会切换分辨率、改写显卡配置与电源方案，并改显示器的色彩关联与振动档位）</s:String>
     <s:String x:Key="Str.ProfileApplySystemDone">系统设置已按方案恢复：</s:String>
     <!-- ↑ 方案相关；↓ 单项注册表优化的写入提示，键名由 SimpleRegistryTweak.AppliedMessageKey 引用 -->
     <s:String x:Key="Str.TweakAlreadyDone">本就达标，未改动</s:String>

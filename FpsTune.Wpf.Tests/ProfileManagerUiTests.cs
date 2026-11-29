@@ -41,7 +41,10 @@ public sealed class ProfileManagerUiTests
                         "381b4222-f694-41f0-9685-ff5bb260df2e",
                         null,
                         new ProfileNvidiaState("game.exe", "Off", "PreferMaximumPerformance", 240, null),
-                        null));
+                        null,
+                        null,
+                        new ProfileIcc("FpsTune-Vivid-v4.icc"),
+                        new ProfileVibrance(65)));
                 File.WriteAllText(Path.Combine(root, "profiles.json"),
                     JsonSerializer.Serialize(new[] { seed }), Encoding.UTF8);
 
@@ -67,9 +70,9 @@ public sealed class ProfileManagerUiTests
                         .Cast<ProfileRow>().ToList();
                     var row = Assert.Single(rows);
                     Assert.Contains("1", row.CountText);
-                    // 行内要点出「声音」「电源方案」「显卡配置」三段，不能只报优化项条数。
+                    // 行内要点出各段名字，不能只报优化项条数（这里存了声音、电源、显卡、ICC、数字振动五段）。
                     Assert.Contains("·", row.CountText);
-                    Assert.Equal(3, row.CountText.Split("·")[1].Split("、").Length);
+                    Assert.Equal(5, row.CountText.Split("·")[1].Split("、").Length);
 
                     foreach (var theme in new[] { "light", "dark" })
                     {

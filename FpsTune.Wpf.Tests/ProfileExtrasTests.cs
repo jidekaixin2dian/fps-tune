@@ -14,8 +14,10 @@ public class ProfileExtrasTests
     private static ProfileDisplayState Display => new(@"\\?\DISPLAY#X#1", 2560, 1600, 240);
     private static ProfileNvidiaState Nvidia => new("game.exe", "Off", "PreferMaximumPerformance", 240, 60);
     private static ProfileFullscreen Fullscreen => new(true, true, "icc", "Vivid");
+    private static ProfileIcc Icc => new("FpsTune-Vivid-v4.icc");
+    private static ProfileVibrance Vibrance => new(65);
 
-    private static ProfileExtras All => new(Audio, "guid-power", Display, Nvidia, "scheme-1", Fullscreen);
+    private static ProfileExtras All => new(Audio, "guid-power", Display, Nvidia, "scheme-1", Fullscreen, Icc, Vibrance);
 
     [Fact]
     public void Empty_when_nothing_was_captured()
@@ -30,7 +32,7 @@ public class ProfileExtrasTests
     {
         var extras = All;
         Assert.False(extras.IsEmpty);
-        Assert.Equal(6, extras.SectionLabels().Count);
+        Assert.Equal(8, extras.SectionLabels().Count);
 
         // 只存声音与分辨率：标签也只报这两段，不能报没存的段。
         var partial = new ProfileExtras(Audio, null, Display, null, null);
@@ -106,6 +108,84 @@ public class ProfileExtrasTests
         // 没存全屏段就不该多出一条结果（真写入要改本机 settings.json，只做这侧的断言）。
         var steps = ProfileApply.Run(new ProfileExtras(), null);
         Assert.DoesNotContain(steps, s => s.Key == "fullscreen");
+    }
+
+    [Fact]
+    public void Icc_section_refuses_a_profile_it_did_not_install()
+    {
+        var called = false;
+        ProfileApply.IccApplierOverride = (_, _) => { called = true; return "x.icc"; };
+        try
+        {
+            // 系统自带的 profile：名字不是本工具生成的，套上去会在别的机器上套错。
+            var steps = ProfileApply.Run(new ProfileExtras(Icc: new ProfileIcc("sRGB IEC61966-2.1.icc")), null);
+            var step = Assert.Single(steps);
+            Assert.Equal("icc", step.Key);
+            Assert.False(step.Ok);
+            // 单测里没有 Application.Current，Str.T 拿不到资源会回 !Key!，所以只断言「有说明」不看措辞。
+            Assert.False(string.IsNullOrWhiteSpace(step.Message));
+            Assert.False(called);
+        }
+        finally
+        {
+            ProfileApply.IccApplierOverride = null;
+        }
+    }
+
+    [Fact]
+    public void Icc_section_reports_the_profile_that_actually_took_effect()
+    {
+        IccFilterPreset? applied = null;
+        ProfileApply.IccApplierOverride = (preset, _) => { applied = preset; return IccProfileGenerator.FileNameFor(preset); };
+        try
+        {
+            var steps = ProfileApply.Run(new ProfileExtras(Icc: Icc), null);
+            var step = Assert.Single(steps);
+            Assert.Equal("icc", step.Key);
+            Assert.True(step.Ok);
+            // 存的是名字，套的是预设：识别对了才可能成功。
+            Assert.Equal(IccFilterPreset.Vivid, applied);
+        }
+        finally
+        {
+            ProfileApply.IccApplierOverride = null;
+        }
+    }
+
+    [Fact]
+    public void Vibrance_section_reports_a_driver_refusal_as_a_failure()
+    {
+        ProfileApply.VibranceApplierOverride = (_, _) => false;
+        try
+        {
+            var steps = ProfileApply.Run(new ProfileExtras(Vibrance: Vibrance), null);
+            var step = Assert.Single(steps);
+            Assert.Equal("vibrance", step.Key);
+            Assert.False(step.Ok);
+        }
+        finally
+        {
+            ProfileApply.VibranceApplierOverride = null;
+        }
+    }
+
+    [Fact]
+    public void Vibrance_section_reports_the_applied_percent()
+    {
+        var seen = -1;
+        ProfileApply.VibranceApplierOverride = (percent, _) => { seen = percent; return true; };
+        try
+        {
+            var steps = ProfileApply.Run(new ProfileExtras(Vibrance: Vibrance), null);
+            var step = Assert.Single(steps);
+            Assert.True(step.Ok);
+            Assert.Equal(65, seen);
+            Assert.False(string.IsNullOrWhiteSpace(step.Message));
+        }
+        finally
+        {
+            ProfileApply.VibranceApplierOverride = null;
+        }
     }
 }
 

@@ -22,27 +22,37 @@ public sealed record ProfileNvidiaState(string GameExe, string? VSync, string? P
 /// <summary>全屏模式优化：进游戏时套用的预设与通道，全部落在 SettingsService 上。</summary>
 public sealed record ProfileFullscreen(bool Enabled, bool OnlyForGames, string Channel, string PresetName);
 
+/// <summary>ICC 滤色：只记本工具生成的 profile 名（FpsTune-…）。系统自带 profile 不跨机恢复，套错比不套更糟。</summary>
+public sealed record ProfileIcc(string ProfileName);
+
+/// <summary>数字振动档位（驱动 DVC 百分比）。</summary>
+public sealed record ProfileVibrance(int Percent);
+
 public sealed record ProfileExtras(
     ProfileAudio? Audio = null,
     string? PowerPlan = null,
     ProfileDisplayState? Display = null,
     ProfileNvidiaState? Nvidia = null,
     string? FilterSchemeId = null,
-    ProfileFullscreen? Fullscreen = null)
+    ProfileFullscreen? Fullscreen = null,
+    ProfileIcc? Icc = null,
+    ProfileVibrance? Vibrance = null)
 {
     public bool IsEmpty => Audio is null && PowerPlan is null && Display is null && Nvidia is null
-                           && FilterSchemeId is null && Fullscreen is null;
+                           && FilterSchemeId is null && Fullscreen is null && Icc is null && Vibrance is null;
 
     /// <summary>界面上要展示的段标签（顺序固定，避免每次保存顺序不同）。</summary>
     public IReadOnlyList<string> SectionLabels()
     {
-        var labels = new List<string>(6);
+        var labels = new List<string>(8);
         if (Audio is not null) labels.Add(Str.T("Str.ProfileSectionAudio"));
         if (PowerPlan is not null) labels.Add(Str.T("Str.ProfileSectionPower"));
         if (Display is not null) labels.Add(Str.T("Str.ProfileSectionDisplay"));
         if (Nvidia is not null) labels.Add(Str.T("Str.ProfileSectionNvidia"));
         if (Fullscreen is not null) labels.Add(Str.T("Str.ProfileSectionFullscreen"));
         if (FilterSchemeId is not null) labels.Add(Str.T("Str.ProfileSectionFilter"));
+        if (Icc is not null) labels.Add(Str.T("Str.ProfileSectionIcc"));
+        if (Vibrance is not null) labels.Add(Str.T("Str.ProfileSectionVibrance"));
         return labels;
     }
 }
@@ -51,8 +61,40 @@ public sealed record ProfileExtras(
 public static class ProfileCapture
 {
     public static ProfileExtras Capture(string? gamePath)
-        => new(CaptureAudio(), CapturePowerPlan(), CaptureDisplay(), CaptureNvidia(gamePath), CaptureFilter(),
-            CaptureFullscreen());
+    {
+        var display = CaptureDisplay();
+        return new ProfileExtras(CaptureAudio(), CapturePowerPlan(), display, CaptureNvidia(gamePath),
+            CaptureFilter(), CaptureFullscreen(), CaptureIcc(display?.Identity), CaptureVibrance(display?.Identity));
+    }
+
+    private static ProfileIcc? CaptureIcc(string? identity)
+    {
+        try
+        {
+            var state = IccFilterService.GetState(identity);
+            // 系统自带 profile 存下来也没法在别的机器上恢复，只认本工具生成的那些。
+            return IccProfileGenerator.PresetFromFileName(state.CurrentProfileName) is null
+                ? null
+                : new ProfileIcc(Path.GetFileName(state.CurrentProfileName!));
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static ProfileVibrance? CaptureVibrance(string? identity)
+    {
+        try
+        {
+            var state = DigitalVibranceService.GetState(identity);
+            return state.Supported ? new ProfileVibrance(state.Current) : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     private static string? CaptureFilter()
     {
@@ -157,18 +199,70 @@ public sealed record ProfileApplyStep(string Key, bool Ok, string Message);
 /// <summary>按段写回方案里的系统设置。调用方负责把结果逐条展示给用户。</summary>
 public static class ProfileApply
 {
+    /// <summary>测试注入：真写会改显示器，纯逻辑用例不该碰硬件。</summary>
+    internal static Func<IccFilterPreset, string?, string>? IccApplierOverride { get; set; }
+
+    /// <summary>测试注入：同上。</summary>
+    internal static Func<int, string?, bool>? VibranceApplierOverride { get; set; }
+
     public static IReadOnlyList<ProfileApplyStep> Run(ProfileExtras? extras, string? gamePath)
     {
         var steps = new List<ProfileApplyStep>(5);
         if (extras is null) return steps;
-        // 顺序有讲究：先显卡与电源（影响帧率），再分辨率（会闪屏），最后声音、全屏预设与滤镜（无感或只在进游戏时生效）。
+        // 顺序有讲究：先显卡与电源（影响帧率），再分辨率（会闪屏），最后声音、全屏预设、滤镜与显示色彩（无感或只在进游戏时生效）。
         ApplyNvidia(extras.Nvidia, gamePath, steps);
         ApplyPower(extras.PowerPlan, steps);
         ApplyDisplay(extras.Display, steps);
         ApplyAudio(extras.Audio, steps);
         ApplyFullscreen(extras.Fullscreen, steps);
         ApplyFilter(extras.FilterSchemeId, steps);
+        ApplyIcc(extras.Icc, extras.Display?.Identity, steps);
+        ApplyVibrance(extras.Vibrance, extras.Display?.Identity, steps);
         return steps;
+    }
+
+    private static void ApplyIcc(ProfileIcc? icc, string? identity, List<ProfileApplyStep> steps)
+    {
+        if (icc is null) return;
+        try
+        {
+            if (IccProfileGenerator.PresetFromFileName(icc.ProfileName) is not { } preset)
+            {
+                // 名字不是本工具生成的（例如用户手配的系统 profile），套上去只会套错。
+                steps.Add(new("icc", false, Str.T("Str.ProfileApplyIccSkipForeign", icc.ProfileName)));
+                return;
+            }
+
+            var applied = IccApplierOverride?.Invoke(preset, identity) ?? IccFilterService.Apply(preset, identity);
+            steps.Add(new("icc", true, Str.T("Str.ProfileApplyIccOk", applied)));
+        }
+        catch (Exception ex)
+        {
+            steps.Add(new("icc", false, Str.T("Str.ProfileApplyIccFailed", PrivacyScrub.Sanitize(ex.Message))));
+        }
+    }
+
+    private static void ApplyVibrance(ProfileVibrance? vibrance, string? identity, List<ProfileApplyStep> steps)
+    {
+        if (vibrance is null) return;
+        try
+        {
+            var ok = VibranceApplierOverride?.Invoke(vibrance.Percent, identity)
+                     ?? DigitalVibranceService.SetPercent(vibrance.Percent, identity);
+            if (!ok)
+            {
+                // 驱动不支持时 SetPercent 返回 false，不抛：如实说没写成，而不是判成异常。
+                steps.Add(new("vibrance", false,
+                    Str.T("Str.ProfileApplyVibranceFailed", Str.T("Str.ProfileApplyVibranceUnsupported"))));
+                return;
+            }
+
+            steps.Add(new("vibrance", true, Str.T("Str.ProfileApplyVibranceOk", vibrance.Percent)));
+        }
+        catch (Exception ex)
+        {
+            steps.Add(new("vibrance", false, Str.T("Str.ProfileApplyVibranceFailed", PrivacyScrub.Sanitize(ex.Message))));
+        }
     }
 
     private static void ApplyFullscreen(ProfileFullscreen? fullscreen, List<ProfileApplyStep> steps)
