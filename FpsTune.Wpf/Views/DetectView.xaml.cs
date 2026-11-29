@@ -377,11 +377,17 @@ public partial class DetectView : UserControl
         var meta = StateStore.FindGameByPath(AppState.GamePath) is { } g
             ? StateStore.LoadDetectMetaForGame(g.Id)
             : StateStore.LoadDetectMeta();
-        LastDetectText.Text = meta is null
-            ? Str.T("Str.NeverDetected")
-            : Str.T("Str.LastDetectLabel",
-                meta.At.ToString("yyyy-MM-dd HH:mm"),
-                meta.ElapsedMs / 1000.0);
+        if (meta is null)
+        {
+            LastDetectText.Text = Str.T("Str.NeverDetected");
+            return;
+        }
+
+        var text = Str.T("Str.LastDetectLabel", meta.At.ToString("yyyy-MM-dd HH:mm"), meta.ElapsedMs / 1000.0);
+        // 目录改过（加/删了优化项）而这份结果还是旧的：分母会一直是老数字，容易被当成 bug。
+        LastDetectText.Text = StateStore.IsDetectSnapshotOutdated(meta)
+            ? text + Str.T("Str.LastDetectOutdated", OptimizationCatalog.Items.Count)
+            : text;
     }
 
     private void ApplyDetectData(JsonObject root, bool showDetails, IReadOnlyList<OptimizationItem>? items = null)

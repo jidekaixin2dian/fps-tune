@@ -2,6 +2,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using FpsTune.Wpf.Core;
 
 namespace FpsTune.Wpf.Services;
 
@@ -55,8 +56,14 @@ public static class StateStore
     private static string DetectMetaFile => Path.Combine(BaseDir, "last-detect.meta.json");
 
     /// <summary>上次检测的完成时刻与耗时。独立文件存储——引擎输出（last-detect.json）是
-    /// CLI `-Detect -Json` 的同一结构，有测试逐字节依赖，不能往里加键。</summary>
-    public sealed record DetectMeta(DateTime At, long ElapsedMs);
+    /// CLI `-Detect -Json` 的同一结构，有测试逐字节依赖，不能往里加键。
+    /// 目录指纹三项是可选的：旧文件没有它们时按「未知」处理，不视为过期。</summary>
+    public sealed record DetectMeta(
+        DateTime At,
+        long ElapsedMs,
+        int? CatalogVersion = null,
+        string? CatalogFingerprint = null,
+        int? ItemCount = null);
 
     public static void SaveDetectMeta(DateTime at, long elapsedMs)
     {
@@ -65,7 +72,12 @@ public static class StateStore
             Directory.CreateDirectory(BaseDir);
             AtomicFile.WriteAllText(
                 DetectMetaFile,
-                JsonSerializer.Serialize(new DetectMeta(at, elapsedMs)),
+                JsonSerializer.Serialize(new DetectMeta(
+                    at,
+                    elapsedMs,
+                    OptimizationCatalog.CatalogVersion,
+                    CatalogLock.ComputeFingerprint(OptimizationCatalog.Items),
+                    OptimizationCatalog.Items.Count)),
                 new UTF8Encoding(false));
         }
         catch
@@ -86,6 +98,21 @@ public static class StateStore
         {
             return null;
         }
+    }
+
+    /// <summary>
+    /// 这份检测结果是不是按「上一版目录」算出来的：条目数或指纹对不上当前目录，就说明
+    /// 页面上的「已达标 N/M」已经过期（M 用的是当时那份目录），应当重新检测。
+    /// 旧元数据没有指纹（升级前写的）时无法判断，返回 false——宁可少提示，也不要每次都吵。
+    /// </summary>
+    public static bool IsDetectSnapshotOutdated(DetectMeta? meta)
+    {
+        if (meta?.CatalogFingerprint is null)
+            return false;
+
+        return meta.ItemCount != OptimizationCatalog.Items.Count
+            || !string.Equals(meta.CatalogFingerprint,
+                CatalogLock.ComputeFingerprint(OptimizationCatalog.Items), StringComparison.Ordinal);
     }
 
     // ---------- 0.2.0 M2：多游戏档案与逐游戏检测快照 ----------

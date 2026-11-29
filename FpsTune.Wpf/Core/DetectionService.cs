@@ -25,14 +25,46 @@ public static class DetectionService
         if (string.IsNullOrWhiteSpace(gamePath))
             gamePath = StateStore.LoadGamePath() ?? GamePathService.Find();
 
-        var items = OptimizationCatalog.Items.Select(def =>
+        var items = new List<OptimizationItem>(OptimizationCatalog.Items.Count);
+        foreach (var def in OptimizationCatalog.Items)
         {
-            var state = GetItemState(def, gamePath);
-            return new OptimizationItem(def.Id, def.DisplayName, def.DisplayDescription, def.DisplaySideEffect,
-                def.Admin, def.Reboot, state.Optimized, state.Current, def.Default, def.Group);
-        }).ToList();
+            var state = GetItemStateSafe(def, gamePath);
+            items.Add(new OptimizationItem(def.Id, def.DisplayName, def.DisplayDescription, def.DisplaySideEffect,
+                def.Admin, def.Reboot, state.Optimized, state.Current, def.Default, def.Group));
+        }
 
-        return new(hardware, gamePath, items, BuildChecks());
+        IReadOnlyList<Check> checks;
+        try
+        {
+            checks = BuildChecks();
+        }
+        catch (Exception)
+        {
+            // 检查项是附加信息（管理员、虚拟化、显示模式等），读不到时不能把整批检测拖垮。
+            checks = Array.Empty<Check>();
+        }
+
+        return new(hardware, gamePath, items, checks);
+    }
+
+    /// <summary>
+    /// 单项检测的隔离层：某一项读注册表被 ACL 挡住、某个 P/Invoke 抛异常时，
+    /// 只把这一项标成「读不到」，其余项照常出结果。
+    /// 修复前这条路没有任何保护——一个键读失败会让整页检测变成空白。
+    /// </summary>
+    internal static (bool Optimized, string Current) GetItemStateSafe(
+        OptimizationItemDefinition item,
+        string? gamePath,
+        Func<OptimizationItemDefinition, string?, (bool Optimized, string Current)>? probe = null)
+    {
+        try
+        {
+            return (probe ?? GetItemState)(item, gamePath);
+        }
+        catch (Exception ex)
+        {
+            return (false, Str.T("Str.DetectItemReadFailed", PrivacyScrub.Sanitize(ex.Message)));
+        }
     }
 
     // CLI 与已落盘检测快照共用既有 JSON 字段。

@@ -517,6 +517,7 @@
     <s:String x:Key="Str.NoItemsRunDetect">暂无优化项，请先在检测页运行检测。</s:String>
     <s:String x:Key="Str.LoadedLastScan">已加载上次扫描结果。点击“运行检测”可重新扫描。</s:String>
     <s:String x:Key="Str.LastDetectLabel">上次检测：{0} · 耗时 {1:0.0} 秒</s:String>
+  <s:String x:Key="Str.LastDetectOutdated">（之后优化项已改为 {0} 项，重新检测一次即可刷新状态）</s:String>
     <s:String x:Key="Str.NeverDetected">点击“运行检测”获取当前状态</s:String>
     <s:String x:Key="Str.CopiedDetails">已将检测详情复制到剪贴板。</s:String>
     <s:String x:Key="Str.CopiedGamePath">已将游戏路径复制到剪贴板。</s:String>
@@ -671,6 +672,8 @@
     <s:String x:Key="Str.ProfileApplySystemDone">系统设置已按方案恢复：</s:String>
     <!-- ↑ 方案相关；↓ 单项注册表优化的写入提示，键名由 SimpleRegistryTweak.AppliedMessageKey 引用 -->
     <s:String x:Key="Str.TweakAlreadyDone">本就达标，未改动</s:String>
+  <!-- 单项检测读不到时的占位（其余项照常出结果，不再整页失败） -->
+  <s:String x:Key="Str.DetectItemReadFailed">读不到当前值：{0}</s:String>
     <s:String x:Key="Str.TweakHagsApplied">已开启 HAGS</s:String>
     <s:String x:Key="Str.TweakMpoOffApplied">已禁用 MPO</s:String>
     <s:String x:Key="Str.TweakPrioSeparationApplied">已提升前台进程调度权重</s:String>
