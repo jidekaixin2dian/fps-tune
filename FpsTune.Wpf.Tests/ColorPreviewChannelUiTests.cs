@@ -13,6 +13,7 @@ namespace FpsTune.Wpf.Tests;
 /// 「色彩管理应用」时参与合成，而且只做一次。之前 shader 常驻叠加 + ICC 烘焙造成的双叠加由这组用例看守。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class ColorPreviewChannelUiTests
 {
     private static bool Child => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

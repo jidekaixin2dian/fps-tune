@@ -527,6 +527,7 @@ public sealed class PowerDetailsTests : IDisposable
     // ---------------------------------------------------------------- 离屏渲染 + 真实动作
 
     [Fact]
+    [Trait("Speed", "Slow")]
     public void Panel_renders_and_runs_actions_without_rescanning_on_filter()
     {
         const string testName = nameof(Panel_renders_and_runs_actions_without_rescanning_on_filter);

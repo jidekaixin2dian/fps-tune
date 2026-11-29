@@ -13,6 +13,7 @@ namespace FpsTune.Wpf.Tests;
 /// 阶段进度与失败态。渲染结果存 work/comparison/ui/。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class ComparisonCardUiTests
 {
     private static bool Child => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

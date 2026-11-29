@@ -11,6 +11,7 @@ namespace FpsTune.Wpf.Tests;
 /// 守住三件事：真的播了（Runs +1）、圆心取对、结束后覆盖层被移除且主题已切。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class ThemeRevealUiTests
 {
     private static bool IsChild() => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

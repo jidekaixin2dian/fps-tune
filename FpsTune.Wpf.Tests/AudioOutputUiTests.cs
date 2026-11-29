@@ -14,6 +14,7 @@ namespace FpsTune.Wpf.Tests;
 /// 以及没装引擎时的如实说明。设备与引擎全部注入，写入落在临时目录。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class AudioOutputUiTests
 {
     private static bool IsChild() => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

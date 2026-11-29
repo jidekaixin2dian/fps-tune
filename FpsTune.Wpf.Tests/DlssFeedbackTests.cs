@@ -17,6 +17,7 @@ namespace FpsTune.Wpf.Tests;
 public sealed class DlssFeedbackCollection;
 
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class DlssFeedbackTests
 {
     [Fact]

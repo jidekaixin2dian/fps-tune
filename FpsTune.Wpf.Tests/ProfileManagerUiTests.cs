@@ -16,6 +16,7 @@ namespace FpsTune.Wpf.Tests;
 /// 列表行要说清这条方案存了哪几段，深浅两套主题都要真的画出来。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class ProfileManagerUiTests
 {
     private static bool Child => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

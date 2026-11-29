@@ -15,6 +15,7 @@ namespace FpsTune.Wpf.Tests;
 /// 数据走 HUD 自己的 Timeline 缓冲（Append → Refresh → Analyze → Render 全路径）。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class HudTimelineUiTests
 {
     private static bool Child => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

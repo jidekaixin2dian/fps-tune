@@ -73,6 +73,7 @@ public sealed class Toolbox036Tests
         Assert.Equal(1, localDns.Summary.Received); Assert.NotNull(localDns.DnsMilliseconds); Assert.Null(localDns.Error);
     }
     [Fact]
+    [Trait("Speed", "Slow")]
     public void Startup_navigation_missing_home_signals_deadline_and_early_exit_do_not_leave_a_splash()
     {
         if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(Toolbox036Tests)); return; }
@@ -110,6 +111,7 @@ public sealed class Toolbox036Tests
         });
     }
     [Fact]
+    [Trait("Speed", "Slow")]
     public void Shared_feedback_reverses_and_clears_when_reduced_motion_or_unloading_applies()
     {
         if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(Toolbox036Tests)); return; }
@@ -133,6 +135,7 @@ public sealed class Toolbox036Tests
         });
     }
     [Fact]
+    [Trait("Speed", "Slow")]
     public void Network_tools_actual_buttons_cancel_export_filter_and_render_in_themes_and_layouts()
     {
         if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(Toolbox036Tests)); return; }

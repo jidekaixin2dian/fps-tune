@@ -85,6 +85,7 @@ public sealed class FilterCurveRampTests
     }
 
     [Fact]
+    [Trait("Speed", "Slow")]
     public void Game_channel_preview_follows_a_calibration_ramp()
     {
         if (!IsChild()) { DlssFeedbackTests.RunIsolated(testType: typeof(FilterCurveRampTests)); return; }

@@ -16,6 +16,7 @@ namespace FpsTune.Wpf.Tests;
 /// 以及设置页在保存失败时真的把内存与勾选态一起翻回去（真渲染、深浅两套主题、最小窗口）。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class SettingBinderUiTests
 {
     private static bool Child => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

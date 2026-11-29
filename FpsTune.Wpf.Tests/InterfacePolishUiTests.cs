@@ -9,6 +9,7 @@ using Xunit;
 namespace FpsTune.Wpf.Tests;
 
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class InterfacePolishUiTests
 {
     private static bool Child => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

@@ -12,6 +12,7 @@ using Xunit;
 namespace FpsTune.Wpf.Tests;
 
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class ProductNotificationUiTests
 {
     [Fact]

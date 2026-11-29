@@ -13,6 +13,7 @@ namespace FpsTune.Wpf.Tests;
 /// 并渲染深浅两套主题（最小窗口）留证。不注入真实鼠标事件。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class PollingRateUiTests
 {
     private static bool Child => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

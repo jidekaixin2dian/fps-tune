@@ -26,6 +26,7 @@ public sealed class SimplifiedWorkspaceTests
     }
 
     [Fact]
+    [Trait("Speed", "Slow")]
     public void Unified_driver_editor_supports_other_games_cap_only_preserves_sync_and_busy_stale_targets_are_rejected()
     {
         if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(SimplifiedWorkspaceTests)); return; }

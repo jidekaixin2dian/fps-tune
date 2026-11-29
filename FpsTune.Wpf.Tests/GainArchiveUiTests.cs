@@ -13,6 +13,7 @@ namespace FpsTune.Wpf.Tests;
 /// 渲染结果存 work/readability-frames/ui/gain-archive-*.png。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class GainArchiveUiTests
 {
     private static bool Child => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

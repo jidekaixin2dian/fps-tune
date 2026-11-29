@@ -16,6 +16,7 @@ namespace FpsTune.Wpf.Tests;
 /// 这里既断言裁剪参数，又把对比区单独渲染成位图核对真实像素。
 /// </summary>
 [Collection("BackupService serial")]
+[Trait("Speed", "Slow")]
 public sealed class ColorPreviewCornerTests
 {
     private static bool IsChild() => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

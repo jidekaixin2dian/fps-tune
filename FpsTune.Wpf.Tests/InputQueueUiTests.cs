@@ -15,6 +15,7 @@ namespace FpsTune.Wpf.Tests;
 /// 三条分支都要落到「写不写、写的是哪个值」，因为这条路径会改系统注册表。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class InputQueueUiTests
 {
     private static bool IsChild() => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

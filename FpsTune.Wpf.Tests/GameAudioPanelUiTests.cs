@@ -16,6 +16,7 @@ namespace FpsTune.Wpf.Tests;
 /// 引擎与设备全部注入，写入落在临时目录；窗口在屏幕外，不进任务栏。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class GameAudioPanelUiTests
 {
     private static bool IsChild() => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

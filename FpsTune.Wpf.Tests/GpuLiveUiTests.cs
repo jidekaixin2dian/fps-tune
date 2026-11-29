@@ -13,6 +13,7 @@ namespace FpsTune.Wpf.Tests;
 /// 再渲染深浅两套主题留证；读不到时只说明原因、不编数值。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class GpuLiveUiTests
 {
     private static bool Child => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

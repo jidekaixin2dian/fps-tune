@@ -15,6 +15,7 @@ namespace FpsTune.Wpf.Tests;
 /// 截图存 work/readability-frames/ui/hud-status-*.png，深浅主题各一张。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class HudStatusBarUiTests
 {
     private static bool Child => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

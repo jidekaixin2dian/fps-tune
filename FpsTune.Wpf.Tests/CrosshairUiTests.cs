@@ -17,6 +17,7 @@ namespace FpsTune.Wpf.Tests;
 /// 另加一条真机检查：覆盖窗在真实窗口 + 真实轮询下按推定状态显示/隐藏。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class CrosshairUiTests
 {
     [Fact]

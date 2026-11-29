@@ -15,6 +15,7 @@ namespace FpsTune.Wpf.Tests;
 /// 真实 WPF 窗口、屏外不激活、深浅两主题、PNG 落 work 供人工复核。
 /// </summary>
 [Collection("DLSS feedback UI")]
+[Trait("Speed", "Slow")]
 public sealed class PreparationEngineUiTests
 {
     private static bool IsChild() => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";
