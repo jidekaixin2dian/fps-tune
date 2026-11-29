@@ -44,9 +44,12 @@ public static class StateStore
             var text = File.ReadAllText(DetectFile, Encoding.UTF8);
             return JsonNode.Parse(text);
         }
-        catch
+        catch (Exception ex)
         {
+            // 上一次检测结果坏了：留备份、退回「没检测过」，并把原因记进诊断包——
+            // 否则用户只会看到页面空着，说不出发生过什么。
             AtomicFile.PreserveCorrupt(DetectFile);
+            FailureLog.Record("state.detect-read", ex);
             return null;
         }
     }
@@ -80,9 +83,10 @@ public static class StateStore
                     OptimizationCatalog.Items.Count)),
                 new UTF8Encoding(false));
         }
-        catch
+        catch (Exception ex)
         {
-            // 元数据写入失败不影响检测本身；状态条退回"未记录"显示。
+            // 元数据写入失败不影响检测本身；状态条退回"未记录"显示，但留一条记录进诊断包。
+            FailureLog.Record("state.detect-meta", ex);
         }
     }
 
@@ -94,8 +98,9 @@ public static class StateStore
                 return null;
             return JsonSerializer.Deserialize<DetectMeta>(File.ReadAllText(DetectMetaFile, Encoding.UTF8));
         }
-        catch
+        catch (Exception ex)
         {
+            FailureLog.Record("state.detect-meta-read", ex);
             return null;
         }
     }

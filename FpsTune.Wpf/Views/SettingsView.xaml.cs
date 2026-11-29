@@ -876,9 +876,14 @@ public partial class SettingsView : UserControl
         }
 
         // 0.2.0 C-C：导出后可直接带着预填环境摘要去提 issue（是否附上诊断包由用户自行决定）。
+        var diagBody = Str.T("Str.DiagExportedBody", path);
+        var degraded = FailureLog.FromDisk().Count;
+        if (degraded > 0)
+            diagBody += "\n\n" + Str.T("Str.DiagExportedDegraded", degraded);
+
         var askIssue = DialogService.Confirm(
             Str.T("Str.DiagnosticReport"),
-            Str.T("Str.DiagExportedBody", path) + "\n\n" + Str.T("Str.DiagAskIssue"),
+            diagBody + "\n\n" + Str.T("Str.DiagAskIssue"),
             confirmText: Str.T("Str.OpenIssue"));
         if (!askIssue)
             return;

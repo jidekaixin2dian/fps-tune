@@ -98,9 +98,11 @@ public static class AutoProfileActivityStore
                     CompactLocked(path);
             }
         }
-        catch
+        catch (Exception ex)
         {
-            // 审计写入失败不影响自动应用主流程
+            // 审计写入失败不影响自动应用主流程，但「活动记录空白」本身是用户会报的现象，
+            // 所以留一条：写入失败的原因要能在诊断包里看到。
+            FailureLog.Record("autoprofile.audit-write", ex);
         }
     }
 

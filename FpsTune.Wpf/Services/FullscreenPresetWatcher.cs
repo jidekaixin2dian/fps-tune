@@ -284,8 +284,10 @@ internal sealed class FullscreenPresetWatcher : IDisposable
             var display = DisplayTopology.Require(identity);
             return string.IsNullOrWhiteSpace(display.FriendlyName) ? display.GdiDeviceName : display.FriendlyName;
         }
-        catch
+        catch (Exception ex)
         {
+            // 显示友好名读不到时退回设备标识，不影响后续切换；留一条记录便于对账。
+            FailureLog.Record("fullscreen.display-name", ex);
             return identity;
         }
     }
@@ -305,8 +307,10 @@ internal sealed class FullscreenPresetWatcher : IDisposable
         {
             if (File.Exists(path)) File.Delete(path);
         }
-        catch
+        catch (Exception ex)
         {
+            // 临时 .icc 删不掉只会在临时目录留个文件，记一条即可。
+            FailureLog.Record("fullscreen.temp-cleanup", ex);
         }
     }
 

@@ -107,6 +107,10 @@ public static class DiagnosticReportExporter
                     new JsonSerializerOptions { WriteIndented = true }));
                 AddText(zip, "update-recovery.json", JsonSerializer.Serialize(UpdateRecovery.DiagnosticSummary(BaseDir),
                     new JsonSerializerOptions { WriteIndented = true }));
+                // 被降级处理的异常：这些地方不会弹窗，出问题时用户只能描述现象，
+                // 有了这份记录才能回答「到底哪一步静默失败了」。
+                var failureDump = FailureLog.DumpForDiagnostics();
+                AddText(zip, "failure-log.jsonl", failureDump.Length == 0 ? "(none recorded)" : failureDump);
             }
 
             MoveArchiveAtomically(stagingZip, fullTarget);

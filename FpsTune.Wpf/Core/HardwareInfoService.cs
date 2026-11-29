@@ -185,8 +185,9 @@ public static class HardwareInfoService
                 .OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0");
             return key?.GetValue("ProcessorNameString")?.ToString()?.Trim() ?? Str.T("Str.CpuUnknown");
         }
-        catch
+        catch (Exception ex)
         {
+            Services.FailureLog.Record("hardware.cpu-name", ex);
             return Str.T("Str.CpuUnknown");
         }
     }
@@ -249,8 +250,10 @@ public static class HardwareInfoService
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
+            // 显存信息读不到不影响显卡型号识别；记一条，免得用户报「显存显示不对」时无从查起。
+            Services.FailureLog.Record("hardware.gpu-registry", ex);
         }
 
         // WMI 提供在线设备列表（PNPDeviceID 对齐注册表），过滤虚拟适配器
@@ -337,8 +340,9 @@ public static class HardwareInfoService
             if (GlobalMemoryStatusEx(ref status))
                 return Math.Round(status.ullTotalPhys / 1024.0 / 1024.0 / 1024.0, 1);
         }
-        catch
+        catch (Exception ex)
         {
+            Services.FailureLog.Record("hardware.ram", ex);
         }
         return 0;
     }
