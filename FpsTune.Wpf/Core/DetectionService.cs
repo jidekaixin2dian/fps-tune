@@ -748,15 +748,19 @@ public static class DetectionService
     private static (bool Optimized, string Current) GetMmcssState()
     {
         const string basePath = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games";
+        const string profilePath = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
         var gpu = RegistryHelper.ReadValue(RegistryHive.LocalMachine, basePath, "GPU Priority")?.ToString();
         var priority = RegistryHelper.ReadValue(RegistryHive.LocalMachine, basePath, "Priority")?.ToString();
         var sched = RegistryHelper.ReadValue(RegistryHive.LocalMachine, basePath, "Scheduling Category")?.ToString();
         var sfio = RegistryHelper.ReadValue(RegistryHive.LocalMachine, basePath, "SFIO Priority")?.ToString();
+        var lazy = RegistryHelper.ReadValue(RegistryHive.LocalMachine, profilePath, "NoLazyMode")?.ToString();
+        var alwaysOn = RegistryHelper.ReadValue(RegistryHive.LocalMachine, profilePath, "AlwaysOn")?.ToString();
 
         var optimized = gpu == "8" && priority == "6"
                         && string.Equals(sched, "High", StringComparison.OrdinalIgnoreCase)
-                        && string.Equals(sfio, "High", StringComparison.OrdinalIgnoreCase);
-        return (optimized, $"GPU={gpu ?? "未设置"}, Priority={priority ?? "未设置"}, Scheduling={sched ?? "未设置"}, SFIO={sfio ?? "未设置"}");
+                        && string.Equals(sfio, "High", StringComparison.OrdinalIgnoreCase)
+                        && lazy == "1" && alwaysOn == "1";
+        return (optimized, $"GPU={gpu ?? "未设置"}, Priority={priority ?? "未设置"}, Scheduling={sched ?? "未设置"}, SFIO={sfio ?? "未设置"}, NoLazyMode={lazy ?? "未设置"}, AlwaysOn={alwaysOn ?? "未设置"}");
     }
 
     private static (bool Optimized, string Current) GetGpuPrefState(string? gamePath)

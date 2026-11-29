@@ -118,10 +118,10 @@ public class CoreLogicTests
     // ---------- catalog 完整性 ----------
 
     [Fact]
-    public void ItemCatalog_has_43_unique_items()
+    public void ItemCatalog_has_48_unique_items()
     {
         var ids = OptimizationCatalog.Items.Select(x => x.Id).ToList();
-        Assert.Equal(43, ids.Count);
+        Assert.Equal(48, ids.Count);
         Assert.Equal(ids.Count, ids.Distinct().Count());
     }
 
@@ -835,3 +835,5 @@ public class CoreLogicTests
             new NativeResult(-1, "", "系统找不到指定的文件。")));
     }
 }
+
+

@@ -64,10 +64,10 @@ public class CatalogConsistencyTests
     }
 
     [Fact]
-    public void Catalog_has_43_unique_items()
+    public void Catalog_has_48_unique_items()
     {
         var (ids, _) = LoadCatalog();
-        Assert.Equal(43, ids.Count);
+        Assert.Equal(48, ids.Count);
     }
 
     [Fact]
@@ -131,7 +131,11 @@ public class CatalogConsistencyTests
             "gpu-pstate-lock", "dyntick-off",
             "keyboard-latency", "usb-power-save-off", "net-nagle-off",
             // P3-10 扩展三项（catalog 36 项起）
-            "mouse-latency", "pcie-aspm-off", "nic-power-save-off"
+            "mouse-latency", "pcie-aspm-off", "nic-power-save-off",
+            // 0.7.0 起补的五项里，只有大系统缓存、显卡抢占与服务宿主合并需要重启
+            "large-system-cache",
+            // 0.7.0 新增：显卡抢占实验项与服务宿主合并都要重启才彻底生效
+            "gpu-preemption-off", "svchost-merge"
         };
         var (_, reboot) = LoadCatalog();
         var actual = reboot.Where(kv => kv.Value).Select(kv => kv.Key).ToHashSet();
@@ -407,3 +411,5 @@ public class CatalogConsistencyTests
             "LangService.Load() 只应在 App.xaml.cs 的 GUI 分支调用，却发现: " + string.Join(", ", offenders));
     }
 }
+
+

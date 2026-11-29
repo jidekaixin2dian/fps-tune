@@ -669,6 +669,21 @@
     <s:String x:Key="Str.ProfileSystemEmpty">这次没读到可保存的系统设置，只存了勾选的优化项。声音、电源、显卡、分辨率都要先有实际配置才会被存下。</s:String>
     <s:String x:Key="Str.ProfileApplySystemConfirm">这条方案还存了 {0}，现在一起恢复？（会切换分辨率、改写显卡配置与电源方案）</s:String>
     <s:String x:Key="Str.ProfileApplySystemDone">系统设置已按方案恢复：</s:String>
+    <!-- ↑ 方案相关；↓ 单项注册表优化的写入提示，键名由 SimpleRegistryTweak.AppliedMessageKey 引用 -->
+    <s:String x:Key="Str.TweakAlreadyDone">本就达标，未改动</s:String>
+    <s:String x:Key="Str.TweakHagsApplied">已开启 HAGS</s:String>
+    <s:String x:Key="Str.TweakMpoOffApplied">已禁用 MPO</s:String>
+    <s:String x:Key="Str.TweakPrioSeparationApplied">已提升前台进程调度权重</s:String>
+    <s:String x:Key="Str.TweakWerOffApplied">已关闭错误报告</s:String>
+    <s:String x:Key="Str.TweakTransparencyOffApplied">已关闭透明特效</s:String>
+    <s:String x:Key="Str.TweakNetThrottlingOffApplied">已解除网络限流</s:String>
+    <s:String x:Key="Str.TweakSysResponsivenessApplied">已降低后台响应保留</s:String>
+    <s:String x:Key="Str.TweakPagingExecApplied">已开启内核常驻内存</s:String>
+    <s:String x:Key="Str.TweakDxVrrApplied">已启用 DirectX 可变刷新率优化</s:String>
+    <s:String x:Key="Str.TweakLargeSystemCacheApplied">已启用大系统缓存</s:String>
+    <s:String x:Key="Str.TweakGpuPreemptionOffApplied">已尝试关闭显卡命令抢占</s:String>
+    <s:String x:Key="Str.TweakStartupDelayOffApplied">已取消启动项延迟</s:String>
+    <s:String x:Key="Str.TweakSvchostMergeApplied">已合并系统服务宿主进程</s:String>
 
     <!-- 备份页：文件状态列表（P2-11） -->
     <s:String x:Key="Str.BackupFilesCard">备份文件</s:String>
@@ -1374,7 +1389,7 @@
     <s:String x:Key="Str.EqRefresh">刷新设备</s:String>
     <s:String x:Key="Str.EqOutput">均衡器输出设备</s:String>
     <s:String x:Key="Str.GameAudioTitle">游戏听声</s:String>
-    <s:String x:Key="Str.GameAudioIntro">三个旋钮换一条曲线：风噪抵消压掉低频轰鸣，脚步增强抬起摩擦声，防炸耳给枪声和爆炸留出余量。生成后仍是普通的十段曲线，可以继续手动微调。</s:String>
+    <s:String x:Key="Str.GameAudioIntro">三个旋钮换一条曲线：风噪抵消压掉低频底噪，脚步增强抬起细碎的脚步，防炸耳给枪声和爆炸留出余量。生成后仍是普通的十段曲线，可以继续手动微调。</s:String>
     <s:String x:Key="Str.GameAudioWind">风噪抵消</s:String>
     <s:String x:Key="Str.GameAudioFootstep">脚步增强</s:String>
     <s:String x:Key="Str.GameAudioTamer">防炸耳</s:String>
@@ -1663,6 +1678,7 @@
     <s:String x:Key="Str.HudRecording">正在记录：{0}</s:String>
     <s:String x:Key="Str.HudWaitingFrames">等待新帧样本…</s:String>
     <s:String x:Key="Str.HudWindow">最近 {0} 秒 · {1} 帧</s:String>
+    <s:String x:Key="Str.HudWindowShort">{0:0.0} 秒 · {1} 帧</s:String>
     <s:String x:Key="Str.HudRecoveryUnavailable">快捷键与托盘入口均不可用，暂不启用点击穿透。</s:String>
     <s:String x:Key="Str.HudThroughFailed">Windows 未能切换点击穿透，请重开悬浮窗。</s:String>
     <s:String x:Key="Str.HudRestoreFailed">未能找回悬浮窗，请关闭后重新打开。</s:String>
@@ -2888,7 +2904,7 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.StartupWhySecurity">安全与反作弊组件，关掉可能进不了对局。</s:String>
     <s:String x:Key="Str.StartupWhyAccelerator">加速器：开游戏前要用它连线路，登录自启方便。</s:String>
     <s:String x:Key="Str.StartupWhyGame">游戏平台：启动游戏和更新都要用它。</s:String>
-    <s:String x:Key="Str.StartupWhyPeripheral">外设软件：宏、灯效与按键映射依赖它。</s:String>
+    <s:String x:Key="Str.StartupWhyPeripheral">外设软件：按键映射与光效依赖它。</s:String>
     <s:String x:Key="Str.StartupWhyCloud">云盘后台同步会占磁盘与网络，用的时候再开。</s:String>
     <s:String x:Key="Str.StartupWhyMedia">影音客户端没必要跟着开机，听的时候再打开。</s:String>
     <s:String x:Key="Str.StartupWhyUpdater">更新器会定时连网检查，不需要常驻。</s:String>
@@ -2915,7 +2931,7 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.GpuThrottleThermal">温度降频</s:String>
     <s:String x:Key="Str.GpuThrottleThermalHw">硬件温度保护</s:String>
     <s:String x:Key="Str.GpuThrottleSlowdown">硬件限速</s:String>
-    <s:String x:Key="Str.GpuThrottleBrake">功耗刹车</s:String>
+    <s:String x:Key="Str.GpuThrottleBrake">功耗受限</s:String>
     <s:String x:Key="Str.GpuUnavailableNoSmi">读不到显卡状态：{0}（需要 NVIDIA 驱动自带的 nvidia-smi）</s:String>
     <s:String x:Key="Str.GpuUnavailableParse">显卡回报的数据格式不认识，读不到明细。</s:String>
     <s:String x:Key="Str.GpuVerdictUnavailable">不可用</s:String>
@@ -2960,7 +2976,7 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.ComparisonSampleNote">结论按每 10 秒一段估计：改前 {0} 段、改后 {1} 段、共 {2} 段样本。段独立性弱于完整录制，想要更硬的证据就用同一设置再测一次。</s:String>
     <s:String x:Key="Str.ComparisonAdviceKeep">这次对照确认了收益，改动保持生效即可。</s:String>
     <s:String x:Key="Str.ComparisonAdviceRollback">没有值得保留的收益，建议还原改动；也可以先继续用再观察。</s:String>
-    <s:String x:Key="Str.ComparisonAdviceInsufficient">这次没分出高下（波动盖过了差异），换空旷场景或再测一次。</s:String>
+    <s:String x:Key="Str.ComparisonAdviceInsufficient">这次没分出高下（波动盖过了差异），换个简单场景再测一次。</s:String>
     <s:String x:Key="Str.ComparisonRollbackNow">立即回滚</s:String>
     <s:String x:Key="Str.ComparisonRolledBack">已还原</s:String>
     <s:String x:Key="Str.ComparisonRollingBack">正在按备份还原本次改动…</s:String>

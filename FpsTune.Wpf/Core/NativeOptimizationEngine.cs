@@ -13,7 +13,7 @@ public static partial class NativeOptimizationEngine
     private const string UltimatePowerGuid = "e9a42b02-d5df-448d-aa00-03f14749eb61";
 
     /// <summary>目标值与现值已经一致时的统一回执（键鼠缓冲与通用注册表写入共用）。</summary>
-    private const string AlreadyDoneMessage = "本就达标，未改动";
+    private static string AlreadyDoneMessage => Str.T("Str.TweakAlreadyDone");
 
     public static IReadOnlyList<OptimizationApplyResult> ApplyAll(IEnumerable<string> ids, string? gamePath,
         Func<string, IReadOnlyList<BackupRecord>>? beforeApply = null,
@@ -153,7 +153,7 @@ public static partial class NativeOptimizationEngine
         OptimizationItemDefinition item, string? gamePath, BackupRecord? backup = null)
     {
         if (SimpleRegistryTweak.For(item.Id) is { } tweak)
-            return RegistrySetIfDifferent(tweak.Hive, tweak.Path, tweak.Name, tweak.Value, RegistryValueKind.DWord, tweak.AppliedMessage);
+            return RegistrySetIfDifferent(tweak.Hive, tweak.Path, tweak.Name, tweak.Value, RegistryValueKind.DWord, tweak.AppliedMessageKey);
 
         switch (item.Id)
         {
@@ -269,29 +269,33 @@ public static partial class NativeOptimizationEngine
         return (true, changed, false, changed ? "已关闭 Xbox 后台录制" : "Xbox 后台录制本就关闭");
     }
 
-    // MMCSS 游戏档位：与 PowerShell 引擎一致，写入全部四个值。
+    // MMCSS 游戏档位：与 PowerShell 引擎一致，写入游戏任务四项；另外在系统档级别关掉懒模式并常驻，
+    // 否则游戏一空闲就被降档，切回画面时又要重新抬优先级。
     private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyMmcssGames()
     {
-        const string basePath = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games";
-        var targets = new (string Name, object Value, RegistryValueKind Kind)[]
+        const string gamesPath = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games";
+        const string profilePath = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
+        var targets = new (string Path, string Name, object Value, RegistryValueKind Kind)[]
         {
-            ("GPU Priority", 8, RegistryValueKind.DWord),
-            ("Priority", 6, RegistryValueKind.DWord),
-            ("Scheduling Category", "High", RegistryValueKind.String),
-            ("SFIO Priority", "High", RegistryValueKind.String),
+            (gamesPath, "GPU Priority", 8, RegistryValueKind.DWord),
+            (gamesPath, "Priority", 6, RegistryValueKind.DWord),
+            (gamesPath, "Scheduling Category", "High", RegistryValueKind.String),
+            (gamesPath, "SFIO Priority", "High", RegistryValueKind.String),
+            (profilePath, "NoLazyMode", 1, RegistryValueKind.DWord),
+            (profilePath, "AlwaysOn", 1, RegistryValueKind.DWord),
         };
 
         var changed = false;
         foreach (var t in targets)
         {
-            var current = RegistryHelper.ReadValue(RegistryHive.LocalMachine, basePath, t.Name);
+            var current = RegistryHelper.ReadValue(RegistryHive.LocalMachine, t.Path, t.Name);
             var matches = t.Kind == RegistryValueKind.DWord
                 ? current is not null && Convert.ToInt64(current) == Convert.ToInt64(t.Value)
                 : string.Equals(current?.ToString(), (string)t.Value, StringComparison.OrdinalIgnoreCase);
             if (matches)
                 continue;
 
-            RegistryHelper.SetValue(RegistryHive.LocalMachine, basePath, t.Name, t.Value, t.Kind);
+            RegistryHelper.SetValue(RegistryHive.LocalMachine, t.Path, t.Name, t.Value, t.Kind);
             changed = true;
         }
 
@@ -594,14 +598,14 @@ public static partial class NativeOptimizationEngine
     }
 
     private static (bool Ok, bool Changed, bool Skipped, string Message) RegistrySetIfDifferent(
-        RegistryHive hive, string path, string name, object value, RegistryValueKind kind, string successMessage)
+        RegistryHive hive, string path, string name, object value, RegistryValueKind kind, string successMessageKey)
     {
         var current = RegistryHelper.ReadValue(hive, path, name);
         if (current is not null && string.Equals(current.ToString(), value.ToString(), StringComparison.OrdinalIgnoreCase))
             return (true, false, false, AlreadyDoneMessage);
 
         RegistryHelper.SetValue(hive, path, name, value, kind);
-        return (true, true, false, successMessage);
+        return (true, true, false, Str.T(successMessageKey));
     }
 
     /// <summary>
