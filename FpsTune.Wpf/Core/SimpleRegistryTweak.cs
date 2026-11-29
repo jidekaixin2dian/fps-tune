@@ -4,7 +4,8 @@ namespace FpsTune.Wpf.Core;
 
 /// <summary>由单个注册表 DWORD 表示的优化项。检测、备份和写入共用此目标。</summary>
 /// <param name="AppliedMessageKey">写入成功后的提示文案资源键，由调用方经 <c>Str.T</c> 解析。</param>
-internal sealed record SimpleRegistryTweak(RegistryHive Hive, string Path, string Name, int Value, string AppliedMessageKey)
+internal sealed record SimpleRegistryTweak(RegistryHive Hive, string Path, string Name, int Value, string AppliedMessageKey,
+    bool KeyMustExist = false)
 {
     internal static SimpleRegistryTweak? For(string id) => id switch
     {
@@ -24,6 +25,9 @@ internal sealed record SimpleRegistryTweak(RegistryHive Hive, string Path, strin
         "gpu-preemption-off" => new(RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Scheduler", "EnablePreemption", 0, "Str.TweakGpuPreemptionOffApplied"),
         "startup-delay-off" => new(RegistryHive.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Serialize", "StartupDelayInMSec", 0, "Str.TweakStartupDelayOffApplied"),
         "svchost-merge" => new(RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Control", "SvcHostSplitThresholdInKB", -1, "Str.TweakSvchostMergeApplied"),
+        // NVMe 空闲省电：只有装了 stornvme 的机器才有这个键，没装就跳过，别凭空造键。
+        "nvme-idle-power-off" => new(RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Services\stornvme\Parameters\Device",
+            "IdlePowerMode", 0, "Str.TweakNvmeIdleOffApplied", KeyMustExist: true),
         _ => null
     };
 }

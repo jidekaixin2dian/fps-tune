@@ -1,4 +1,4 @@
-﻿using Microsoft.Win32;
+using Microsoft.Win32;
 
 namespace FpsTune.Wpf.Core;
 
@@ -28,6 +28,17 @@ public static class RegistryHelper
     {
         return ReadSnapshot(hive, path, name).Existed;
     }
+
+    /// <summary>键本身在不在。有些项（例如 stornvme 的调优）只在对应驱动装了的机器上才有意义。</summary>
+    public static bool KeyExists(RegistryHive hive, string path)
+    {
+        if (KeyExistsOverride is not null) return KeyExistsOverride(hive, path);
+        using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
+        using var key = baseKey.OpenSubKey(path);
+        return key is not null;
+    }
+
+    internal static Func<RegistryHive, string, bool>? KeyExistsOverride { get; set; }
 
     public static void SetValue(RegistryHive hive, string path, string name, object value, RegistryValueKind kind)
     {

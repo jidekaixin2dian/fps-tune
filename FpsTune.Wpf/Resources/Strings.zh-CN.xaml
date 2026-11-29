@@ -695,6 +695,8 @@
     <s:String x:Key="Str.TweakGpuPreemptionOffApplied">已尝试关闭显卡命令抢占</s:String>
     <s:String x:Key="Str.TweakStartupDelayOffApplied">已取消启动项延迟</s:String>
     <s:String x:Key="Str.TweakSvchostMergeApplied">已合并系统服务宿主进程</s:String>
+    <s:String x:Key="Str.TweakNvmeIdleOffApplied">已关闭 NVMe 空闲降功耗</s:String>
+    <s:String x:Key="Str.TweakKeyMissing">这台机器没有对应硬件或驱动，已跳过</s:String>
 
     <!-- 备份页：文件状态列表（P2-11） -->
     <s:String x:Key="Str.BackupFilesCard">备份文件</s:String>

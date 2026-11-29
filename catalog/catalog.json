@@ -690,6 +690,20 @@
       "reboot": false,
       "kind": "registry",
       "group": "系统与调度"
+    },
+    {
+      "id": "nvme-idle-power-off",
+      "name": "关闭 NVMe 空闲降功耗",
+      "nameEn": "Keep NVMe drives out of idle low-power states",
+      "description": "把 stornvme 的空闲省电模式设为不进入低功耗态，减少加载场景里的存储延迟抖动。多数机器本来就是这个值，只有被厂商工具调高过时才会变化。",
+      "descriptionEn": "Sets the stornvme idle power mode so drives stay out of low-power states, reducing storage latency spikes while loading. Most machines already use this value; it only changes where vendor tools raised it.",
+      "sideEffect": "固态硬盘空闲功耗与温度略升；笔记本电池续航会短一些，散热差的机器更明显。",
+      "sideEffectEn": "Idle power and temperature of the SSD rise slightly; laptop battery life gets shorter, more so on poorly cooled machines.",
+      "admin": true,
+      "default": false,
+      "reboot": true,
+      "kind": "registry",
+      "group": "系统与调度"
     }
   ],
   "presets": {

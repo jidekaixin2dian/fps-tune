@@ -149,11 +149,19 @@ public static partial class NativeOptimizationEngine
             : (true, false, false, "鼠标加速本已关闭");
     }
 
+    /// <summary>测试用：跑单项应用而不经过 ApplyAll（不建备份、不弹窗、不落收据）。</summary>
+    internal static (bool Ok, bool Changed, bool Skipped, string Message) ApplyOneForTest(
+        OptimizationItemDefinition item, string? gamePath = null) => ApplyOne(item, gamePath);
+
     private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyOne(
         OptimizationItemDefinition item, string? gamePath, BackupRecord? backup = null)
     {
-        if (SimpleRegistryTweak.For(item.Id) is { } tweak)
+        if (SimpleRegistryTweak.For(item.Id) is { } tweak)        {
+            // 驱动/硬件不存在时键也不存在：写下去只会造出一个空键，检测还会永远报未达标。
+            if (tweak.KeyMustExist && !RegistryHelper.KeyExists(tweak.Hive, tweak.Path))
+                return (false, false, true, Str.T("Str.TweakKeyMissing"));
             return RegistrySetIfDifferent(tweak.Hive, tweak.Path, tweak.Name, tweak.Value, RegistryValueKind.DWord, tweak.AppliedMessageKey);
+        }
 
         switch (item.Id)
         {

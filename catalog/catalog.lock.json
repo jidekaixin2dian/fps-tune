@@ -1,6 +1,6 @@
 {
   "CatalogVersion": 1,
-  "ItemCount": 48,
+  "ItemCount": 49,
   "RebootItems": [
     "dyntick-off",
     "gpu-preemption-off",
@@ -14,6 +14,7 @@
     "mpo-off",
     "net-nagle-off",
     "nic-power-save-off",
+    "nvme-idle-power-off",
     "paging-exec",
     "pcie-aspm-off",
     "power-tuning",
@@ -22,5 +23,5 @@
     "usb-power-save-off",
     "wsearch-off"
   ],
-  "Fingerprint": "24bade22180a0ec3"
+  "Fingerprint": "090c6672d175c36f"
 }

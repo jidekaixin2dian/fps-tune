@@ -445,6 +445,10 @@ public static class DetectionService
     internal static (bool Optimized, string Current) GetItemState(OptimizationItemDefinition item, string? gamePath)
     {
         if (item.Id == "mem-compress-off") return (false, Str.T("Str.MemoryCompressionUnavailable"));
+        if (SimpleRegistryTweak.For(item.Id) is { KeyMustExist: true } missing
+            && !RegistryHelper.KeyExists(missing.Hive, missing.Path))
+            return (false, Str.T("Str.TweakKeyMissing"));
+
         var target = SimpleRegistryTweak.For(item.Id) is { } tweak
             ? (tweak.Hive, tweak.Path, tweak.Name, tweak.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
             : item.Id switch
