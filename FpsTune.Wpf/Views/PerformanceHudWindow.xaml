@@ -32,8 +32,17 @@
                 <TextBlock x:Name="StutterText" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13"
                            HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,2,0"/>
             </Grid>
-            <TextBlock x:Name="ScopeText" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,16,0,0"/>
-            <TextBlock x:Name="CaptureStatus" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,5,0,0"/>
+            <!-- 状态条：第一行「状态点 + 一句状态 + 采样细节」，采样失败外再加一行原因（不再堆成两行长句）。 -->
+            <Border x:Name="StatusBar" Margin="4,10,4,0" Padding="0,7,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource WindowBorderBrush}">
+                <Grid>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Ellipse x:Name="StatusDot" Width="6" Height="6" Margin="0,0,7,0" VerticalAlignment="Center" Fill="{DynamicResource TextMutedBrush}"/>
+                    <TextBlock x:Name="ScopeText" Grid.Column="1" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="CaptureStatus" Grid.Column="2" Foreground="{DynamicResource TextMutedBrush}" FontSize="12" Margin="10,0,0,0" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="CaptureReason" Grid.Row="1" Grid.ColumnSpan="3" Margin="13,5,0,0" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="12" TextWrapping="Wrap" Visibility="Collapsed"/>
+                </Grid>
+            </Border>
         </StackPanel>
     </Grid>
 </Window>

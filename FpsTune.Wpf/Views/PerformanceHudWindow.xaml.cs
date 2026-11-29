@@ -119,10 +119,21 @@ public partial class PerformanceHudWindow : Window
         ScopeText.Text = _interactionError ?? (_through ? Str.T("Str.HudLocked") : _session.IsRunning
             ? Str.T("Str.HudRecording", _session.Conditions?.GameName ?? _session.SessionName) : Str.T("Str.HudIdle"));
         ScopeText.Visibility = _appearance.Layout != "card" && _interactionError is null ? Visibility.Collapsed : Visibility.Visible;
-        CaptureStatus.Text = !_session.IsRunning ? Str.T("Str.HudRecordForFps")
-            : _session.CurrentFpsUnavailableReasonKey is { } reason ? Str.T(reason)
-            : fps is null ? Str.T("Str.HudWaitingFrames") : Str.T("Str.HudWindow", fps.WindowSeconds.ToString("F1"), fps.Samples);
-        HudRoot.ToolTip = CaptureStatus.Text + "\n" + ScopeText.Text;
+        var reason = _session.CurrentFpsUnavailableReasonKey;
+        // 采样失败单独占一行（原因可能很长），第一行只留短细节；没录制时右侧不重复提示。
+        CaptureReason.Text = reason is { } reasonKey ? Str.T(reasonKey) : "";
+        CaptureStatus.Text = !_session.IsRunning ? ""
+            : reason is not null ? ""
+            : fps is null ? Str.T("Str.HudWaitingFrames")
+            : Str.T("Str.HudWindowShort", fps.WindowSeconds, fps.Samples);
+        var compact = HudLayout.For(_appearance.Layout).Compact;
+        CaptureStatus.Visibility = compact || CaptureStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        CaptureReason.Visibility = compact || CaptureReason.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        // 状态点一眼区分三种状态：出错红、录制中强调色、其余中性；配色跟随主题资源。
+        StatusDot.Fill = (Brush)FindResource(
+            _interactionError is not null || reason is not null ? "DangerBrush"
+            : _session.IsRunning ? "AccentBrush" : "TextMutedBrush");
+        HudRoot.ToolTip = _interactionError ?? (CaptureStatus.Text + "\n" + ScopeText.Text);
     }
     private static string Percent(double? value) => value is { } number && double.IsFinite(number) ? $"{number:F0}%" : "—";
 
@@ -212,7 +223,10 @@ public partial class PerformanceHudWindow : Window
         FpsText.Margin = LowText.Margin = layout.Compact ? new Thickness(5, 0, 0, 0) : default;
         MemoryText.Visibility = VramText.Visibility = layout.Compact ? Visibility.Collapsed : Visibility.Visible;
         CpuText.Margin = GpuText.Margin = layout.Compact ? default : new Thickness(0, 4, 0, 4);
-        CaptureStatus.Visibility = layout.Compact ? Visibility.Collapsed : Visibility.Visible;
+        CaptureStatus.Visibility = layout.Compact || CaptureStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        CaptureReason.Visibility = layout.Compact || CaptureReason.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        // 紧凑布局只有读数，状态条整体收起；card/strip 才露出状态点与状态句。
+        StatusBar.Visibility = layout.Compact ? Visibility.Collapsed : Visibility.Visible;
         // 帧时间折线与「拍下现场」只在卡片布局露出：紧凑/条形布局以读数为主。
         TimelineArea.Visibility = layout.Compact ? Visibility.Collapsed : Visibility.Visible;
         EvidenceButton.Visibility = layout.Compact ? Visibility.Collapsed : Visibility.Visible;
@@ -221,10 +235,10 @@ public partial class PerformanceHudWindow : Window
         ScopeText.Visibility = _appearance.Layout == "card" ? Visibility.Visible : Visibility.Collapsed;
         ShowInteractionState();
         var clear = _appearance.Transparency >= 75;
-        foreach (var text in MetricText(HudMetrics).Append(CaptureStatus).Append(ScopeText))
+        foreach (var text in MetricText(HudMetrics).Append(CaptureStatus).Append(ScopeText).Append(CaptureReason))
         {
             if (clear) text.Foreground = Brushes.White;
-            else text.SetResourceReference(Control.ForegroundProperty, text == CaptureStatus || text == ScopeText ? "TextSecondaryBrush" : "TextPrimaryBrush");
+            else text.SetResourceReference(Control.ForegroundProperty, text == CaptureStatus || text == ScopeText || text == CaptureReason ? "TextSecondaryBrush" : "TextPrimaryBrush");
         }
         HudMetrics.Effect = clear ? new DropShadowEffect { Color = Colors.Black, BlurRadius = 3, ShadowDepth = 1, Opacity = .9 } : null;
         if (IsLoaded)
