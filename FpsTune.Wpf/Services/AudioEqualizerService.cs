@@ -41,6 +41,9 @@ public static class AudioEqualizerService
     internal static Func<DateTimeOffset>? ClockOverride;
     /// <summary>默认输出轮询间隔，参考实现按固定节流读默认端点。</summary>
     public const int PollIntervalMs = 2000;
+
+    /// <summary>跟随默认输出时等待全局写入闸的时间：跨过一次并发写入，又不至于卡住界面。</summary>
+    internal static TimeSpan FollowGateTimeout { get; set; } = TimeSpan.FromMilliseconds(500);
     private static string BackupDir => BackupDirOverride ?? Path.Combine(UserDataPaths.Root, "audio-equalizer");
     private static string ReceiptPath => Path.Combine(BackupDir, "receipt.json");
     private static string PauseFlagPath => Path.Combine(BackupDir, "takeover-paused");
@@ -193,7 +196,12 @@ public static class AudioEqualizerService
         AudioOutput? target = null;
         try
         {
-            using var gate = SystemMutationGate.Acquire(TimeSpan.Zero);
+            // 跟随默认输出是「用户切了设备就补一次写入」的路径，不是后台任务：
+            // 之前用零等待，撞上任意一次并发的系统写入（例如同时点的还原、电源写入）
+            // 就立刻退回「正忙」，用户看到的是「刚才明明点了跟随却没生效」。
+            // 这里给一个短等待——写入本身通常几十毫秒，500 毫秒足够跨过一次并发，
+            // 真的卡住才报忙。
+            using var gate = SystemMutationGate.Acquire(FollowGateTimeout);
             if (TakeoverPaused) return new(false, "Str.EqTakeoverPaused", Str.T("Str.EqTakeoverPaused"));
             target = DefaultOutput();
             if (target is null || !Guid.TryParse(target.Id, out var deviceId))
