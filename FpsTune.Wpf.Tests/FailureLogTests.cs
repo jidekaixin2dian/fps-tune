@@ -8,6 +8,7 @@ namespace FpsTune.Wpf.Tests;
 /// 合理归合理，但出问题时只能靠猜。这里守三件事：
 /// 记录本身不能抛（否则记录变成新的故障源）、消息必须脱敏、条数必须有上限。
 /// </summary>
+[Collection("BackupService serial")]
 public class FailureLogTests
 {
     private static string NewDir()
@@ -19,6 +20,7 @@ public class FailureLogTests
         var dir = NewDir();
         var previous = FailureLog.BaseDirOverride;
         FailureLog.BaseDirOverride = dir;
+        FailureLog.ResetForTests();
         try
         {
             FailureLog.Record("test.first", new InvalidOperationException("第一条"));
@@ -43,6 +45,7 @@ public class FailureLogTests
         var dir = NewDir();
         var previous = FailureLog.BaseDirOverride;
         FailureLog.BaseDirOverride = dir;
+        FailureLog.ResetForTests();
         try
         {
             FailureLog.Record("test.paths", new IOException(@"拒绝访问 C:\Users\Somebody\AppData\Local\FpsTune\x.json"));
@@ -85,6 +88,7 @@ public class FailureLogTests
         var dir = NewDir();
         var previous = FailureLog.BaseDirOverride;
         FailureLog.BaseDirOverride = dir;
+        FailureLog.ResetForTests();
         try
         {
             FailureLog.Record("disk.one", new InvalidDataException("坏数据"));
@@ -110,6 +114,7 @@ public class FailureLogTests
         var dir = NewDir();
         var previous = FailureLog.BaseDirOverride;
         FailureLog.BaseDirOverride = dir;
+        FailureLog.ResetForTests();
         try
         {
             FailureLog.Record("clear.me", new Exception("x"));

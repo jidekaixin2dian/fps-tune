@@ -25,7 +25,9 @@ public class MissingKeySkipTests
             var state = DetectionService.GetItemState(NvmeItem(), null);
 
             Assert.False(state.Optimized);
-            Assert.False(string.IsNullOrWhiteSpace(state.Current));
+            // 无 Application.Current 时 Str.T 返回 "!键名!"，所以这里断言键名而不是中文：
+            // 删掉跳过分支后会返回另一条文案，这条断言会真的失败。
+            Assert.Contains("TweakKeyMissing", state.Current);
         }
         finally
         {
@@ -81,6 +83,32 @@ public class MissingKeySkipTests
             RegistryHelper.KeyExistsOverride = previousKey;
             RegistryHelper.SnapshotOverride = previousSnapshot;
             RegistryHelper.SetOverride = previousSet;
+        }
+    }
+
+    [Fact]
+    public void ApplyAll_skips_before_asking_for_a_backup()
+    {
+        var previousKey = RegistryHelper.KeyExistsOverride;
+        var backupRequests = 0;
+        RegistryHelper.KeyExistsOverride = (_, _) => false;
+        try
+        {
+            var results = NativeOptimizationEngine.ApplyAll(
+                new[] { "nvme-idle-power-off" },
+                null,
+                beforeApply: _ => { backupRequests++; return Array.Empty<BackupRecord>(); });
+
+            var single = Assert.Single(results);
+            Assert.True(single.Skipped);
+            Assert.False(single.Ok);
+            // 跳过要发生在申请备份之前：否则备份页会留一条「可还原」记录，
+            // 而那条改动其实从未发生，只能靠用户手动点一次还原才消失。
+            Assert.Equal(0, backupRequests);
+        }
+        finally
+        {
+            RegistryHelper.KeyExistsOverride = previousKey;
         }
     }
 }

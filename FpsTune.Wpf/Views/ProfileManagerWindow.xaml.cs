@@ -114,7 +114,7 @@ public partial class ProfileManagerWindow : Window
         RefreshSummary();
     }
 
-    private void LoadRow_Click(object sender, RoutedEventArgs e)
+    private async void LoadRow_Click(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is not ProfileRow row)
             return;
@@ -131,10 +131,23 @@ public partial class ProfileManagerWindow : Window
             var labels = string.Join(SectionSeparator, extras.SectionLabels());
             if (DialogService.Confirm(Str.T("Str.Profiles"), Str.T("Str.ProfileApplySystemConfirm", labels), danger: true))
             {
-                var steps = ProfileApply.Run(extras, AppState.GamePath);
-                var detail = string.Join("\n", steps.Select(s => (s.Ok ? "✓ " : "· ") + s.Message));
-                DialogService.Info(Str.T("Str.Profiles"),
-                    Str.T("Str.ProfileApplySystemDone") + "\n\n" + detail);
+                // 这一段要切分辨率、写 NVIDIA 配置、套 ICC 与振动，全在 UI 线程上会把窗口冻住；
+                // 与「跟随默认输出」一样扔到线程池，期间把按钮禁掉避免连点。
+                var button = sender as FrameworkElement;
+                if (button is not null)
+                    button.IsEnabled = false;
+                try
+                {
+                    var steps = await Task.Run(() => ProfileApply.Run(extras, AppState.GamePath));
+                    var detail = string.Join("\n", steps.Select(s => (s.Ok ? "✓ " : "· ") + s.Message));
+                    DialogService.Info(Str.T("Str.Profiles"),
+                        Str.T("Str.ProfileApplySystemDone") + "\n\n" + detail);
+                }
+                finally
+                {
+                    if (button is not null)
+                        button.IsEnabled = true;
+                }
             }
         }
         if (hit.Ids.Count == 0)

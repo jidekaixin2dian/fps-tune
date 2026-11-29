@@ -16,11 +16,15 @@ public sealed class DetectMetaTests : IDisposable
     {
         Directory.CreateDirectory(_baseDir);
         StateStore.BaseDirOverride = _baseDir;
+        // 损坏文件会走 StateStore 的错误分支，那里会记 failure-log；
+        // 不重定向的话，跑测试会往开发机（甚至构建机用户目录）塞一条假故障。
+        FailureLog.BaseDirOverride = _baseDir;
     }
 
     public void Dispose()
     {
         StateStore.BaseDirOverride = null;
+        FailureLog.BaseDirOverride = null;
         if (Directory.Exists(_baseDir))
             Directory.Delete(_baseDir, recursive: true);
     }

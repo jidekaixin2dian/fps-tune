@@ -58,6 +58,8 @@ public class ProfileExtrasTests
         Assert.Equal(Nvidia.GameExe, back.Extras.Nvidia!.GameExe);
         Assert.Equal(Nvidia.ForegroundLimit, back.Extras.Nvidia.ForegroundLimit);
         Assert.Equal(Fullscreen.Channel, back.Extras.Fullscreen!.Channel);
+        Assert.Equal(Icc.ProfileName, back.Extras.Icc!.ProfileName);
+        Assert.Equal(Vibrance.Percent, back.Extras.Vibrance!.Percent);
         Assert.Equal(Fullscreen.PresetName, back.Extras.Fullscreen.PresetName);
     }
 

@@ -36,6 +36,15 @@ public static partial class NativeOptimizationEngine
                 continue;
             }
 
+            // 键本身就不存在的机器，连预写备份都不该产生：跳过发生在前置判定里，
+            // 否则 beforeApply 会先落一条「待还原」记录，事后既不改也没法消掉。
+            if (SimpleRegistryTweak.For(id) is { KeyMustExist: true } need &&
+                !RegistryHelper.KeyExists(need.Hive, need.Path))
+            {
+                results.Add(new OptimizationApplyResult(id, def.Name, false, false, true, Str.T("Str.TweakKeyMissing")));
+                continue;
+            }
+
             var started = false;
             try
             {

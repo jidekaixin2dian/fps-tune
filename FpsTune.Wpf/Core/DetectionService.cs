@@ -38,9 +38,11 @@ public static class DetectionService
         {
             checks = BuildChecks();
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // 检查项是附加信息（管理员、虚拟化、显示模式等），读不到时不能把整批检测拖垮。
+            // 检查项是附加信息（管理员、虚拟化、显示模式等），读不到时不能把整批检测拖垮；
+            // 但要说清为什么整块不见了，否则用户只能报「这里什么都没有」。
+            FailureLog.Record("detect.build-checks", ex);
             checks = Array.Empty<Check>();
         }
 

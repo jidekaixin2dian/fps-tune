@@ -9,6 +9,7 @@ namespace FpsTune.Wpf.Tests;
 /// 的分母会一直是老数字。以前没有任何地方能判断这件事，用户只能把离开的项当成 bug。
 /// 现在元数据里记目录指纹，跟当前目录对不上就在状态行加一句「重新检测一次」。
 /// </summary>
+[Collection("BackupService serial")]
 public class DetectSnapshotStalenessTests
 {
     private static string CurrentFingerprint()
