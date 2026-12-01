@@ -47,4 +47,21 @@ public sealed class PresentMonSamplerTests
         // 大小写与空行容错：不同版本的措辞大小写不一致。
         Assert.Equal(12, PresentMonSampler.MaxLostEvents(["  warning: 12 etw events WERE lost"]));
     }
+
+    [Fact]
+    public void Path_bound_v2_attempts_keep_the_verified_pid_and_only_opt_in_to_frame_types()
+    {
+        var attempts = PresentMonSampler.BuildAttempts(PresentMonSampler.ArgsFamily.V2, 42,
+            "game.exe", 60, "frames.csv", requirePid: true, trackFrameTypes: true);
+
+        Assert.Equal(2, attempts.Length);
+        Assert.All(attempts, args =>
+        {
+            Assert.Contains("--process_id", args);
+            Assert.DoesNotContain("--process_name", args);
+            Assert.Contains("--track_frame_type", args);
+        });
+        Assert.DoesNotContain("--track_frame_type", PresentMonSampler.BuildV2Arguments("test", 42, "game.exe"));
+    }
+
 }

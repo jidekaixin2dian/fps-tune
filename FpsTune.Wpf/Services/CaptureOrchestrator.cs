@@ -1,8 +1,10 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using FpsTune.Wpf.Core;
 
 namespace FpsTune.Wpf.Services;
@@ -15,7 +17,11 @@ public sealed record CaptureRequest(
     int DurationSec = 60,
     string? Label = null,
     bool IncludeGpu = true,
-    bool IncludeBackground = true);
+    bool IncludeBackground = true,
+    bool IncludeResourceTimeline = false,
+    bool TrackFrameTypes = false,
+    bool RequireForeground = false,
+    ComparisonCaptureConditions? Conditions = null);
 
 /// <summary>采样期显卡读数汇总（2 s 一次 nvidia-smi 的均值 + 降频原因并集）。</summary>
 public sealed record CaptureGpuSummary(
@@ -30,6 +36,13 @@ public sealed record CaptureGpuSummary(
 
 /// <summary>采样期整机后台负载（整机 CPU 均值）。对照期间用于标注外部负载波动。</summary>
 public sealed record CaptureBackgroundSummary(double? AvgCpuPercent, int Samples);
+
+public sealed record CaptureResourceSample(double OffsetMs, double? CpuPercent, double? MemoryPercent,
+    double? GpuPercent, double? VramUsedBytes, double? VramTotalBytes, double? AvailableMemoryBytes,
+    double? PageReadsPerSec, double? OtherCpuPercent = null);
+
+public sealed record CaptureGpuSample(double OffsetMs, double? UtilizationPercent, double? MemoryPercent,
+    double? TemperatureC, double? PowerW, double? ClockSmMhz, IReadOnlyList<string> ThrottleReasons);
 
 /// <summary>一次定量采样的产物。失败时 Frames=0 且 Error/ReasonCode 说明原因；JSON 随 run.json 落盘。</summary>
 public sealed record CaptureRun(
@@ -49,6 +62,37 @@ public sealed record CaptureRun(
     string? Error,
     string? ReasonCode)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? GameKey { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? TargetProcessId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTimeOffset? SampleStartedAt { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? SampleElapsedMs { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? EventsLost { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ForegroundInterrupted { get; init; }
+
+    // A display driver reading is not attributed to the game without an adapter identity match.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? GpuTelemetryMatchesTarget { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<CaptureResourceSample>? ResourceTimeline { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<CaptureGpuSample>? GpuTimeline { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ComparisonCaptureConditions? Conditions { get; init; }
+
     internal static CaptureRun Fail(CaptureRequest request, string directory, string id, string error, string reasonCode)
         => new(id, DateTimeOffset.Now, request.DurationSec, request.Label, 0, 0, 0, 0, 0,
             null, null, Path.Combine(directory, "frames.csv"), Path.Combine(directory, "run.json"), error, reasonCode);
@@ -144,14 +188,26 @@ public static class CaptureOrchestrator
         }
         using (target)
         {
+            var targetPid = target.Id;
+            if (request.RequireForeground && !await WaitForForegroundAsync(targetPid, ct).ConfigureAwait(false))
+            {
+                trace.Item("foreground", "failed", "target-not-foreground");
+                return CaptureRun.Fail(request, directory, id, Str.T("Str.ComparisonForegroundMissing"),
+                    "target-not-foreground");
+            }
+
             // ---- sample ----
             trace.Stage("sample");
             var seconds = Math.Clamp(request.DurationSec, 1, 600);
+            var launchAt = DateTimeOffset.UtcNow;
             var sw = Stopwatch.StartNew();
-            Task<CaptureGpuSummary?>? telemetryTask = request.IncludeGpu
-                ? Task.Run(() => CollectGpuAsync(seconds, ct), ct)
+            using var probes = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var foreground = request.RequireForeground ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
+            var foregroundTask = foreground is null ? null : TrackForegroundAsync(targetPid, foreground.Token);
+            Task<IReadOnlyList<TimedGpuReading>>? telemetryTask = request.IncludeGpu
+                ? Task.Run(() => CollectGpuAsync(seconds, probes.Token), probes.Token)
                 : null;
-            var background = StartBackground(request, ct);
+            using var background = StartBackground(request, target);
             try
             {
                 PresentMonSampler.CaptureOutcome outcome;
@@ -163,10 +219,21 @@ public static class CaptureOrchestrator
                 else
                 {
                     outcome = await PresentMonSampler
-                        .CaptureAsync(presentMon, target.Id, request.ProcessName, seconds, csvPath, ct)
+                        .CaptureAsync(presentMon, target.Id, request.ProcessName, seconds, csvPath, ct,
+                            requirePid: !string.IsNullOrWhiteSpace(request.GamePath) || request.ProcessId.HasValue,
+                            trackFrameTypes: request.TrackFrameTypes)
                         .ConfigureAwait(false);
                 }
                 sw.Stop();
+                foreground?.Cancel();
+                bool? foregroundInterrupted = null;
+                if (foregroundTask is not null)
+                {
+                    var lostFocus = !ForegroundStillPresent(targetPid);
+                    foregroundInterrupted = (await foregroundTask.ConfigureAwait(false)) || lostFocus;
+                }
+                var sampleStarted = outcome.SampleStartedAt ?? launchAt;
+                var sampleElapsed = outcome.SampleElapsedMs ?? seconds * 1000d;
                 if (!outcome.Sampled)
                 {
                     // 原因由采样器判定（见 CaptureGuidance）：权限被拒、事件被拦、纯粹没数据是三种不同的处境。
@@ -182,9 +249,10 @@ public static class CaptureOrchestrator
                 // ---- finalize ----
                 trace.Stage("finalize");
                 var parsed = await Task.Run(
-                    () => FrameTimeStats.Parse(File.ReadLines(csvPath), ct, FrameTimeStats.MaxFrameCount),
+                    () => FrameTimeStats.ReadCaptureSeries(File.ReadLines(csvPath), ct, FrameTimeStats.MaxFrameCount, target.Id),
                     ct).ConfigureAwait(false);
-                if (parsed.Frame is not { } frame)
+                var appFrames = parsed.Series?.AppFrames.Select(row => row.FrameTimeMs).ToArray();
+                if (appFrames is not { Length: >= 30 })
                 {
                     var (error, reason) = parsed.Error switch
                     {
@@ -194,36 +262,59 @@ public static class CaptureOrchestrator
                             ($"有效帧样本不足（{parsed.FrameCount} 帧），采样窗口内目标可能没有在渲染。", CaptureGuidance.ParseFailed),
                         FrameParseError.TooManyFrames =>
                             ("采样数据超出解析容量。", CaptureGuidance.ParseFailed),
+                        FrameParseError.TargetMismatch =>
+                            (CaptureGuidance.Resource("Str.CaptureTargetMismatch", CaptureGuidance.ParseFailed), CaptureGuidance.ParseFailed),
+                        FrameParseError.AmbiguousSwapChain =>
+                            (CaptureGuidance.Resource("Str.CaptureAmbiguousSwapChain", CaptureGuidance.ParseFailed), CaptureGuidance.ParseFailed),
                         _ => (CaptureGuidance.Describe(CaptureGuidance.ParseFailed), CaptureGuidance.ParseFailed),
                     };
                     trace.Item("parse", "failed", reason);
                     return CaptureRun.Fail(request, directory, id, error, reason);
                 }
+                var frame = FrameTimeStats.Summarize(appFrames);
                 trace.Item("parse", "succeeded", $"{frame.Samples} 帧");
 
-                CaptureGpuSummary? gpu = null;
-                if (request.IncludeGpu && telemetryTask is not null)
-                {
-                    gpu = await telemetryTask.ConfigureAwait(false);
-                    trace.Item("gpu", gpu is null ? "skipped" : "succeeded", gpu is null ? null : $"{gpu.Samples} 次读数");
-                }
-                CaptureBackgroundSummary? backgroundSummary = null;
-                if (request.IncludeBackground && background is not null)
-                {
-                    backgroundSummary = background.Summarize();
-                    trace.Item("background", backgroundSummary is { } bg && bg.Samples > 0 ? "succeeded" : "skipped",
-                        backgroundSummary is { } summary && summary.Samples > 0 ? $"{summary.Samples} 次读数" : null);
-                }
+                var gpuReadings = telemetryTask is null ? [] : (await telemetryTask.ConfigureAwait(false))
+                    .Where(entry => IsInWindow(entry.At, sampleStarted, seconds)).ToArray();
+                var gpu = SummarizeGpu(gpuReadings, seconds);
+                trace.Item("gpu", gpu is null ? "skipped" : "succeeded", gpu is null ? null : $"{gpu.Samples} 次读数");
+                var resources = background?.ReadWindow(sampleStarted, seconds) ?? [];
+                var cpu = resources.Where(sample => sample.CpuPercent.HasValue)
+                    .Select(sample => sample.CpuPercent!.Value).ToArray();
+                var backgroundSummary = background is null ? null : new CaptureBackgroundSummary(
+                    cpu.Length == 0 ? null : Math.Round(cpu.Average(), 1), resources.Length);
+                trace.Item("background", resources.Length > 0 ? "succeeded" : "skipped",
+                    resources.Length > 0 ? $"{resources.Length} 次读数" : null);
 
-                var run = new CaptureRun(id, DateTimeOffset.Now, seconds, request.Label,
+                var run = new CaptureRun(id, sampleStarted, seconds, request.Label,
                     frame.Samples, frame.AvgFps, frame.P1Low, frame.P99Ms, frame.Stutters,
-                    gpu, backgroundSummary, csvPath, jsonPath, null, null);
+                    gpu, backgroundSummary, csvPath, jsonPath, null, null)
+                {
+                    GameKey = string.IsNullOrWhiteSpace(request.GamePath)
+                        ? null : SessionConditionRules.CaptureGame(request.GamePath, null).GameKey,
+                    TargetProcessId = targetPid,
+                    Conditions = request.Conditions,
+                    SampleStartedAt = sampleStarted,
+                    SampleElapsedMs = sampleElapsed,
+                    EventsLost = outcome.LostEvents > 0 ? outcome.LostEvents : null,
+                    ForegroundInterrupted = foregroundInterrupted,
+                    ResourceTimeline = request.IncludeResourceTimeline && resources.Length > 0 ? resources : null,
+                    GpuTimeline = request.IncludeResourceTimeline && gpuReadings.Length > 0
+                        ? gpuReadings.Select(entry => ToGpuSample(entry, sampleStarted)).ToArray() : null
+                };
                 AtomicFile.WriteAllTextDurable(jsonPath, JsonSerializer.Serialize(run, JsonOpts), new UTF8Encoding(false));
                 return run;
             }
             finally
             {
-                background?.Dispose();
+                foreground?.Cancel();
+                probes.Cancel();
+                if (foregroundTask is not null) await foregroundTask.ConfigureAwait(false);
+                if (telemetryTask is not null)
+                {
+                    try { await telemetryTask.ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (probes.IsCancellationRequested) { }
+                }
             }
         }
     }
@@ -239,31 +330,25 @@ public static class CaptureOrchestrator
             if (request.ProcessId is { } pid)
             {
                 var byPid = Process.GetProcessById(pid);
-                if (string.IsNullOrWhiteSpace(request.GamePath) || ProcessIdentity.MatchesPath(byPid, request.GamePath))
+                if (string.IsNullOrWhiteSpace(request.GamePath) || ProcessIdentity.MatchesPath(byPid, Path.GetFullPath(request.GamePath)))
                     return (byPid, "");
                 byPid.Dispose();
-                return (null, "指定 PID 的进程与定位的游戏不一致。");
+                return (null, CaptureGuidance.Resource("Str.CaptureTargetMismatch", CaptureGuidance.NoProcess));
             }
+            var expected = string.IsNullOrWhiteSpace(request.GamePath) ? null : Path.GetFullPath(request.GamePath);
             var candidates = Process.GetProcessesByName(request.ProcessName);
             if (candidates.Length == 0)
-                return (null, $"没有找到正在运行的 {request.ProcessName}，请先打开目标程序。");
-            if (candidates.Length > 1 && !string.IsNullOrWhiteSpace(request.GamePath))
-            {
-                // 有路径锚时按身份挑：只接受完整路径一致的那个进程。
-                foreach (var candidate in candidates)
-                {
-                    if (ProcessIdentity.MatchesPath(candidate, request.GamePath))
-                        return (candidate, "");
-                    candidate.Dispose();
-                }
-                return (null, $"找到 {candidates.Length} 个 {request.ProcessName}，但没有一个与定位的游戏路径一致。");
-            }
-            if (candidates.Length > 1)
-            {
-                foreach (var candidate in candidates) candidate.Dispose();
-                return (null, $"同名进程有 {candidates.Length} 个，无法确定采样目标；请关闭多余实例后重试。");
-            }
-            return (candidates[0], "");
+                return (null, CaptureGuidance.Resource("Str.CaptureTargetAbsent", CaptureGuidance.NoProcess, request.ProcessName));
+
+            var matching = candidates.Where(candidate =>
+                expected is null || ProcessIdentity.MatchesPath(candidate, expected)).ToArray();
+            var selected = matching.Length == 1 ? matching[0] : null;
+            foreach (var candidate in candidates)
+                if (!ReferenceEquals(candidate, selected)) candidate.Dispose();
+            if (selected is not null) return (selected, "");
+            return (null, matching.Length == 0
+                ? CaptureGuidance.Resource("Str.CaptureTargetMismatch", CaptureGuidance.NoProcess)
+                : CaptureGuidance.Resource("Str.CaptureTargetMultiple", CaptureGuidance.NoProcess, matching.Length, request.ProcessName));
         }
         catch (Exception ex)
         {
@@ -271,99 +356,183 @@ public static class CaptureOrchestrator
         }
     }
 
-    /// <summary>每 2 s 查一次显卡遥测（GpuTelemetryService 自带 2 s 缓存窗口），与帧时间窗口对齐。</summary>
-    private static async Task<CaptureGpuSummary?> CollectGpuAsync(int seconds, CancellationToken ct)
+    internal static Func<int, bool>? ForegroundOverride;
+
+    private static bool ForegroundStillPresent(int pid) =>
+        ForegroundOverride?.Invoke(pid) ?? Win32ForegroundProbe.ForegroundProcessId() == pid;
+
+    private static async Task<bool> WaitForForegroundAsync(int pid, CancellationToken ct)
     {
-        var readings = new List<GpuReading>();
+        var wait = Stopwatch.StartNew();
+        while (wait.Elapsed < TimeSpan.FromSeconds(20))
+        {
+            if (ForegroundStillPresent(pid)) return true;
+            await Task.Delay(250, ct).ConfigureAwait(false);
+        }
+        return false;
+    }
+
+    private static async Task<bool> TrackForegroundAsync(int pid, CancellationToken ct)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+                if (!ForegroundStillPresent(pid)) return true;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        return false;
+    }
+
+    private readonly record struct TimedGpuReading(DateTimeOffset At, GpuReading Reading);
+
+    private static bool IsInWindow(DateTimeOffset at, DateTimeOffset start, int seconds) =>
+        at >= start && at <= start.AddSeconds(seconds);
+
+    private static async Task<IReadOnlyList<TimedGpuReading>> CollectGpuAsync(int seconds, CancellationToken ct)
+    {
+        var readings = new List<TimedGpuReading>();
         var sw = Stopwatch.StartNew();
         while (sw.Elapsed.TotalSeconds < seconds)
         {
             ct.ThrowIfCancellationRequested();
-            var snapshot = GpuReadOverride?.Invoke() ?? GpuTelemetryService.Read();
+            var snapshot = GpuReadOverride?.Invoke() ?? GpuTelemetryService.Read(allowCache: false);
             if (snapshot.Reading is { } reading)
-                readings.Add(reading);
+                readings.Add(new(snapshot.At, reading));
             var remaining = seconds - sw.Elapsed.TotalSeconds;
             if (remaining <= 0) break;
             await Task.Delay(TimeSpan.FromSeconds(Math.Min(2, remaining)), ct).ConfigureAwait(false);
         }
-        if (readings.Count == 0)
-            return null;
-        // 窗口重叠校验：期望约 seconds/2 次读数，少于四分之一说明遥测大面积缺失，不给均值以免误导。
+        return readings;
+    }
+
+    private static CaptureGpuSample ToGpuSample(TimedGpuReading entry, DateTimeOffset start) =>
+        new((entry.At - start).TotalMilliseconds, entry.Reading.UtilizationPercent, entry.Reading.MemoryPercent,
+            entry.Reading.TemperatureC, entry.Reading.PowerW, entry.Reading.ClockSmMhz,
+            GpuTelemetryService.ThrottleReasons(entry.Reading));
+
+    private static CaptureGpuSummary? SummarizeGpu(IReadOnlyList<TimedGpuReading> readings, int seconds)
+    {
         if (readings.Count < Math.Max(1, seconds / 8))
             return null;
         double? Avg(Func<GpuReading, double?> pick)
         {
-            var values = readings.Select(pick).Where(v => v is { }).Select(v => v!.Value).ToList();
-            return values.Count == 0 ? null : values.Average();
+            var values = readings.Select(entry => pick(entry.Reading)).OfType<double>().ToArray();
+            return values.Length == 0 ? null : values.Average();
         }
-        var names = readings.Select(r => r.Name).Where(n => n.Length > 0).ToList();
         return new CaptureGpuSummary(
-            names.Count > 0 ? names[0] : null,
-            Avg(r => r.UtilizationPercent),
-            Avg(r => r.MemoryPercent),
-            Avg(r => r.TemperatureC),
-            Avg(r => r.PowerW),
-            Avg(r => r.ClockSmMhz),
-            readings.SelectMany(GpuTelemetryService.ThrottleReasons).Distinct().ToList(),
+            readings.Select(entry => entry.Reading.Name).FirstOrDefault(name => name.Length > 0),
+            Avg(reading => reading.UtilizationPercent), Avg(reading => reading.MemoryPercent),
+            Avg(reading => reading.TemperatureC), Avg(reading => reading.PowerW), Avg(reading => reading.ClockSmMhz),
+            readings.SelectMany(entry => GpuTelemetryService.ThrottleReasons(entry.Reading)).Distinct().ToArray(),
             readings.Count);
     }
 
-    /// <summary>
-    /// 后台负载采样循环。MetricsSampler 自带的定时器依赖 WPF Dispatcher（CLI / 后台线程没有消息泵），
-    /// 这里自己按 2 s 周期驱动 <see cref="MetricsSampler.SampleOnce"/>，样本经 Publish 直接收录 Buffer。
-    /// </summary>
     private sealed class BackgroundLoop : IDisposable
     {
+        private const int MaxSamples = 324;
         private readonly MetricsSampler _sampler;
         private readonly CancellationTokenSource _cts = new();
+        private readonly ConcurrentQueue<(DateTimeOffset At, CaptureResourceSample Sample)> _readings = new();
         private readonly Task _loop;
-        private bool _disposed;
 
-        public BackgroundLoop(MetricsSampler sampler, CancellationToken ct)
+        public BackgroundLoop(MetricsSampler sampler, bool includeDetails, Process target)
         {
             _sampler = sampler;
             _loop = Task.Run(async () =>
             {
-                while (!_cts.IsCancellationRequested)
+                var memory = includeDetails ? new MemoryCleanupService() : null;
+                using var pages = includeDetails ? OpenPageCounter() : null;
+                var sampleClock = Stopwatch.StartNew();
+                TimeSpan? lastProcessTime = null;
+                var lastTick = TimeSpan.Zero;
+                for (var i = 0; i < MaxSamples && !_cts.IsCancellationRequested; i++)
                 {
-                    try { _sampler.SampleOnce(); }
-                    catch { /* 后台负载是辅助标注，单次读失败继续。 */ }
+                    try
+                    {
+                        var sample = sampler.SampleOnce();
+                        var readAt = DateTimeOffset.UtcNow;
+                        var available = ReadAvailable(memory);
+                        var rate = ReadPages(pages, i);
+                        var tick = sampleClock.Elapsed;
+                        var processTime = includeDetails ? ReadProcessCpu(target) : null;
+                        var otherCpu = EstimateOtherCpu(sample.CpuPercent, lastProcessTime, processTime,
+                            tick - lastTick, Environment.ProcessorCount);
+                        _readings.Enqueue((readAt, new(0, sample.CpuPercent, sample.MemoryPercent, sample.GpuPercent,
+                            sample.VramUsedBytes, sample.VramTotalBytes, available, rate, otherCpu)));
+                        lastProcessTime = processTime;
+                        lastTick = tick;
+                    }
+                    catch { /* The optional context can be unavailable independently of the frame trace. */ }
                     try { await Task.Delay(TimeSpan.FromSeconds(2), _cts.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException) { break; }
                 }
             }, CancellationToken.None);
         }
 
-        public CaptureBackgroundSummary Summarize()
-        {
-            var cpu = _sampler.Buffer.Select(s => s.CpuPercent).Where(v => v is { }).Select(v => v!.Value).ToList();
-            return new CaptureBackgroundSummary(cpu.Count == 0 ? null : Math.Round(cpu.Average(), 1), cpu.Count);
-        }
+        public CaptureResourceSample[] ReadWindow(DateTimeOffset start, int seconds) =>
+            _readings.Where(entry => IsInWindow(entry.At, start, seconds))
+                .Select(entry => entry.Sample with { OffsetMs = (entry.At - start).TotalMilliseconds }).ToArray();
+
+        public void Stop() => _cts.Cancel();
 
         public void Dispose()
         {
-            if (_disposed) return;
-            _disposed = true;
-            _cts.Cancel();
+            Stop();
             try { _loop.Wait(TimeSpan.FromSeconds(2)); }
-            catch { /* 循环已因取消退出或尚未真正启动。 */ }
+            catch { /* A side probe cannot prevent completion of the capture. */ }
             _cts.Dispose();
             _sampler.Dispose();
         }
+
+        private static PerformanceCounter? OpenPageCounter()
+        {
+            try { return new("Memory", "Page Reads/sec", readOnly: true); }
+            catch { return null; }
+        }
+
+        private static TimeSpan? ReadProcessCpu(Process process)
+        {
+            try { return process.HasExited ? null : process.TotalProcessorTime; }
+            catch { return null; }
+        }
+
+        private static double? ReadAvailable(MemoryCleanupService? memory)
+        {
+            try { return memory?.Read().Available; }
+            catch { return null; }
+        }
+
+        private static double? ReadPages(PerformanceCounter? counter, int index)
+        {
+            try
+            {
+                var value = counter?.NextValue();
+                return index > 0 && value is { } v && float.IsFinite(v) && v >= 0 ? v : null;
+            }
+            catch { return null; }
+        }
     }
 
-    private static BackgroundLoop? StartBackground(CaptureRequest request, CancellationToken ct)
+    internal static double? EstimateOtherCpu(double? totalPercent, TimeSpan? previousProcessCpu,
+        TimeSpan? processCpu, TimeSpan interval, int logicalProcessors)
     {
-        if (!request.IncludeBackground)
+        if (totalPercent is not { } total || !double.IsFinite(total) || total is < 0 or > 100
+            || previousProcessCpu is not { } previous || processCpu is not { } current || current < previous
+            || interval <= TimeSpan.Zero || logicalProcessors <= 0)
             return null;
+        var gamePercent = (current - previous).TotalSeconds / interval.TotalSeconds / logicalProcessors * 100d;
+        return Math.Clamp(total - gamePercent, 0, 100);
+    }
+
+    private static BackgroundLoop? StartBackground(CaptureRequest request, Process target)
+    {
+        if (!request.IncludeBackground) return null;
         try
         {
             var sampler = MetricsFactoryOverride?.Invoke() ?? new MetricsSampler(TimeSpan.FromSeconds(2), capacity: 128);
-            return new BackgroundLoop(sampler, ct);
+            return new BackgroundLoop(sampler, request.IncludeResourceTimeline, target);
         }
-        catch
-        {
-            return null; // 后台负载是辅助标注，拿不到不阻塞采样。
-        }
+        catch { return null; }
     }
 }

@@ -47,7 +47,7 @@ public sealed class ComparisonCardUiTests
     public void Comparison_card_renders_verdicts_and_stages_in_both_themes()
     {
         if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(ComparisonCardUiTests)); return; }
-        ReadabilityAndFramesUiTests.RunUi((app, _) =>
+        ReadabilityAndFramesUiTests.RunUi((app, root) =>
         {
             Directory.CreateDirectory(Output);
             var card = new ComparisonCard { Width = 640 };
@@ -105,6 +105,51 @@ public sealed class ComparisonCardUiTests
                         ReadabilityAndFramesUiTests.Render(card, $"comparison-{name}-{theme}");
                     }
                 }
+
+                var stable = Verdict(GainDecision.Keep);
+                var conditions = new ComparisonCaptureConditions(
+                    new ComparisonSetup("训练场固定路线", "低画质", ComparisonFrameGeneration.Off), null);
+                card.ShowVerdict(stable with
+                {
+                    Before = stable.Before! with { Conditions = conditions },
+                    Verdict = stable.Verdict! with
+                    {
+                        ReasonKey = "Str.GainVerdictSteadier",
+                        Analysis = stable.Verdict.Analysis with
+                        {
+                            AvgTest = 100, AvgDiffPct = 0, AvgDiffLowerPct = null, AvgDiffUpperPct = null
+                        },
+                        FrameEvidence = new(new(6000, 100, 16.7, 60, 120), new(6000, 100, 40, 25, 0),
+                            120, 0, 100, 100, 112, 120, false)
+                    }
+                });
+                Assert.Contains("120 → 0", ((TextBlock)card.FindName("LongFramesText")).Text);
+                Assert.Contains("112 → 120", ((TextBlock)card.FindName("FrameTypesText")).Text);
+                Assert.Contains("训练场固定路线", ((TextBlock)card.FindName("ConditionsNoteText")).Text);
+                ReadabilityAndFramesUiTests.Render(card, "comparison-steadier-dark");
+
+                var backup = Path.Combine(root, "review-backup.json");
+                File.WriteAllText(backup, "{}");
+                card.ShowFailure(new(false, Str.T("Str.ComparisonAfterParseFailed"), "verdict-failed", null,
+                    null, null, backup, ["sysmain"], false, "locked", ComparisonStage.Verdict));
+                Assert.Equal(Visibility.Visible, ((Button)card.FindName("RollbackButton")).Visibility);
+
+                card.Start(new(["sysmain"], Path.Combine(root, "DeltaForceClient-Win64-Shipping.exe")),
+                    (_, _, _) => throw new InvalidOperationException("Cancelled setup cannot apply"));
+                var setup = (Border)card.FindName("SetupPanel");
+                DlssFeedbackTests.PumpUntil(() => setup.IsVisible);
+                var scene = (TextBox)card.FindName("SetupScene");
+                Assert.Equal(Str.T("Str.ComparisonDefaultScene"), scene.Text);
+                Assert.DoesNotContain("!Str.", ((TextBlock)card.FindName("StatusText")).Text);
+                var ready = (Button)card.FindName("ConfirmSetupButton");
+                ready.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(Str.T("Str.ComparisonSetupMissing"), ((TextBlock)card.FindName("SetupValidation")).Text);
+                ReadabilityAndFramesUiTests.Render(card, "comparison-setup-dark");
+                var cancel = (Button)card.FindName("CancelComparisonButton");
+                cancel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                DlssFeedbackTests.PumpUntil(() => !card.IsRunning);
+                Assert.Equal(Visibility.Collapsed, setup.Visibility);
+                Assert.Equal(Str.T("Str.ComparisonCancelled"), ((TextBlock)card.FindName("StatusText")).Text);
 
                 // 失败态（权限被拒）不显示结论区，状态文字给下一步。
                 card.ShowFailure(new ComparisonResult(false,

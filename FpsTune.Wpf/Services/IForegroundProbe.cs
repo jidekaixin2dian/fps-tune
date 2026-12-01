@@ -69,6 +69,12 @@ internal sealed class Win32ForegroundProbe : IForegroundProbe
 
     public nint GetForegroundWindow() => GetForegroundWindowNative();
     public nint GetShellWindow() => GetShellWindowNative();
+
+    internal static int ForegroundProcessId()
+    {
+        _ = GetWindowThreadProcessId(GetForegroundWindowNative(), out var pid);
+        return (int)pid;
+    }
     public nint GetDesktopWindow() => GetDesktopWindowNative();
 
     public bool TryGetProcessName(nint window, out string processName)

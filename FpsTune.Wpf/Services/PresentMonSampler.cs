@@ -22,6 +22,8 @@ internal static class PresentMonSampler
     /// </summary>
     internal sealed record CaptureOutcome(bool Sampled, string? FailureReason = null, long LostEvents = 0)
     {
+        internal DateTimeOffset? SampleStartedAt { get; init; }
+        internal double? SampleElapsedMs { get; init; }
         public static implicit operator bool(CaptureOutcome outcome) => outcome.Sampled;
     }
 
@@ -51,7 +53,7 @@ internal static class PresentMonSampler
             ? ArgsFamily.V2
             : ArgsFamily.V1;
 
-    private static readonly ConcurrentDictionary<string, ArgsFamily> FamilyCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, string> HelpCache = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>测试注入：替换 <c>--help</c> 探测（返回帮助文本，null = 探测失败）。</summary>
     internal static Func<string, string?>? HelpProbeOverride;
@@ -61,13 +63,15 @@ internal static class PresentMonSampler
     /// PresentMon 明确报「无法启动 trace 会话 / 拒绝访问」时按权限不足分类（需要管理员或 Performance Log Users 组）。
     /// </summary>
     internal static async Task<CaptureOutcome> CaptureAsync(
-        string presentMon, int? pid, string processName, int seconds, string csvOut, CancellationToken ct)
+        string presentMon, int? pid, string processName, int seconds, string csvOut, CancellationToken ct,
+        bool requirePid = false, bool trackFrameTypes = false)
     {
         var budget = TimeSpan.FromSeconds(seconds + NonSamplingBudgetSeconds);
         var clock = Stopwatch.StartNew();
 
         var family = await Task.Run(() => DetectFamily(presentMon), ct).ConfigureAwait(false);
-        var attempts = BuildAttempts(family, pid, processName, seconds, csvOut);
+        var frameTypes = trackFrameTypes && family == ArgsFamily.V2 && SupportsFrameTypes(presentMon);
+        var attempts = BuildAttempts(family, pid, processName, seconds, csvOut, requirePid, frameTypes);
 
         var permissionDenied = false;
         long lostEvents = 0;
@@ -82,8 +86,16 @@ internal static class PresentMonSampler
 
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(remaining);
+            var startedAt = DateTimeOffset.UtcNow;
+            var attemptClock = Stopwatch.StartNew();
             var (code, output, errors) = await RunProcessAsync(presentMon, args, timeout.Token).ConfigureAwait(false);
-            lostEvents = Math.Max(lostEvents, MaxLostEvents(errors.Concat(output)));
+            var attemptLoss = MaxLostEvents(errors.Concat(output));
+            lostEvents = Math.Max(lostEvents, attemptLoss);
+            var success = new CaptureOutcome(true, LostEvents: attemptLoss)
+            {
+                SampleStartedAt = startedAt,
+                SampleElapsedMs = attemptClock.Elapsed.TotalMilliseconds,
+            };
             if (code != 0)
             {
                 if (errors.Concat(output).Any(HasPermissionError))
@@ -100,11 +112,11 @@ internal static class PresentMonSampler
                 await File.WriteAllLinesAsync(csvOut, output.Where(l => l.Length > 0), ct).ConfigureAwait(false);
                 var fi = new FileInfo(csvOut);
                 if (fi.Exists && fi.Length > 0)
-                    return new CaptureOutcome(true);
+                    return success;
             }
             else if (File.Exists(csvOut))
             {
-                return new CaptureOutcome(true);
+                return success;
             }
         }
         if (permissionDenied)
@@ -135,38 +147,38 @@ internal static class PresentMonSampler
     }
 
     /// <summary>按参数族与目标生成尝试顺序：先 stdout（由本进程落盘），再落文件。</summary>
-    private static string[][] BuildAttempts(ArgsFamily family, int? pid, string processName, int seconds, string csvOut)
+    internal static string[][] BuildAttempts(ArgsFamily family, int? pid, string processName, int seconds,
+        string csvOut, bool requirePid = false, bool trackFrameTypes = false)
     {
+        if (requirePid && !pid.HasValue)
+            return [];
         if (family == ArgsFamily.V1)
         {
-            // PresentMon 1.x（例如 FrameView SDK 自带 1.9）只有单横线参数与 --output-file。
+            // PresentMon 1.x (including FrameView) has its own argument names.
             return pid is { } v1Pid
-                ? [[ "--process", v1Pid.ToString(), "--duration", seconds.ToString(), "--output-file", csvOut ]]
-                : [[ "--process-name", processName, "--duration", seconds.ToString(), "--output-file", csvOut ]];
+                ? [[ "--process", v1Pid.ToString(CultureInfo.InvariantCulture), "--duration",
+                    seconds.ToString(CultureInfo.InvariantCulture), "--output-file", csvOut ]]
+                : [[ "--process-name", processName, "--duration", seconds.ToString(CultureInfo.InvariantCulture), "--output-file", csvOut ]];
         }
 
-        // v2：独立 session 名，避免与 NVIDIA FrameView 服务已启动的默认 "PresentMon" 会话冲突。
-        return pid is { } processId
-            ?
-            [
-                BuildV2Arguments("FpsTune", processId, processName, seconds),
-                BuildV2Arguments("FpsTune", null, processName, seconds),
-                BuildV2Arguments("FpsTune", processId, processName, seconds, csvOut),
-            ]
-            :
-            [
-                BuildV2Arguments("FpsTune", null, processName, seconds),
-                BuildV2Arguments("FpsTune", null, processName, seconds, csvOut),
-            ];
+        var attempts = new List<string[]>
+        {
+            BuildV2Arguments("FpsTune", pid, processName, seconds, trackFrameTypes: trackFrameTypes)
+        };
+        if (pid.HasValue && !requirePid)
+            attempts.Add(BuildV2Arguments("FpsTune", null, processName, seconds, trackFrameTypes: trackFrameTypes));
+        attempts.Add(BuildV2Arguments("FpsTune", pid, processName, seconds, csvOut, trackFrameTypes));
+        return attempts.ToArray();
     }
 
     internal static string[] BuildV2Arguments(string session, int? pid, string processName,
-        int? seconds = null, string? csvOut = null)
+        int? seconds = null, string? csvOut = null, bool trackFrameTypes = false)
     {
         var args = new List<string> { "--session_name", session };
         if (seconds is { } duration)
             args.AddRange(["--timed", duration.ToString(CultureInfo.InvariantCulture), "--terminate_after_timed"]);
         args.Add("--no_console_stats");
+        if (trackFrameTypes) args.Add("--track_frame_type");
         if (pid is { } processId)
             args.AddRange(["--process_id", processId.ToString(CultureInfo.InvariantCulture)]);
         else
@@ -187,8 +199,13 @@ internal static class PresentMonSampler
             return FamilyFromHelp(probe(exe));
         if (string.Equals(exe, BundledToolExtract.PresentMonPath, StringComparison.OrdinalIgnoreCase))
             return ArgsFamily.V2;
-        return FamilyCache.GetOrAdd(exe, path => FamilyFromHelp(RunHelp(path)));
+        return FamilyFromHelp(HelpCache.GetOrAdd(exe, path => RunHelp(path) ?? ""));
     }
+
+    private static bool SupportsFrameTypes(string exe) =>
+        string.Equals(exe, BundledToolExtract.PresentMonPath, StringComparison.OrdinalIgnoreCase)
+        || (HelpProbeOverride is { } probe ? probe(exe) : HelpCache.GetOrAdd(exe, path => RunHelp(path) ?? ""))
+            ?.Contains("--track_frame_type", StringComparison.OrdinalIgnoreCase) == true;
 
     private static string? RunHelp(string exe)
     {

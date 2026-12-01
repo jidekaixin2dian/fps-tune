@@ -19,9 +19,9 @@ public static class FrameTimeColumns
 {
     internal static readonly (string Semantic, string[] Candidates)[] Columns =
     [
-        ("frame", ["FrameTime", "msBetweenPresents"]),
-        ("gpu", ["GPUBusy", "msGPUActive"]),
-        ("cpu", ["CPUBusy", "msInPresentAPI"]),
+        ("frame", ["FrameTime", "msBetweenPresents", "MsBetweenAppStart"]),
+        ("gpu", ["MsGPUBusy", "GPUBusy", "msGPUActive"]),
+        ("cpu", ["MsCPUBusy", "CPUBusy", "msInPresentAPI"]),
         ("display", ["DisplayLatency", "msUntilDisplayed"]),
     ];
 

@@ -193,6 +193,9 @@ public sealed record StatisticsResult(
 public static class SampleStatistics
 {
     public static StatisticsResult Compare(StatisticsInput baseline, StatisticsInput test)
+        => Compare(baseline, test, checkDuplicateRounds: true);
+
+    internal static StatisticsResult Compare(StatisticsInput baseline, StatisticsInput test, bool checkDuplicateRounds)
     {
         var reasons = new List<string>();
 
@@ -201,8 +204,8 @@ public static class SampleStatistics
         if (baseRounds.Count == 0) reasons.Add(VerdictCodes.WhyNoValidBase);
         if (testRounds.Count == 0) reasons.Add(VerdictCodes.WhyNoValidTest);
 
-        var dupBase = CountDuplicates(baseRounds);
-        var dupTest = CountDuplicates(testRounds);
+        var dupBase = checkDuplicateRounds ? CountDuplicates(baseRounds) : 0;
+        var dupTest = checkDuplicateRounds ? CountDuplicates(testRounds) : 0;
         if (dupBase > 0) reasons.Add(VerdictCodes.WhyDuplicatesBase);
         if (dupTest > 0) reasons.Add(VerdictCodes.WhyDuplicatesTest);
 

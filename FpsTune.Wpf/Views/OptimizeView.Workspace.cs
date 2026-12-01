@@ -27,6 +27,19 @@ public partial class OptimizeView
         {
             DialogService.Info(Str.T("Str.ReviewTitle"), Str.T("Str.SelectAtLeastOneItem")); return;
         }
+        if (string.IsNullOrWhiteSpace(plan.GamePath))
+        {
+            DialogService.Info(Str.T("Str.ComparisonTitle"), Str.T("Str.ComparisonTargetRequired"));
+            return;
+        }
+        if (plan.Items.Any(item => item.RequiresReboot))
+        {
+            if (DialogService.Confirm(Str.T("Str.ComparisonTitle"), Str.T("Str.ComparisonNeedsSeparateSessions"),
+                    confirmText: Str.T("Str.ComparisonGoToSessions"))
+                && Window.GetWindow(this) is MainWindow main)
+                main.NavigateTo("session");
+            return;
+        }
         // 管理员预检与审阅应用同口径：提权类项目在开始对照前就拦下，不让用户等完一次采样才知道跑不了。
         var adminItems = plan.Items.Where(i => i.RequiresAdmin).Select(i => i.Name).ToArray();
         if (adminItems.Length > 0 && !AdminHelper.IsAdministrator())

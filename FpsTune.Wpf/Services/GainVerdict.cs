@@ -23,7 +23,14 @@ public sealed record GainVerdictResult(
 {
     /// <summary>方法口径说明（结论卡展示）：统计单位是采样窗口内的等量时间段，不是逐帧。</summary>
     public const string MethodNote = "segment-welch-t-95ci";
+
+    public GainFrameEvidence? FrameEvidence { get; init; }
 }
+
+public sealed record GainFrameEvidence(
+    FrameSummary Before, FrameSummary After, double LongFramesPerMinuteBefore, double LongFramesPerMinuteAfter,
+    double? RenderedFpsBefore, double? RenderedFpsAfter, double? DisplayedFpsBefore, double? DisplayedFpsAfter,
+    bool TimeEstimated);
 
 /// <summary>
 /// 前后对照的收益判定（纯逻辑，0.5.0 M2）。
@@ -93,16 +100,91 @@ public static class GainVerdict
         var analysis = SampleStatistics.Compare(
             new StatisticsInput("before", before, "capture", 60, "comparison", "comparison"),
             new StatisticsInput("after", after, "capture", 60, "comparison", "comparison"));
-        var (decision, reasonKey) = analysis.Verdict switch
-        {
-            VerdictCodes.VerdictConfirmed => (GainDecision.Keep, "Str.GainVerdictKeep"),
-            VerdictCodes.VerdictTradeoff => (GainDecision.Rollback, "Str.GainVerdictTradeoff"),
-            VerdictCodes.VerdictHarmful => (GainDecision.Rollback, "Str.GainVerdictHarmful"),
-            VerdictCodes.VerdictNegligible => (GainDecision.Rollback, "Str.GainVerdictNegligible"),
-            VerdictCodes.VerdictUncertain => (GainDecision.Insufficient, "Str.GainVerdictUncertain"),
-            _ => (GainDecision.Insufficient, "Str.GainVerdictInsufficient"),
-        };
+        var (decision, reasonKey) = MapVerdict(analysis.Verdict);
         return new GainVerdictResult(decision, reasonKey, analysis, before.Count, after.Count);
+    }
+
+    private static (GainDecision Decision, string ReasonKey) MapVerdict(string verdict) => verdict switch
+    {
+        VerdictCodes.VerdictConfirmed => (GainDecision.Keep, "Str.GainVerdictKeep"),
+        VerdictCodes.VerdictTradeoff => (GainDecision.Rollback, "Str.GainVerdictTradeoff"),
+        VerdictCodes.VerdictHarmful => (GainDecision.Rollback, "Str.GainVerdictHarmful"),
+        VerdictCodes.VerdictNegligible => (GainDecision.Rollback, "Str.GainVerdictNegligible"),
+        VerdictCodes.VerdictUncertain => (GainDecision.Insufficient, "Str.GainVerdictUncertain"),
+        _ => (GainDecision.Insufficient, "Str.GainVerdictInsufficient"),
+    };
+
+    internal const double TimedSegmentMs = 10_000d;
+    private const double SegmentBoundaryToleranceMs = 0.0001d;
+
+    internal static IReadOnlyList<SegmentSample?> BuildTimedRounds(FrameCaptureSeries series, double spanMs)
+    {
+        var count = (int)Math.Floor((Math.Min(series.SpanMs, spanMs) + SegmentBoundaryToleranceMs) / TimedSegmentMs);
+        var bins = Enumerable.Range(0, count).Select(_ => new List<double>()).ToArray();
+        foreach (var frame in series.AppFrames)
+        {
+            var index = (int)Math.Ceiling((frame.OffsetMs - SegmentBoundaryToleranceMs) / TimedSegmentMs) - 1;
+            if ((uint)index < bins.Length)
+                bins[index].Add(frame.FrameTimeMs);
+        }
+        return bins.Select(bin => bin.Count < MinFramesPerSegment ? null : ToSegment(bin)).ToArray();
+
+        static SegmentSample ToSegment(List<double> frames)
+        {
+            var summary = FrameTimeStats.Summarize(frames);
+            return new(summary.AvgFps, summary.P1Low, summary.P99Ms, summary.Stutters, summary.Samples);
+        }
+    }
+
+    internal static GainVerdictResult EvaluateTimed(FrameCaptureSeries before, FrameCaptureSeries after,
+        int seconds, string game, string scene, string? issueKey)
+    {
+        var expected = seconds * 1000d;
+        var span = Math.Min(expected, Math.Min(before.SpanMs, after.SpanMs));
+        var pre = BuildTimedRounds(before, span);
+        var post = BuildTimedRounds(after, span);
+        var paired = pre.Zip(post).Where(pair => pair.First is not null && pair.Second is not null)
+            .Select(pair => (Before: pair.First!, After: pair.Second!)).ToArray();
+        var analysis = SampleStatistics.Compare(
+            new("before", paired.Select(pair => pair.Before).ToArray(), "capture", seconds, game, scene),
+            new("after", paired.Select(pair => pair.After).ToArray(), "capture", seconds, game, scene),
+            checkDuplicateRounds: false);
+        var beforeSummary = FrameTimeStats.Summarize(before.AppFrames.Select(frame => frame.FrameTimeMs).ToArray());
+        var afterSummary = FrameTimeStats.Summarize(after.AppFrames.Select(frame => frame.FrameTimeMs).ToArray());
+        var beforeLong = 60_000d * beforeSummary.Stutters / before.SpanMs;
+        var afterLong = 60_000d * afterSummary.Stutters / after.SpanMs;
+        var evidence = new GainFrameEvidence(beforeSummary, afterSummary, beforeLong, afterLong,
+            before.RenderedFps, after.RenderedFps, before.DisplayedFps, after.DisplayedFps,
+            before.TimeEstimated || after.TimeEstimated);
+        issueKey ??= before.HasFrameKinds != after.HasFrameKinds ? "Str.ComparisonFrameKindsMismatch"
+            : span < expected * .90 ? "Str.ComparisonShortWindow" : null;
+        if (issueKey is not null)
+            return new(GainDecision.Insufficient, issueKey, analysis with
+            {
+                Sufficient = false, Verdict = VerdictCodes.VerdictInsufficient,
+                AvgDiffLowerPct = null, AvgDiffUpperPct = null
+            }, pre.Count, post.Count) { FrameEvidence = evidence };
+
+        if (analysis.Sufficient && StableImprovement(paired, beforeSummary, afterSummary, beforeLong, afterLong))
+            return new(GainDecision.Keep, "Str.GainVerdictSteadier", analysis,
+                pre.Count, post.Count) { FrameEvidence = evidence };
+
+        var (decision, key) = MapVerdict(analysis.Verdict);
+        return new(decision, key, analysis, pre.Count, post.Count) { FrameEvidence = evidence };
+    }
+
+    private static bool StableImprovement((SegmentSample Before, SegmentSample After)[] pairs,
+        FrameSummary before, FrameSummary after, double beforeLong, double afterLong)
+    {
+        if (pairs.Length < StatisticsThresholds.MinRounds || after.AvgFps < before.AvgFps * .98)
+            return false;
+        var tailImproves = after.P99Ms <= before.P99Ms * .95 && afterLong <= beforeLong
+            && pairs.Count(pair => pair.After.P99Ms < pair.Before.P99Ms) * 3 >= pairs.Length * 2;
+        var fewerLongFrames = beforeLong - afterLong >= Math.Max(2, beforeLong * .25)
+            && after.P99Ms <= before.P99Ms * 1.03
+            && pairs.Count(pair => pair.After.Stutters < pair.Before.Stutters) >= 2
+            && pairs.All(pair => pair.After.Stutters <= pair.Before.Stutters);
+        return tailImproves || fewerLongFrames;
     }
 
     /// <summary>增益百分点（保留两位；基线均值非正返回 null）。</summary>

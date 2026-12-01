@@ -37,16 +37,17 @@ public sealed class ComparisonPlannerTests : IDisposable
     }
 
     /// <summary>
-    /// 写一份逐帧 CSV：均值 ms。每 600 帧加逐段偏移——段均值各不相同，
-    /// 否则恒定帧时间会切出五元组完全相同的段（被 SampleStatistics 重复段闸判为证据不足）。
+    /// 生成约 60 秒的逐帧 CSV，保留少量分段波动供近似区间计算。
     /// </summary>
-    private string WriteFrameCsv(string name, int frameCount = 3600, double ms = 1000.0 / 60)
+    private string WriteFrameCsv(string name, double ms = 1000.0 / 60)
     {
         var path = Path.Combine(_root, name);
         var lines = new List<string> { "msBetweenPresents,msInPresentAPI" };
+        var perRound = (int)Math.Round(10_000d / ms);
+        var frameCount = perRound * 6;
         for (var i = 0; i < frameCount; i++)
         {
-            var bias = ((i / 600) % 6 - 2.5) * 0.0006;
+            var bias = ((i / perRound) % 6 - 2.5) * 0.0006;
             lines.Add((ms * (1 + bias)).ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture) + ",1.0");
         }
         File.WriteAllLines(path, lines);
@@ -126,7 +127,7 @@ public sealed class ComparisonPlannerTests : IDisposable
 
         Assert.False(result.Ok);
         Assert.Equal("apply-failed", result.ReasonCode);
-        Assert.Contains("sysmain", result.Error);
+        Assert.Equal(ComparisonStage.Apply, result.FailedStage);
         Assert.Empty(result.AppliedIds);
     }
 
@@ -141,7 +142,8 @@ public sealed class ComparisonPlannerTests : IDisposable
 
         Assert.False(result.Ok);
         Assert.Equal("no-backup", result.ReasonCode);
-        Assert.Contains("备份", result.Error);
+        Assert.Equal(ComparisonStage.Apply, result.FailedStage);
+        Assert.NotNull(result.RollbackError);
     }
 
     [Fact]
@@ -187,7 +189,6 @@ public sealed class ComparisonPlannerTests : IDisposable
         Assert.False(result.Ok);
         Assert.Equal("no-process", result.ReasonCode);
         Assert.Equal(ComparisonStage.After, result.FailedStage);
-        Assert.Contains("还原", result.Error);
         Assert.True(result.RolledBack);
         Assert.Null(result.RollbackError);
         Assert.NotNull(restored);
@@ -213,7 +214,6 @@ public sealed class ComparisonPlannerTests : IDisposable
         Assert.False(result.RolledBack);
         Assert.NotNull(result.RollbackError);
         Assert.Contains("占用", result.RollbackError);
-        Assert.Contains("自动还原失败", result.Error);
     }
 
     [Fact]
@@ -272,6 +272,83 @@ public sealed class ComparisonPlannerTests : IDisposable
 
         Assert.False(result.Ok);
         Assert.Equal("verdict-failed", result.ReasonCode);
-        Assert.Contains("无法解析", result.Error);
+        Assert.Equal(ComparisonStage.Verdict, result.FailedStage);
+        Assert.Equal(backup, result.BackupFile);
     }
+
+    [Fact]
+    public async Task Reboot_required_items_skip_capture_and_application()
+    {
+        var captures = 0;
+        ComparisonPlanner.CaptureOverride = (_, _) =>
+        {
+            captures++;
+            return Task.FromResult(FailedRun("not-expected"));
+        };
+
+        var result = await ComparisonPlanner.RunAsync(Request("hags"), CancellationToken.None);
+        Assert.Equal("restart-required", result.ReasonCode);
+        Assert.Equal(0, captures);
+    }
+
+    [Fact]
+    public async Task Lost_events_in_baseline_block_writing()
+    {
+        var frameCsv = WriteFrameCsv("lost.csv");
+        ComparisonPlanner.CaptureOverride = (_, _) => Task.FromResult(SuccessfulRun(frameCsv) with { EventsLost = 13 });
+        ComparisonPlanner.ApplyOverride = (_, _, _) => throw new InvalidOperationException("Must not apply");
+
+        var result = await ComparisonPlanner.RunAsync(Request("sysmain"), CancellationToken.None);
+        Assert.Equal("events-lost", result.ReasonCode);
+        Assert.Empty(result.AppliedIds);
+    }
+
+    [Fact]
+    public async Task Cancellation_after_writing_uses_the_original_backup()
+    {
+        var csv = WriteFrameCsv("cancel.csv");
+        var backup = Path.Combine(_root, "cancel-backup.json");
+        File.WriteAllText(backup, "{}");
+        ComparisonPlanner.CaptureOverride = (_, _) => Task.FromResult(SuccessfulRun(csv));
+        ComparisonPlanner.ApplyOverride = (_, _, _) => Task.FromResult(new ComparisonApplyOutcome(true, null, backup, ["sysmain"]));
+        ComparisonPlanner.CooldownOverride = (_, _) => throw new OperationCanceledException();
+        ComparisonPlanner.RestoreOverride = (path, ids) =>
+        {
+            Assert.Equal(backup, path);
+            Assert.Equal(["sysmain"], ids);
+            return new(true, 1, null);
+        };
+
+        var result = await ComparisonPlanner.RunAsync(Request("sysmain"), CancellationToken.None);
+        Assert.Equal("cancelled", result.ReasonCode);
+        Assert.True(result.RolledBack);
+    }
+
+    [Fact]
+    public async Task Changing_recording_conditions_keeps_measured_numbers_without_recommendation()
+    {
+        var beforeCsv = WriteFrameCsv("conditions-a.csv");
+        var afterCsv = WriteFrameCsv("conditions-b.csv", ms: 1000d / 100);
+        var backup = Path.Combine(_root, "conditions-backup.json");
+        File.WriteAllText(backup, "{}");
+        var captures = new List<CaptureRequest>();
+        ComparisonPlanner.CaptureOverride = (request, _) =>
+        {
+            captures.Add(request);
+            return Task.FromResult(SuccessfulRun(captures.Count == 1 ? beforeCsv : afterCsv));
+        };
+        ComparisonPlanner.ApplyOverride = (_, _, _) => Task.FromResult(new ComparisonApplyOutcome(true, null, backup, ["sysmain"]));
+        ComparisonPlanner.CooldownOverride = (_, _) => Task.CompletedTask;
+
+        var result = await ComparisonPlanner.RunAsync(Request("sysmain"), CancellationToken.None,
+            confirmSetup: (stage, _) => Task.FromResult<ComparisonSetup?>(new("route",
+                stage == ComparisonStage.Before ? "low" : "high", ComparisonFrameGeneration.Off)));
+
+        Assert.True(result.Ok);
+        Assert.Equal(GainDecision.Insufficient, result.Verdict!.Decision);
+        Assert.Equal("Str.ComparisonConditionsChanged", result.Verdict.ReasonKey);
+        Assert.NotNull(result.Verdict.FrameEvidence);
+        Assert.All(captures, request => Assert.True(request.RequireForeground && request.TrackFrameTypes));
+    }
+
 }

@@ -33,6 +33,7 @@ public sealed class CaptureOrchestratorTests : IDisposable
         CaptureOrchestrator.FindFailureOverride = null;
         CaptureOrchestrator.GpuReadOverride = null;
         CaptureOrchestrator.MetricsFactoryOverride = null;
+        CaptureOrchestrator.ForegroundOverride = null;
         try { Directory.Delete(_root, recursive: true); } catch { }
     }
 
@@ -102,6 +103,71 @@ public sealed class CaptureOrchestratorTests : IDisposable
         Assert.Equal(run.AvgFps, restored.AvgFps);
         Assert.Equal(run.Label, restored.Label);
         Assert.Equal(run.Gpu.Samples, restored.Gpu!.Samples);
+    }
+
+    [Fact]
+    public async Task Capture_success_persists_loss_timing_and_target_identity_with_optional_context()
+    {
+        UseDefaultInjection();
+        var observedAt = DateTimeOffset.UtcNow;
+        CaptureOrchestrator.GpuReadOverride = GpuSnapshot;
+        CaptureOrchestrator.MetricsFactoryOverride = () =>
+            new MetricsSampler(TimeSpan.FromMilliseconds(20), capacity: 64,
+                readOverride: () => new MetricSample(DateTime.Now, 15, 50, 90, 1000, 2000));
+        CaptureOrchestrator.ForegroundOverride = _ => true;
+        CaptureOrchestrator.SamplerOverride = (_, _, _, _, csv, _) =>
+        {
+            WriteFrameCsv(csv);
+            return Task.FromResult(new PresentMonSampler.CaptureOutcome(true, LostEvents: 21)
+            {
+                SampleStartedAt = observedAt,
+                SampleElapsedMs = 1010
+            });
+        };
+        var game = Path.Combine(_root, "DeltaForceClient-Win64-Shipping.exe");
+
+        var run = await CaptureOrchestrator.CaptureAsync(new("delta", GamePath: game, DurationSec: 1,
+            IncludeResourceTimeline: true, RequireForeground: true), CancellationToken.None);
+
+        Assert.Null(run.Error);
+        Assert.Equal(SessionConditionRules.CaptureGame(game, null).GameKey, run.GameKey);
+        Assert.Equal(Environment.ProcessId, run.TargetProcessId);
+        Assert.Equal(observedAt, run.SampleStartedAt);
+        Assert.Equal(1010, run.SampleElapsedMs);
+        Assert.Equal(21, run.EventsLost);
+        Assert.False(run.ForegroundInterrupted);
+        Assert.Null(run.GpuTelemetryMatchesTarget);
+        Assert.NotEmpty(run.ResourceTimeline!);
+        Assert.NotEmpty(run.GpuTimeline!);
+        using var json = JsonDocument.Parse(File.ReadAllText(run.JsonPath));
+        Assert.Equal(21, json.RootElement.GetProperty("eventsLost").GetInt64());
+        Assert.Equal(Environment.ProcessId, json.RootElement.GetProperty("targetProcessId").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_single_same_named_process_with_the_wrong_path_is_rejected()
+    {
+        CaptureOrchestrator.PresentMonOverride = () => Path.Combine(_root, "pm.exe");
+        CaptureOrchestrator.SamplerOverride = (_, _, _, _, _, _) => throw new InvalidOperationException("Must not capture");
+        using var self = Process.GetCurrentProcess();
+        var target = Path.Combine(_root, self.ProcessName + ".exe");
+
+        var run = await CaptureOrchestrator.CaptureAsync(new(self.ProcessName, GamePath: target, DurationSec: 1),
+            CancellationToken.None);
+
+        Assert.Equal("no-process", run.ReasonCode);
+        Assert.Equal(CaptureGuidance.Describe(CaptureGuidance.NoProcess), run.Error);
+    }
+
+    [Fact]
+    public void Other_cpu_is_normalized_and_unknown_without_a_process_baseline()
+    {
+        Assert.Equal(35, CaptureOrchestrator.EstimateOtherCpu(60, TimeSpan.FromSeconds(3),
+            TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(2), 4));
+        Assert.Null(CaptureOrchestrator.EstimateOtherCpu(60, null, TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(2), 4));
+        Assert.Null(CaptureOrchestrator.EstimateOtherCpu(60, TimeSpan.FromSeconds(6),
+            TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(2), 4));
     }
 
     [Fact]

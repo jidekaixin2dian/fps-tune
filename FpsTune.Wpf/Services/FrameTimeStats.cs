@@ -16,6 +16,8 @@ public enum FrameParseError
     TooFewFrames,
     /// <summary>超过调用方的完整统计容量；不返回截断统计。</summary>
     TooManyFrames,
+    TargetMismatch,
+    AmbiguousSwapChain,
 }
 
 public sealed record FrameParseResult(
@@ -55,6 +57,13 @@ public static class FrameTimeStats
             return new FrameParseResult(null, FrameParseError.TooFewFrames, frameTimes.Count, series.Header);
 
         token.ThrowIfCancellationRequested();
+        var frame = Summarize(frameTimes);
+        token.ThrowIfCancellationRequested();
+        return new FrameParseResult(frame, null, frameTimes.Count, series.Header);
+    }
+
+    internal static FrameSummary Summarize(IReadOnlyList<double> frameTimes)
+    {
         var sorted = frameTimes.OrderBy(v => v).ToList();
         // 最近秩（nearest-rank）p99：第 ceil(0.99·N) 个值。旧式 floor(N·0.99) 在 N 恰为
         // 100 的整倍数时多取一位（把第 99.99 位的值当 p99）；N<100 时 nearest-rank 本身
@@ -64,19 +73,13 @@ public static class FrameTimeStats
         var avgFps = 1000.0 / avgMs;
         var p1Fps = 1000.0 / p99Ms;
         var stutters = sorted.Count(v => v > 50);
-        token.ThrowIfCancellationRequested();
-
-        return new FrameParseResult(
-            new FrameSummary(
-                frameTimes.Count,
-                Math.Round(avgFps, 2),
-                Math.Round(p1Fps, 2),
-                Math.Round(p99Ms, 2),
-                stutters),
-            null,
-            frameTimes.Count,
-            series.Header);
+        return new FrameSummary(frameTimes.Count, Math.Round(avgFps, 2), Math.Round(p1Fps, 2),
+            Math.Round(p99Ms, 2), stutters);
     }
+
+    internal static FrameCaptureParseResult ReadCaptureSeries(IEnumerable<string> lines, CancellationToken token,
+        int maxFrames, int? targetProcessId = null) =>
+        FrameCaptureSeriesReader.Read(lines, token, maxFrames, targetProcessId);
 
     /// <summary>逐帧帧时间序列：与 Parse 同一套列名候选、&gt;0 过滤与容量上限，供对照切段等消费原始帧。</summary>
     internal static FrameSeriesResult ReadSeries(IEnumerable<string> lines, CancellationToken token, int maxFrames)

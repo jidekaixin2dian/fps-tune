@@ -69,145 +69,135 @@ public static class ComparisonPlanner
 
     public static async Task<ComparisonResult> RunAsync(
         ComparisonRequest request, CancellationToken ct, IProgress<ComparisonStage>? progress = null,
-        Func<IReadOnlyList<string>, string?, CancellationToken, Task<ComparisonApplyOutcome>>? applyOverride = null)
+        Func<IReadOnlyList<string>, string?, CancellationToken, Task<ComparisonApplyOutcome>>? applyOverride = null,
+        Func<ComparisonStage, CancellationToken, Task<ComparisonSetup?>>? confirmSetup = null)
     {
         var items = request.Items.Distinct(StringComparer.Ordinal).ToArray();
         if (items.Length == 0)
-            return new ComparisonResult(false, "没有选择要对照的优化项。", "no-items",
+            return new(false, Str.T("Str.ComparisonNoItems"), "no-items",
+                null, null, null, null, [], false, null);
+        if (items.Any(id => OptimizationCatalog.Items.Any(item => item.Id == id && item.Reboot)))
+            return new(false, Str.T("Str.ComparisonNeedsSeparateSessions"), "restart-required",
                 null, null, null, null, [], false, null);
 
         using var trace = OperationDiagnostics.Begin("comparison",
-            $"{items.Length} 项 · {request.SampleSeconds}s × 2", null);
+            $"{items.Length} · {request.SampleSeconds}s × 2", null);
         var stage = ComparisonStage.Before;
+        CaptureRun? before = null;
+        CaptureRun? after = null;
+        ComparisonApplyOutcome? applied = null;
         try
         {
-            // ---- 改前采样 ----
-            progress?.Report(ComparisonStage.Before);
-            trace.Stage("before");
-            var before = await CaptureAsync(request, ct).ConfigureAwait(false);
+            StartStage(ComparisonStage.Before, "before");
+            var beforeConditions = await ReadConditionsAsync().ConfigureAwait(false);
+            before = await CaptureAsync(request, beforeConditions, ct).ConfigureAwait(false);
             if (before.Error is not null)
-            {
-                trace.Item("before", "failed", before.ReasonCode);
-                trace.Settle("failed");
-                return new ComparisonResult(false,
-                    ClassifyCaptureReason(before.ReasonCode, before.Error), before.ReasonCode,
-                    null, before, null, null, [], false, null, stage);
-            }
-            trace.Item("before", "succeeded", $"{before.Frames} 帧");
+                return Fail(ClassifyCaptureReason(before.ReasonCode, before.Error), before.ReasonCode ?? "before-failed");
+            var beforeFrames = await ReadFramesAsync(before, ct).ConfigureAwait(false);
+            if (!HasSamples(beforeFrames))
+                return Fail(Str.T("Str.ComparisonBeforeParseFailed"), "before-parse-failed");
+            if (before.EventsLost is > 0 || before.ForegroundInterrupted == true)
+                return Fail(Str.T(before.EventsLost is > 0 ? "Str.ComparisonEventsLost" : "Str.ComparisonForegroundChanged"),
+                    before.EventsLost is > 0 ? "events-lost" : "foreground-changed");
+            if (confirmSetup is not null && beforeFrames.Series!.SpanMs < request.SampleSeconds * 900d)
+                return Fail(Str.T("Str.ComparisonShortWindow"), "before-short-window");
+            trace.Item("before", "succeeded", before.Frames.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-            // ---- 应用 ----
-            stage = ComparisonStage.Apply;
-            progress?.Report(stage);
-            trace.Stage("apply");
-            var applied = applyOverride is { } applyLocal
+            StartStage(ComparisonStage.Apply, "apply");
+            applied = applyOverride is { } applyLocal
                 ? await applyLocal(items, request.GamePath, ct).ConfigureAwait(false)
                 : ApplyOverride is { } applyInject
                     ? await applyInject(items, request.GamePath, ct).ConfigureAwait(false)
                     : await ApplyDefaultAsync(items, request.GamePath, ct).ConfigureAwait(false);
             if (!applied.Ok)
-            {
-                trace.Item("apply", "failed", applied.Error);
-                trace.Settle("failed");
-                var rollback = applied.ChangedIds.Count > 0
-                    ? RollbackInternal(applied.BackupFile, applied.ChangedIds, trace)
-                    : null;
-                return new ComparisonResult(false, "应用所选项目没有成功：" + applied.Error + RollbackNote(rollback),
-                    "apply-failed", null, before, null, applied.BackupFile, applied.ChangedIds,
-                    rollback?.Ok == true, rollback is { Ok: false } ? rollback.Error : null, stage);
-            }
+                return Fail(Str.T("Str.ComparisonApplyFailed", applied.Error ?? ""), "apply-failed", restore: true);
             if (string.IsNullOrEmpty(applied.BackupFile) || !File.Exists(applied.BackupFile))
-            {
-                trace.Item("apply", "failed", "no-backup");
-                trace.Settle("failed");
-                return new ComparisonResult(false,
-                    "应用已完成，但没有取得本次对照自己的备份快照，已停止对照以保证可还原。", "no-backup",
-                    null, before, null, applied.BackupFile, [], false, null, stage);
-            }
-            trace.Item("apply", "succeeded", $"{applied.ChangedIds.Count} 项改动");
+                return Fail(Str.T("Str.ComparisonBackupMissing"), "no-backup", restore: true);
+            trace.Item("apply", "succeeded", applied.ChangedIds.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-            // ---- 冷却 ----
-            stage = ComparisonStage.Cooldown;
-            progress?.Report(stage);
-            trace.Stage("cooldown");
+            StartStage(ComparisonStage.Cooldown, "cooldown");
             if (CooldownOverride is { } cooldownInject)
                 await cooldownInject(request.CooldownSeconds, ct).ConfigureAwait(false);
             else
                 await Task.Delay(TimeSpan.FromSeconds(request.CooldownSeconds), ct).ConfigureAwait(false);
 
-            // ---- 改后采样 ----
-            stage = ComparisonStage.After;
-            progress?.Report(stage);
-            trace.Stage("after");
-            var after = await CaptureAsync(request, ct).ConfigureAwait(false);
+            StartStage(ComparisonStage.After, "after");
+            var afterConditions = await ReadConditionsAsync().ConfigureAwait(false);
+            after = await CaptureAsync(request, afterConditions, ct).ConfigureAwait(false);
             if (after.Error is not null)
-            {
-                trace.Item("after", "failed", after.ReasonCode);
-                // 改后采样失败时对照无法完成：安全优先，按快照还原已改动项。
-                var rollback = RollbackInternal(applied.BackupFile, applied.ChangedIds, trace);
-                var note = RollbackNote(rollback);
-                trace.Settle("failed");
-                return new ComparisonResult(false,
-                    ClassifyCaptureReason(after.ReasonCode, after.Error) + note, after.ReasonCode,
-                    null, before, null, applied.BackupFile, applied.ChangedIds,
-                    rollback?.Ok == true, rollback is { Ok: false } ? rollback.Error : null, stage);
-            }
-            trace.Item("after", "succeeded", $"{after.Frames} 帧");
+                return Fail(ClassifyCaptureReason(after.ReasonCode, after.Error), after.ReasonCode ?? "after-failed", restore: true);
+            trace.Item("after", "succeeded", after.Frames.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
-            // ---- 判定 ----
-            stage = ComparisonStage.Verdict;
-            progress?.Report(stage);
-            trace.Stage("verdict");
-            GainVerdictResult? verdict = null;
-            string? verdictError = null;
-            try
-            {
-                var beforeFrames = await Task.Run(
-                    () => FrameTimeStats.ReadSeries(File.ReadLines(before.CsvPath), ct, FrameTimeStats.MaxFrameCount),
-                    ct).ConfigureAwait(false);
-                var afterFrames = await Task.Run(
-                    () => FrameTimeStats.ReadSeries(File.ReadLines(after.CsvPath), ct, FrameTimeStats.MaxFrameCount),
-                    ct).ConfigureAwait(false);
-                FrameParseError? be = beforeFrames.Error;
-                FrameParseError? ae = afterFrames.Error;
-                if (be is not null || ae is not null)
-                {
-                    verdictError = be is not null
-                        ? "改前数据无法解析，判定中止。"
-                        : "改后数据无法解析，判定中止。";
-                    trace.Item("verdict", "failed", be is not null ? "before-parse" : "after-parse");
-                }
-                else
-                {
-                    verdict = GainVerdict.Evaluate(
-                        GainVerdict.BuildRounds(beforeFrames.FrameTimesMs),
-                        GainVerdict.BuildRounds(afterFrames.FrameTimesMs));
-                    trace.Item("verdict", "succeeded", verdict.Decision.ToString());
-                    AppendArchive(request, verdict, before, after, applied.BackupFile);
-                }
-            }
-            catch (Exception ex)
-            {
-                verdictError = "判定失败：" + ex.Message;
-                trace.Item("verdict", "failed", "error");
-            }
+            StartStage(ComparisonStage.Verdict, "verdict");
+            var afterFrames = await ReadFramesAsync(after, ct).ConfigureAwait(false);
+            if (!HasSamples(afterFrames))
+                return Fail(Str.T("Str.ComparisonAfterParseFailed"), "verdict-failed", restore: true);
 
-            trace.Settle(verdict is null ? "partial" : "succeeded");
-            return new ComparisonResult(
-                verdict is not null, verdictError,
-                verdict is null ? "verdict-failed" : null,
-                verdict, before, after, applied.BackupFile, applied.ChangedIds,
-                RolledBack: false, RollbackError: null, FailedStage: verdict is null ? stage : null);
+            var issue = EvidenceIssue(before, after, beforeConditions, afterConditions, confirmSetup is not null);
+            var verdict = GainVerdict.EvaluateTimed(beforeFrames.Series!, afterFrames.Series!,
+                request.SampleSeconds, before.GameKey ?? request.GamePath ?? "",
+                beforeConditions?.Setup.Scene ?? "", issue);
+            trace.Item("verdict", "succeeded", verdict.Decision.ToString());
+            AppendArchive(request, verdict, before, after, applied.BackupFile);
+            trace.Settle("succeeded");
+            return new(true, null, null, verdict, before, after, applied.BackupFile, applied.ChangedIds, false, null);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (applied is not null)
         {
-            throw;
+            return Fail(Str.T("Str.ComparisonCancelled"), "cancelled", restore: true);
         }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             trace.Fail(ex);
-            return new ComparisonResult(false, "对照流程异常中止：" + ex.Message, "unexpected",
-                null, null, null, null, [], false, null, stage);
+            return Fail(Str.T("Str.ComparisonUnexpected", PrivacyScrub.Sanitize(ex.Message)),
+                "unexpected", restore: applied is not null);
         }
+
+        void StartStage(ComparisonStage next, string name)
+        {
+            stage = next;
+            progress?.Report(next);
+            trace.Stage(name);
+        }
+
+        async Task<ComparisonCaptureConditions?> ReadConditionsAsync()
+        {
+            if (confirmSetup is null) return null;
+            var setup = await confirmSetup(stage, ct).ConfigureAwait(false);
+            if (setup is null) throw new OperationCanceledException();
+            return await Task.Run(() => ComparisonCaptureConditions.Collect(request.GamePath, setup), ct)
+                .ConfigureAwait(false);
+        }
+
+        ComparisonResult Fail(string message, string code, bool restore = false)
+        {
+            trace.Item("result", "failed", code);
+            ComparisonRollbackResult? restored = restore && applied is { ChangedIds.Count: > 0 }
+                ? RollbackInternal(applied.BackupFile, applied.ChangedIds, trace) : null;
+            trace.Settle("failed");
+            return new(false, message + RollbackNote(restored), code, null, before, after,
+                applied?.BackupFile, applied?.ChangedIds ?? [], restored?.Ok == true,
+                restored is { Ok: false } ? restored.Error : null, stage);
+        }
+    }
+
+    private static Task<FrameCaptureParseResult> ReadFramesAsync(CaptureRun run, CancellationToken ct) =>
+        Task.Run(() => FrameTimeStats.ReadCaptureSeries(File.ReadLines(run.CsvPath), ct,
+            FrameTimeStats.MaxFrameCount, run.TargetProcessId), ct);
+
+    private static bool HasSamples(FrameCaptureParseResult parsed) =>
+        parsed.Series is { } series && series.AppFrames.Take(30).Count() == 30;
+
+    private static string? EvidenceIssue(CaptureRun before, CaptureRun after,
+        ComparisonCaptureConditions? beforeConditions, ComparisonCaptureConditions? afterConditions, bool required)
+    {
+        if (before.EventsLost is > 0 || after.EventsLost is > 0) return "Str.ComparisonEventsLost";
+        if (before.ForegroundInterrupted == true || after.ForegroundInterrupted == true)
+            return "Str.ComparisonForegroundChanged";
+        if (before.TargetProcessId is { } pid && after.TargetProcessId is { } afterPid && pid != afterPid)
+            return "Str.ComparisonProcessChanged";
+        return required ? ComparisonCaptureConditions.Issue(beforeConditions, afterConditions) : null;
     }
 
     /// <summary>结论卡上的一键回滚：按本流程自己的备份快照还原已改动项。</summary>
@@ -273,11 +263,16 @@ public static class ComparisonPlanner
             trace.Item("rollback", "skipped", "no-changes");
             return new ComparisonRollbackResult(true, 0, null);
         }
-        var outcome = string.IsNullOrWhiteSpace(backupFile)
-            ? new ComparisonRollbackResult(false, 0, Str.T("Str.NoRestorableBackups"))
-            : RestoreOverride is { } restoreInject
-                ? restoreInject(backupFile, changedIds)
-                : RestoreDefault(backupFile, changedIds);
+        ComparisonRollbackResult outcome;
+        try
+        {
+            outcome = string.IsNullOrWhiteSpace(backupFile)
+                ? new(false, 0, Str.T("Str.NoRestorableBackups"))
+                : RestoreOverride is { } restoreInject
+                    ? restoreInject(backupFile, changedIds)
+                    : RestoreDefault(backupFile, changedIds);
+        }
+        catch (Exception ex) { outcome = new(false, 0, PrivacyScrub.Sanitize(ex.Message)); }
         trace.Item("rollback", outcome.Ok ? "succeeded" : "failed",
             outcome.Ok ? $"{outcome.RestoredCount} 项" : outcome.Error);
         return outcome;
@@ -294,13 +289,15 @@ public static class ComparisonPlanner
         }).GetAwaiter().GetResult();
     }
 
-    private static async Task<CaptureRun> CaptureAsync(ComparisonRequest request, CancellationToken ct)
+    private static async Task<CaptureRun> CaptureAsync(ComparisonRequest request,
+        ComparisonCaptureConditions? conditions, CancellationToken ct)
     {
         var name = string.IsNullOrWhiteSpace(request.GamePath)
             ? null
             : Path.GetFileNameWithoutExtension(request.GamePath);
         var captureRequest = new CaptureRequest(
-            name ?? "", GamePath: request.GamePath, DurationSec: request.SampleSeconds, Label: "comparison");
+            name ?? "", GamePath: request.GamePath, DurationSec: request.SampleSeconds, Label: "comparison",
+            TrackFrameTypes: true, RequireForeground: conditions is not null, Conditions: conditions);
         return CaptureOverride is { } injected
             ? await injected(captureRequest, ct).ConfigureAwait(false)
             : await CaptureOrchestrator.CaptureAsync(captureRequest, ct).ConfigureAwait(false);
@@ -324,8 +321,8 @@ public static class ComparisonPlanner
     private static string RollbackNote(ComparisonRollbackResult? rollback) => rollback switch
     {
         null => "",
-        { Ok: true, RestoredCount: > 0 } => "；已按备份还原本次改动。",
-        { Ok: true } => "；本次没有产生可还原的改动。",
-        { Ok: false } => "；且自动还原失败：" + rollback.Error,
+        { Ok: true, RestoredCount: > 0 } => Str.T("Str.ComparisonRollbackNoteDone"),
+        { Ok: true } => Str.T("Str.ComparisonRollbackNoteEmpty"),
+        { Ok: false } => Str.T("Str.ComparisonRollbackNoteError", rollback.Error ?? ""),
     };
 }

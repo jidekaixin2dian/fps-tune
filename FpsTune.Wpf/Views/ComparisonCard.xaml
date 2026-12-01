@@ -9,6 +9,8 @@
                     <TextBlock Text="{DynamicResource Str.ComparisonTitle}" Style="{StaticResource CardTitleStyle}"/>
                     <TextBlock Text="{DynamicResource Str.ComparisonIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                 </StackPanel>
+                <Button x:Name="CancelComparisonButton" Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}" MinWidth="96"
+                        VerticalAlignment="Center" Content="{DynamicResource Str.Cancel}" Click="CancelComparison_Click" Visibility="Collapsed"/>
                 <Button x:Name="RollbackButton" Grid.Column="1" Style="{StaticResource SecondaryButtonStyle}" MinWidth="96"
                         VerticalAlignment="Center" Click="Rollback_Click" Visibility="Collapsed"/>
             </Grid>
@@ -25,6 +27,29 @@
                 <StackPanel><Border x:Name="StageVerdictDot" Height="4" CornerRadius="2" Background="{DynamicResource BorderBrush}"/>
                     <TextBlock x:Name="StageVerdictText" Text="{DynamicResource Str.ComparisonStageVerdict}" FontSize="13" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,6,0,0"/></StackPanel>
             </UniformGrid>
+
+            <Border x:Name="SetupPanel" Background="{DynamicResource SurfaceBrush}" CornerRadius="{DynamicResource RadiusControl}"
+                    Padding="14,12" Margin="0,14,0,0" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock x:Name="SetupPromptText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap"/>
+                    <TextBlock Text="{DynamicResource Str.ConditionScene}" Style="{StaticResource MutedTextStyle}" Margin="0,10,0,3"/>
+                    <TextBox x:Name="SetupScene" MaxLength="160" Style="{StaticResource InputTextBoxStyle}"
+                             AutomationProperties.Name="{DynamicResource Str.ConditionScene}"/>
+                    <TextBlock Text="{DynamicResource Str.ConditionQuality}" Style="{StaticResource MutedTextStyle}" Margin="0,10,0,3"/>
+                    <TextBox x:Name="SetupQuality" MaxLength="120" Style="{StaticResource InputTextBoxStyle}"
+                             AutomationProperties.Name="{DynamicResource Str.ConditionQuality}"/>
+                    <TextBlock Text="{DynamicResource Str.ComparisonSetupFrameGeneration}" Style="{StaticResource MutedTextStyle}" Margin="0,10,0,3"/>
+                    <ComboBox x:Name="SetupFrameGeneration" SelectedIndex="0"
+                              AutomationProperties.Name="{DynamicResource Str.ComparisonSetupFrameGeneration}">
+                        <ComboBoxItem Content="{DynamicResource Str.ConditionsUnknown}"/>
+                        <ComboBoxItem Content="{DynamicResource Str.ComparisonSetupFgOff}"/>
+                        <ComboBoxItem Content="{DynamicResource Str.ComparisonSetupFgOn}"/>
+                    </ComboBox>
+                    <TextBlock x:Name="SetupValidation" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" Margin="0,7,0,0"/>
+                    <Button x:Name="ConfirmSetupButton" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left"
+                            Content="{DynamicResource Str.ComparisonSetupReady}" Click="ConfirmSetup_Click" Margin="0,8,0,0"/>
+                </StackPanel>
+            </Border>
 
             <Border x:Name="ResultPanel" Background="{DynamicResource SurfaceBrush}" CornerRadius="{DynamicResource RadiusControl}"
                     Padding="14,12" Margin="0,14,0,0" Visibility="Collapsed">
@@ -47,6 +72,9 @@
                         <StackPanel><TextBlock Text="{DynamicResource Str.ComparisonCardP99}" Style="{StaticResource MutedTextStyle}" FontSize="13"/>
                             <TextBlock x:Name="P99Text" Text="—" FontFamily="{StaticResource FontStat}" FontSize="20" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}"/></StackPanel>
                     </UniformGrid>
+                    <TextBlock x:Name="LongFramesText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,10,0,0"/>
+                    <TextBlock x:Name="FrameTypesText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                    <TextBlock x:Name="ConditionsNoteText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                     <TextBlock x:Name="SampleNoteText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,10,0,0"/>
                     <TextBlock x:Name="AdviceText" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,6,0,0"/>
                 </StackPanel>

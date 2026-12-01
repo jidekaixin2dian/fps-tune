@@ -40,6 +40,13 @@ internal static class CaptureGuidance
         _ => fallback ?? "采样失败。",
     };
 
+    // The CLI runs before the WPF string dictionaries are merged.
+    internal static string Resource(string key, string reasonCode, params object?[] args)
+    {
+        var text = Str.T(key, args);
+        return text == "!" + key + "!" ? Describe(reasonCode) : text;
+    }
+
     /// <summary>
     /// 「0 帧但图形事件确实在产生」的专用说明。本机实测形态：PresentMon 会话建立成功、退出码 0、
     /// 10 秒丢 5.6–14 万条 ETW 事件、0 行 CSV —— 事件被系统或反作弊拦在了采样器之外。

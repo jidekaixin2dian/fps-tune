@@ -1,3 +1,4 @@
+using System.IO;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -15,10 +16,15 @@ public partial class ComparisonCard : UserControl
 {
     private ComparisonResult? _result;
     private bool _running;
+    private CancellationTokenSource? _cancellation;
+    private TaskCompletionSource<ComparisonSetup?>? _pendingSetup;
+    private ComparisonSetup? _lastSetup;
+    private string? _gamePath;
 
     public ComparisonCard()
     {
         InitializeComponent();
+        Unloaded += (_, _) => _cancellation?.Cancel();
     }
 
     /// <summary>对照流程是否在跑（宿主页面据此拒绝重复启动）。</summary>
@@ -36,14 +42,21 @@ public partial class ComparisonCard : UserControl
         if (_running) return;
         _running = true;
         _result = null;
+        _gamePath = request.GamePath;
+        _lastSetup = null;
+        using var cancellation = new CancellationTokenSource();
+        _cancellation = cancellation;
+        CancelComparisonButton.Visibility = Visibility.Visible;
+        CancelComparisonButton.IsEnabled = true;
         RollbackButton.Visibility = Visibility.Collapsed;
         RollbackButton.Content = null;
         ResultPanel.Visibility = Visibility.Collapsed;
         ResetStages();
         try
         {
-            var result = await ComparisonPlanner.RunAsync(request, CancellationToken.None,
-                new StageProgress(this, Dispatcher), apply).ConfigureAwait(true);
+            var result = await ComparisonPlanner.RunAsync(request, cancellation.Token,
+                new StageProgress(this, Dispatcher), apply,
+                string.IsNullOrWhiteSpace(request.GamePath) ? null : ConfirmSetupAsync).ConfigureAwait(true);
             if (result.Ok && result.Verdict is not null) ShowVerdict(result);
             else ShowFailure(result);
         }
@@ -58,8 +71,53 @@ public partial class ComparisonCard : UserControl
         finally
         {
             _running = false;
+            _pendingSetup = null;
+            _cancellation = null;
+            CancelComparisonButton.Visibility = Visibility.Collapsed;
+            SetupPanel.Visibility = Visibility.Collapsed;
             onFinished?.Invoke();
         }
+    }
+
+    private async Task<ComparisonSetup?> ConfirmSetupAsync(ComparisonStage stage, CancellationToken ct)
+    {
+        var prompt = new TaskCompletionSource<ComparisonSetup?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await Dispatcher.InvokeAsync(() =>
+        {
+            ct.ThrowIfCancellationRequested();
+            _pendingSetup = prompt;
+            SetupPromptText.Text = Str.T(stage == ComparisonStage.Before
+                ? "Str.ComparisonSetupBefore" : "Str.ComparisonSetupAfter");
+            SetupScene.Text = _lastSetup?.Scene ?? (GameTuning.Identify(_gamePath) == CompetitiveGame.DeltaForce
+                ? Str.T("Str.ComparisonDefaultScene") : "");
+            SetupQuality.Text = _lastSetup?.Quality ?? "";
+            SetupFrameGeneration.SelectedIndex = (int)(_lastSetup?.FrameGeneration ?? ComparisonFrameGeneration.Unknown);
+            SetupValidation.Text = "";
+            SetupPanel.Visibility = Visibility.Visible;
+            SetupQuality.Focus();
+        });
+        return await prompt.Task.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    private void ConfirmSetup_Click(object sender, RoutedEventArgs e)
+    {
+        var scene = SetupScene.Text.Trim();
+        var quality = SetupQuality.Text.Trim();
+        if (scene.Length == 0 || quality.Length == 0 || (scene + quality).Any(char.IsControl))
+        {
+            SetupValidation.Text = Str.T("Str.ComparisonSetupMissing");
+            return;
+        }
+        _lastSetup = new(scene, quality, (ComparisonFrameGeneration)Math.Max(0, SetupFrameGeneration.SelectedIndex));
+        SetupPanel.Visibility = Visibility.Collapsed;
+        StatusText.Text = Str.T("Str.ComparisonReturnToGame");
+        _pendingSetup?.TrySetResult(_lastSetup);
+    }
+
+    private void CancelComparison_Click(object sender, RoutedEventArgs e)
+    {
+        CancelComparisonButton.IsEnabled = false;
+        _cancellation?.Cancel();
     }
 
     /// <summary>结论卡上的一键回滚：按本流程自己的备份快照还原。</summary>
@@ -174,7 +232,11 @@ public partial class ComparisonCard : UserControl
             StageDot(stage).Background = (Brush)FindResource("DangerBrush");
         ResultPanel.Visibility = Visibility.Collapsed;
         StatusText.Text = Str.T("Str.ComparisonFailed", PrivacyScrub.Sanitize(result.Error ?? ""));
-        RollbackButton.Visibility = Visibility.Collapsed;
+        _result = result;
+        var canRestore = !result.RolledBack && result.AppliedIds.Count > 0 && File.Exists(result.BackupFile);
+        RollbackButton.Visibility = canRestore ? Visibility.Visible : Visibility.Collapsed;
+        RollbackButton.Content = Str.T("Str.ComparisonRollbackNow");
+        RollbackButton.IsEnabled = canRestore;
     }
 
     private void RenderVerdict(ComparisonResult result)
@@ -195,6 +257,7 @@ public partial class ComparisonCard : UserControl
         SampleNoteText.Text = Str.T("Str.ComparisonSampleNote",
             verdict.SegmentsBefore, verdict.SegmentsAfter,
             verdict.Analysis.RoundsBase + verdict.Analysis.RoundsTest);
+        RenderFrameEvidence(result, verdict);
         AdviceText.Text = Str.T(verdict.Decision switch
         {
             GainDecision.Keep => "Str.ComparisonAdviceKeep",
@@ -207,6 +270,42 @@ public partial class ComparisonCard : UserControl
         RollbackButton.IsEnabled = true;
         StatusText.Text = Str.T("Str.ComparisonDone");
     }
+
+    private void RenderFrameEvidence(ComparisonResult result, GainVerdictResult verdict)
+    {
+        LongFramesText.Visibility = FrameTypesText.Visibility = ConditionsNoteText.Visibility = Visibility.Collapsed;
+        if (verdict.FrameEvidence is { } frames)
+        {
+            AvgText.Text = Pair(frames.Before.AvgFps, frames.After.AvgFps);
+            P1LowText.Text = Pair(frames.Before.P1Low, frames.After.P1Low);
+            P99Text.Text = Pair(frames.Before.P99Ms, frames.After.P99Ms);
+            LongFramesText.Text = Str.T("Str.ComparisonLongFrames",
+                Pair(frames.LongFramesPerMinuteBefore, frames.LongFramesPerMinuteAfter));
+            LongFramesText.Visibility = Visibility.Visible;
+            if (frames.TimeEstimated)
+                SampleNoteText.Text += " " + Str.T("Str.ComparisonEstimatedClock");
+            if (frames.RenderedFpsBefore is { } rb && frames.RenderedFpsAfter is { } ra
+                && frames.DisplayedFpsBefore is { } db && frames.DisplayedFpsAfter is { } da)
+            {
+                FrameTypesText.Text = Str.T("Str.ComparisonFrameTypeValues", Pair(rb, ra), Pair(db, da));
+                FrameTypesText.Visibility = Visibility.Visible;
+            }
+        }
+        if (result.Before?.Conditions is { } conditions)
+        {
+            ConditionsNoteText.Text = Str.T("Str.ComparisonSetupSummary", conditions.Setup.Scene,
+                conditions.Setup.Quality, Str.T(conditions.Setup.FrameGeneration switch
+                {
+                    ComparisonFrameGeneration.Off => "Str.ComparisonSetupFgOff",
+                    ComparisonFrameGeneration.On => "Str.ComparisonSetupFgOn",
+                    _ => "Str.ConditionsUnknown",
+                }));
+            ConditionsNoteText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private static string Pair(double before, double after) =>
+        string.Create(CultureInfo.CurrentCulture, $"{before:0.#} → {after:0.#}");
 
     private void SetVerdictBadge(GainDecision decision, string reasonKey)
     {
