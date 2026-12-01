@@ -93,9 +93,8 @@ internal static class TuningAdvice
         var longFrames = appFrames.Where(frame => frame.FrameTimeMs > 50)
             .Select(frame => frame.OffsetMs).ToArray();
 
-        // Samplers have different clocks. Treat nearby observations as a clue and decline alignment
-        // when the frame stream covers a different interval than the trace.
-        if (run.SampleElapsedMs is { } elapsed && Math.Abs(elapsed - series.SpanMs) <= 3000 && longFrames.Length > 0)
+        // Side readings must share the application-frame clock. Similar durations alone cannot align them.
+        if (run.ResourceTimelineAligned is true && series.QpcOriginMs.HasValue && longFrames.Length > 0)
         {
             var resource = (run.ResourceTimeline ?? [])
                 .Where(sample => Nearby(longFrames, sample.OffsetMs)).ToArray();
@@ -147,6 +146,7 @@ internal static class TuningAdvice
     internal static CaptureRun? FindLatest(string expectedGameKey, CancellationToken ct)
     {
         var root = CaptureOrchestrator.CapturesRoot;
+        CaptureRun? fallback = null;
         try
         {
             if (!Directory.Exists(root)) return null;
@@ -167,7 +167,13 @@ internal static class TuningAdvice
                     if (JsonSerializer.Deserialize<CaptureRun>(stream, CaptureOrchestrator.JsonOpts) is
                         { Error: null, Frames: > 0, TargetProcessId: > 0, ForegroundInterrupted: false } run
                         && run.GameKey == expectedGameKey)
-                        return run with { CsvPath = csv.FullName, JsonPath = json.FullName };
+                    {
+                        var local = run with { CsvPath = csv.FullName, JsonPath = json.FullName };
+                        if (local.ResourceTimelineAligned is true && local.EventsLost is not > 0)
+                            return local;
+                        if (fallback is null || (fallback.EventsLost is > 0 && local.EventsLost is not > 0))
+                            fallback = local;
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
                 {
@@ -179,7 +185,7 @@ internal static class TuningAdvice
         {
             // The tuning screen can still start a new sample.
         }
-        return null;
+        return fallback;
     }
 
     private static bool HasCoverage(CapturedFrame[] valid, int total) =>

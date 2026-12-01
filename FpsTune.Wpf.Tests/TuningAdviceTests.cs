@@ -18,7 +18,8 @@ public sealed class TuningAdviceTests
     {
         var items = Enumerable.Range(1, 6000).Select(i =>
             new CapturedFrame(i * 10, i is 2000 or 4000 ? 55 : 10, cpu, gpu, 10, CapturedFrameKind.Application)).ToArray();
-        return new(new(items, estimated, 60_000, 37, "0x1"), null, items.Length, ["ProcessID", "SwapChainAddress"]);
+        return new(new(items, estimated, 60_000, 37, "0x1") { QpcOriginMs = 1_000_000 },
+            null, items.Length, ["ProcessID", "SwapChainAddress"]);
     }
 
     [Fact]
@@ -42,6 +43,7 @@ public sealed class TuningAdviceTests
         var reason = Str.T("Str.GpuThrottleThermal");
         var capture = Capture() with
         {
+            ResourceTimelineAligned = true,
             GpuTimeline = [new(20_500, 90, 96, 85, 120, 2400, [reason]), new(40_500, 90, 95, 87, 121, 2370, [reason])],
             ResourceTimeline =
             [
@@ -59,7 +61,7 @@ public sealed class TuningAdviceTests
         var known = TuningAdvice.Evaluate(capture with { GpuTelemetryMatchesTarget = true }, Trace()).Findings;
         Assert.Contains(known, finding => finding.Kind == TuningAdviceKind.Thermal);
         Assert.Contains(known, finding => finding.Kind == TuningAdviceKind.Vram);
-        var unaligned = TuningAdvice.Evaluate(capture with { SampleElapsedMs = 90_000 }, Trace()).Findings;
+        var unaligned = TuningAdvice.Evaluate(capture with { ResourceTimelineAligned = null }, Trace()).Findings;
         Assert.DoesNotContain(unaligned, finding => finding.Kind == TuningAdviceKind.Memory);
     }
 

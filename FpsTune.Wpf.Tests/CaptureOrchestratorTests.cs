@@ -115,18 +115,20 @@ public sealed class CaptureOrchestratorTests : IDisposable
             new MetricsSampler(TimeSpan.FromMilliseconds(20), capacity: 64,
                 readOverride: () => new MetricSample(DateTime.Now, 15, 50, 90, 1000, 2000));
         CaptureOrchestrator.ForegroundOverride = _ => true;
-        CaptureOrchestrator.SamplerOverride = (_, _, _, _, csv, _) =>
+        CaptureOrchestrator.SamplerOverride = async (_, _, _, _, csv, ct) =>
         {
             WriteFrameCsv(csv);
-            return Task.FromResult(new PresentMonSampler.CaptureOutcome(true, LostEvents: 21)
+            // Leave one sampling interval for the independent GPU and system probes.
+            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            return new PresentMonSampler.CaptureOutcome(true, LostEvents: 21)
             {
                 SampleStartedAt = observedAt,
                 SampleElapsedMs = 1010
-            });
+            };
         };
         var game = Path.Combine(_root, "DeltaForceClient-Win64-Shipping.exe");
 
-        var run = await CaptureOrchestrator.CaptureAsync(new("delta", GamePath: game, DurationSec: 1,
+        var run = await CaptureOrchestrator.CaptureAsync(new("delta", GamePath: game, DurationSec: 2,
             IncludeResourceTimeline: true, RequireForeground: true), CancellationToken.None);
 
         Assert.Null(run.Error);
@@ -137,11 +139,42 @@ public sealed class CaptureOrchestratorTests : IDisposable
         Assert.Equal(21, run.EventsLost);
         Assert.False(run.ForegroundInterrupted);
         Assert.Null(run.GpuTelemetryMatchesTarget);
+        Assert.Null(run.ResourceTimelineAligned);
         Assert.NotEmpty(run.ResourceTimeline!);
         Assert.NotEmpty(run.GpuTimeline!);
         using var json = JsonDocument.Parse(File.ReadAllText(run.JsonPath));
         Assert.Equal(21, json.RootElement.GetProperty("eventsLost").GetInt64());
         Assert.Equal(Environment.ProcessId, json.RootElement.GetProperty("targetProcessId").GetInt32());
+    }
+
+    [Fact]
+    public async Task Context_offsets_follow_the_csv_clock_even_when_wall_clock_start_differs()
+    {
+        UseDefaultInjection();
+        var read = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CaptureOrchestrator.GpuReadOverride = () =>
+        {
+            read.TrySetResult(Stopwatch.GetTimestamp() * (1000d / Stopwatch.Frequency));
+            return GpuSnapshot();
+        };
+        CaptureOrchestrator.SamplerOverride = async (_, pid, _, _, csv, ct) =>
+        {
+            var at = await read.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            var origin = Math.Round(at) - 80;
+            var frames = new[] { "ProcessID,SwapChainAddress,CPUStartQPCTimeInMs,MsBetweenPresents,DisplayedTime" }
+                .Concat(Enumerable.Range(1, 60).Select(i =>
+                    FormattableString.Invariant($"{pid},0x20,{origin + i * 2},2,2")));
+            await File.WriteAllLinesAsync(csv, frames, ct);
+            await Task.Delay(100, ct);
+            return new(true) { SampleStartedAt = DateTimeOffset.UtcNow.AddHours(-1) };
+        };
+
+        var run = await CaptureOrchestrator.CaptureAsync(new("delta", DurationSec: 1,
+            IncludeBackground: false, IncludeResourceTimeline: true), CancellationToken.None);
+
+        Assert.Null(run.Error);
+        Assert.True(run.ResourceTimelineAligned);
+        Assert.InRange(Assert.Single(run.GpuTimeline!).OffsetMs, 50, 110);
     }
 
     [Fact]

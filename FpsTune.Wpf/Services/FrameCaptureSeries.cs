@@ -12,6 +12,8 @@ internal sealed record FrameCaptureSeries(
     IReadOnlyList<CapturedFrame> Frames, bool TimeEstimated, double SpanMs,
     int? ProcessId, string? SwapChainAddress)
 {
+    internal double? QpcOriginMs { get; init; }
+
     internal bool HasFrameKinds => Frames.All(frame => frame.Kind != CapturedFrameKind.Unknown);
     internal double? RenderedFps => HasFrameKinds && !TimeEstimated && SpanMs > 0
         ? Frames.Count(frame => frame.Kind == CapturedFrameKind.Application) * 1000d / SpanMs : null;
@@ -40,8 +42,9 @@ internal static class FrameCaptureSeriesReader
     private readonly record struct Chain(int? Pid, string? Address);
     private const int MinFrames = 30;
     // The real bundled 2.5.1 export uses the InMs suffix. Legacy v1 names the unit explicitly.
-    private static readonly (string Name, double Scale)[] TimeColumns =
-        [("CPUStartTimeInMs", 1), ("TimeInMs", 1), ("TimeInSeconds", 1000)];
+    private static readonly (string Name, double Scale, bool AbsoluteQpc)[] TimeColumns =
+        [("CPUStartQPCTimeInMs", 1, true), ("CPUStartQPCTime", 1, true), ("CPUStartTimeInMs", 1, false),
+            ("CPUStartTime", 1, false), ("TimeInMs", 1, false), ("TimeInSeconds", 1000, false)];
 
     internal static FrameCaptureParseResult Read(IEnumerable<string> lines, CancellationToken token, int maxFrames, int? targetPid)
     {
@@ -55,8 +58,8 @@ internal static class FrameCaptureSeriesReader
         if (frameColumn < 0) frameColumn = Find(header, "MsBetweenAppStart");
         if (frameColumn < 0) return new(null, FrameParseError.UnknownColumns, 0, header);
         var fps = header[frameColumn].Equals("FPS", StringComparison.OrdinalIgnoreCase);
-        var time = TimeColumns.Select(column => (Index: Find(header, column.Name), column.Scale))
-            .FirstOrDefault(column => column.Index >= 0, (Index: -1, Scale: 1d));
+        var time = TimeColumns.Select(column => (Index: Find(header, column.Name), column.Scale, column.AbsoluteQpc))
+            .FirstOrDefault(column => column.Index >= 0, (Index: -1, Scale: 1d, AbsoluteQpc: false));
         var pidColumn = Find(header, "ProcessID");
         var chainColumn = Find(header, "SwapChainAddress");
         // MsInPresentAPI is how long Present itself took and is not a v1 CPU busy measurement.
@@ -124,7 +127,8 @@ internal static class FrameCaptureSeriesReader
             if (!double.IsFinite(elapsed)) return new(null, FrameParseError.TooFewFrames, result.Count, header);
             result.Add(new(elapsed, row.Frame, row.Cpu, row.Gpu, row.Displayed, row.Kind));
         }
-        return new(new(result, estimated, elapsed, chosen.Key.Pid ?? targetPid, chosen.Key.Address),
+        return new(new(result, estimated, elapsed, chosen.Key.Pid ?? targetPid, chosen.Key.Address)
+            { QpcOriginMs = !estimated && time.AbsoluteQpc ? origin : null },
             null, result.Count, header);
     }
 

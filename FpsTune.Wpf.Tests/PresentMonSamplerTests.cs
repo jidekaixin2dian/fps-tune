@@ -52,7 +52,7 @@ public sealed class PresentMonSamplerTests
     public void Path_bound_v2_attempts_keep_the_verified_pid_and_only_opt_in_to_frame_types()
     {
         var attempts = PresentMonSampler.BuildAttempts(PresentMonSampler.ArgsFamily.V2, 42,
-            "game.exe", 60, "frames.csv", requirePid: true, trackFrameTypes: true);
+            "game.exe", 60, "frames.csv", requirePid: true, trackFrameTypes: true, useQpcTime: true);
 
         Assert.Equal(2, attempts.Length);
         Assert.All(attempts, args =>
@@ -60,8 +60,10 @@ public sealed class PresentMonSamplerTests
             Assert.Contains("--process_id", args);
             Assert.DoesNotContain("--process_name", args);
             Assert.Contains("--track_frame_type", args);
+            Assert.Contains("--qpc_time_ms", args);
         });
         Assert.DoesNotContain("--track_frame_type", PresentMonSampler.BuildV2Arguments("test", 42, "game.exe"));
+        Assert.DoesNotContain("--qpc_time_ms", PresentMonSampler.BuildV2Arguments("test", 42, "game.exe"));
     }
 
 }

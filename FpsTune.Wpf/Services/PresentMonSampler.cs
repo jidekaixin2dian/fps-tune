@@ -64,14 +64,15 @@ internal static class PresentMonSampler
     /// </summary>
     internal static async Task<CaptureOutcome> CaptureAsync(
         string presentMon, int? pid, string processName, int seconds, string csvOut, CancellationToken ct,
-        bool requirePid = false, bool trackFrameTypes = false)
+        bool requirePid = false, bool trackFrameTypes = false, bool useQpcTime = false)
     {
         var budget = TimeSpan.FromSeconds(seconds + NonSamplingBudgetSeconds);
         var clock = Stopwatch.StartNew();
 
         var family = await Task.Run(() => DetectFamily(presentMon), ct).ConfigureAwait(false);
-        var frameTypes = trackFrameTypes && family == ArgsFamily.V2 && SupportsFrameTypes(presentMon);
-        var attempts = BuildAttempts(family, pid, processName, seconds, csvOut, requirePid, frameTypes);
+        var frameTypes = trackFrameTypes && family == ArgsFamily.V2 && SupportsV2Option(presentMon, "--track_frame_type");
+        var qpcTime = useQpcTime && family == ArgsFamily.V2 && SupportsV2Option(presentMon, "--qpc_time_ms");
+        var attempts = BuildAttempts(family, pid, processName, seconds, csvOut, requirePid, frameTypes, qpcTime);
 
         var permissionDenied = false;
         long lostEvents = 0;
@@ -148,7 +149,7 @@ internal static class PresentMonSampler
 
     /// <summary>按参数族与目标生成尝试顺序：先 stdout（由本进程落盘），再落文件。</summary>
     internal static string[][] BuildAttempts(ArgsFamily family, int? pid, string processName, int seconds,
-        string csvOut, bool requirePid = false, bool trackFrameTypes = false)
+        string csvOut, bool requirePid = false, bool trackFrameTypes = false, bool useQpcTime = false)
     {
         if (requirePid && !pid.HasValue)
             return [];
@@ -163,22 +164,23 @@ internal static class PresentMonSampler
 
         var attempts = new List<string[]>
         {
-            BuildV2Arguments("FpsTune", pid, processName, seconds, trackFrameTypes: trackFrameTypes)
+            BuildV2Arguments("FpsTune", pid, processName, seconds, trackFrameTypes: trackFrameTypes, useQpcTime: useQpcTime)
         };
         if (pid.HasValue && !requirePid)
-            attempts.Add(BuildV2Arguments("FpsTune", null, processName, seconds, trackFrameTypes: trackFrameTypes));
-        attempts.Add(BuildV2Arguments("FpsTune", pid, processName, seconds, csvOut, trackFrameTypes));
+            attempts.Add(BuildV2Arguments("FpsTune", null, processName, seconds, trackFrameTypes: trackFrameTypes, useQpcTime: useQpcTime));
+        attempts.Add(BuildV2Arguments("FpsTune", pid, processName, seconds, csvOut, trackFrameTypes, useQpcTime));
         return attempts.ToArray();
     }
 
     internal static string[] BuildV2Arguments(string session, int? pid, string processName,
-        int? seconds = null, string? csvOut = null, bool trackFrameTypes = false)
+        int? seconds = null, string? csvOut = null, bool trackFrameTypes = false, bool useQpcTime = false)
     {
         var args = new List<string> { "--session_name", session };
         if (seconds is { } duration)
             args.AddRange(["--timed", duration.ToString(CultureInfo.InvariantCulture), "--terminate_after_timed"]);
         args.Add("--no_console_stats");
         if (trackFrameTypes) args.Add("--track_frame_type");
+        if (useQpcTime) args.Add("--qpc_time_ms");
         if (pid is { } processId)
             args.AddRange(["--process_id", processId.ToString(CultureInfo.InvariantCulture)]);
         else
@@ -202,10 +204,10 @@ internal static class PresentMonSampler
         return FamilyFromHelp(HelpCache.GetOrAdd(exe, path => RunHelp(path) ?? ""));
     }
 
-    private static bool SupportsFrameTypes(string exe) =>
+    private static bool SupportsV2Option(string exe, string option) =>
         string.Equals(exe, BundledToolExtract.PresentMonPath, StringComparison.OrdinalIgnoreCase)
         || (HelpProbeOverride is { } probe ? probe(exe) : HelpCache.GetOrAdd(exe, path => RunHelp(path) ?? ""))
-            ?.Contains("--track_frame_type", StringComparison.OrdinalIgnoreCase) == true;
+            ?.Contains(option, StringComparison.OrdinalIgnoreCase) == true;
 
     private static string? RunHelp(string exe)
     {

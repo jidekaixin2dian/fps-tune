@@ -26,6 +26,7 @@ public sealed class FrameCaptureSeriesTests
         var series = Assert.IsType<FrameCaptureSeries>(result.Series);
         Assert.Equal(42, series.ProcessId);
         Assert.Equal("main", series.SwapChainAddress);
+        Assert.Null(series.QpcOriginMs);
         Assert.Equal(120, series.Frames.Count);
         Assert.False(series.TimeEstimated);
         Assert.Equal(1200, series.SpanMs);
@@ -33,6 +34,19 @@ public sealed class FrameCaptureSeriesTests
         Assert.Equal(7, series.Frames[0].GpuBusyMs);
         Assert.Equal(100, series.RenderedFps);
         Assert.Equal(100, series.DisplayedFps);
+    }
+
+    [Theory]
+    [InlineData("CPUStartQPCTimeInMs")]
+    [InlineData("CPUStartQPCTime")]
+    public void Keeps_absolute_qpc_origin_and_uses_it_over_relative_present_time(string column)
+    {
+        var rows = new[] { $"ProcessID,SwapChainAddress,{column},TimeInMs,FrameTime,DisplayedTime" }
+            .Concat(Enumerable.Range(1, 60).Select(i => $"42,0x1,{500_000 + 10 * i},123,10,10"));
+        var series = Assert.IsType<FrameCaptureSeries>(Read(rows, pid: 42).Series);
+        Assert.False(series.TimeEstimated);
+        Assert.Equal(500_000, series.QpcOriginMs);
+        Assert.Equal(600, series.SpanMs);
     }
 
     [Fact]

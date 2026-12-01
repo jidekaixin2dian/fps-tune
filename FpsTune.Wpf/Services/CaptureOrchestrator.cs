@@ -85,6 +85,9 @@ public sealed record CaptureRun(
     public bool? GpuTelemetryMatchesTarget { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? ResourceTimelineAligned { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<CaptureResourceSample>? ResourceTimeline { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -202,15 +205,18 @@ public static class CaptureOrchestrator
             var launchAt = DateTimeOffset.UtcNow;
             var sw = Stopwatch.StartNew();
             using var probes = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var traceFinished = request.IncludeResourceTimeline
+                ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
             using var foreground = request.RequireForeground ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
             var foregroundTask = foreground is null ? null : TrackForegroundAsync(targetPid, foreground.Token);
             int? gpuTarget = request.IncludeResourceTimeline && !string.IsNullOrWhiteSpace(request.GamePath) ? targetPid : null;
             Task<GpuCapture>? telemetryTask = request.IncludeGpu
-                ? Task.Run(() => CollectGpuAsync(seconds, gpuTarget, probes.Token), probes.Token)
+                ? Task.Run(() => CollectGpuAsync(seconds, gpuTarget, traceFinished?.Task, probes.Token), probes.Token)
                 : null;
             using var background = StartBackground(request, target);
             try
             {
+                var traceStartMs = QpcMilliseconds;
                 PresentMonSampler.CaptureOutcome outcome;
                 if (SamplerOverride is { } sampler)
                 {
@@ -222,9 +228,11 @@ public static class CaptureOrchestrator
                     outcome = await PresentMonSampler
                         .CaptureAsync(presentMon, target.Id, request.ProcessName, seconds, csvPath, ct,
                             requirePid: !string.IsNullOrWhiteSpace(request.GamePath) || request.ProcessId.HasValue,
-                            trackFrameTypes: request.TrackFrameTypes)
+                            trackFrameTypes: request.TrackFrameTypes, useQpcTime: request.IncludeResourceTimeline)
                         .ConfigureAwait(false);
                 }
+                var traceEndMs = QpcMilliseconds;
+                traceFinished?.TrySetResult();
                 sw.Stop();
                 foreground?.Cancel();
                 bool? foregroundInterrupted = null;
@@ -275,12 +283,19 @@ public static class CaptureOrchestrator
                 var frame = FrameTimeStats.Summarize(appFrames);
                 trace.Item("parse", "succeeded", $"{frame.Samples} 帧");
 
+                // Windows Stopwatch and PresentMon's CPUStartQPCTime use the same system clock.
+                // Relative CSV timestamps and older traces can still carry raw context, without a matched timeline.
+                var window = new ProbeWindow(sampleStarted, seconds * 1000d);
+                if (request.IncludeResourceTimeline && parsed.Series is { QpcOriginMs: { } origin, SpanMs: var span }
+                    && origin >= traceStartMs - 1000 && origin + span <= traceEndMs + 50)
+                    window = new(sampleStarted, span, origin);
                 var gpuCapture = telemetryTask is null ? null : await telemetryTask.ConfigureAwait(false);
-                var gpuReadings = gpuCapture?.Readings.Where(entry => IsInWindow(entry.At, sampleStarted, seconds))
+                var gpuReadings = gpuCapture?.Readings.Select(entry => (Offset: window.Offset(entry.Time), entry.Reading))
+                    .Where(entry => entry.Offset.HasValue).Select(entry => (OffsetMs: entry.Offset!.Value, entry.Reading))
                     .ToArray() ?? [];
                 var gpu = SummarizeGpu(gpuReadings, seconds);
                 trace.Item("gpu", gpu is null ? "skipped" : "succeeded", gpu is null ? null : $"{gpu.Samples} 次读数");
-                var resources = background?.ReadWindow(sampleStarted, seconds) ?? [];
+                var resources = background?.ReadWindow(window) ?? [];
                 var cpu = resources.Where(sample => sample.CpuPercent.HasValue)
                     .Select(sample => sample.CpuPercent!.Value).ToArray();
                 var backgroundSummary = background is null ? null : new CaptureBackgroundSummary(
@@ -301,9 +316,11 @@ public static class CaptureOrchestrator
                     EventsLost = outcome.LostEvents > 0 ? outcome.LostEvents : null,
                     ForegroundInterrupted = foregroundInterrupted,
                     GpuTelemetryMatchesTarget = gpuCapture is { MatchesTarget: true } && gpuReadings.Length > 0 ? true : null,
+                    ResourceTimelineAligned = window.QpcOriginMs.HasValue && (resources.Length > 0 || gpuReadings.Length > 0)
+                        ? true : null,
                     ResourceTimeline = request.IncludeResourceTimeline && resources.Length > 0 ? resources : null,
                     GpuTimeline = request.IncludeResourceTimeline && gpuReadings.Length > 0
-                        ? gpuReadings.Select(entry => ToGpuSample(entry, sampleStarted)).ToArray() : null
+                        ? gpuReadings.Select(entry => ToGpuSample(entry.OffsetMs, entry.Reading)).ToArray() : null
                 };
                 AtomicFile.WriteAllTextDurable(jsonPath, JsonSerializer.Serialize(run, JsonOpts), new UTF8Encoding(false));
                 return run;
@@ -387,40 +404,65 @@ public static class CaptureOrchestrator
         return false;
     }
 
-    private readonly record struct TimedGpuReading(DateTimeOffset At, GpuReading Reading);
+    private static double QpcMilliseconds => Stopwatch.GetTimestamp() * (1000d / Stopwatch.Frequency);
 
-    private static bool IsInWindow(DateTimeOffset at, DateTimeOffset start, int seconds) =>
-        at >= start && at <= start.AddSeconds(seconds);
+    private readonly record struct ProbeTime(DateTimeOffset At, double? QpcMs)
+    {
+        public static ProbeTime ReadCompleted(DateTimeOffset at, double startedAtMs)
+        {
+            var elapsed = QpcMilliseconds - startedAtMs;
+            return new(at, elapsed is >= 0 and <= 1000 ? startedAtMs + elapsed / 2 : null);
+        }
+    }
+
+    private readonly record struct ProbeWindow(DateTimeOffset StartedAt, double SpanMs, double? QpcOriginMs = null)
+    {
+        public double? Offset(ProbeTime reading)
+        {
+            var offset = QpcOriginMs is { } origin ? reading.QpcMs - origin : (reading.At - StartedAt).TotalMilliseconds;
+            return offset is >= 0 && offset <= SpanMs ? offset : null;
+        }
+    }
+
+    private readonly record struct TimedGpuReading(ProbeTime Time, GpuReading Reading);
 
     private sealed record GpuCapture(IReadOnlyList<TimedGpuReading> Readings, bool MatchesTarget);
 
-    private static async Task<GpuCapture> CollectGpuAsync(int seconds, int? targetPid, CancellationToken ct)
+    private static async Task<GpuCapture> CollectGpuAsync(int seconds, int? targetPid, Task? traceFinished, CancellationToken ct)
     {
         var readings = new List<TimedGpuReading>();
         var sw = Stopwatch.StartNew();
         var adapter = targetPid is { } pid && GpuReadOverride is null ? GpuTelemetryService.FindGraphicsAdapter(pid) : null;
-        while (sw.Elapsed.TotalSeconds < seconds)
+        do
         {
             ct.ThrowIfCancellationRequested();
+            var startedAtMs = QpcMilliseconds;
             var snapshot = GpuReadOverride?.Invoke() ?? GpuTelemetryService.Read(allowCache: false, adapter: adapter);
             if (snapshot.Reading is { } reading)
-                readings.Add(new(snapshot.At, reading));
+                readings.Add(new(ProbeTime.ReadCompleted(snapshot.At, startedAtMs), reading));
             var remaining = seconds - sw.Elapsed.TotalSeconds;
-            if (remaining <= 0) break;
-            await Task.Delay(TimeSpan.FromSeconds(Math.Min(2, remaining)), ct).ConfigureAwait(false);
-        }
+            if (traceFinished is null)
+            {
+                if (remaining <= 0) break;
+                await Task.Delay(TimeSpan.FromSeconds(Math.Min(2, remaining)), ct).ConfigureAwait(false);
+            }
+            else
+            {
+                if (traceFinished.IsCompleted) break;
+                await Task.WhenAny(Task.Delay(TimeSpan.FromSeconds(2), ct), traceFinished).ConfigureAwait(false);
+            }
+        } while (!(traceFinished?.IsCompleted ?? sw.Elapsed.TotalSeconds >= seconds));
         ct.ThrowIfCancellationRequested();
         var matches = adapter is not null && targetPid is { } verifiedPid &&
             adapter.Equals(GpuTelemetryService.FindGraphicsAdapter(verifiedPid), StringComparison.Ordinal);
         return new(readings, matches);
     }
 
-    private static CaptureGpuSample ToGpuSample(TimedGpuReading entry, DateTimeOffset start) =>
-        new((entry.At - start).TotalMilliseconds, entry.Reading.UtilizationPercent, entry.Reading.MemoryPercent,
-            entry.Reading.TemperatureC, entry.Reading.PowerW, entry.Reading.ClockSmMhz,
-            GpuTelemetryService.ThrottleReasons(entry.Reading));
+    private static CaptureGpuSample ToGpuSample(double offsetMs, GpuReading reading) =>
+        new(offsetMs, reading.UtilizationPercent, reading.MemoryPercent,
+            reading.TemperatureC, reading.PowerW, reading.ClockSmMhz, GpuTelemetryService.ThrottleReasons(reading));
 
-    private static CaptureGpuSummary? SummarizeGpu(IReadOnlyList<TimedGpuReading> readings, int seconds)
+    private static CaptureGpuSummary? SummarizeGpu(IReadOnlyList<(double OffsetMs, GpuReading Reading)> readings, int seconds)
     {
         if (readings.Count < Math.Max(1, seconds / 8))
             return null;
@@ -442,7 +484,7 @@ public static class CaptureOrchestrator
         private const int MaxSamples = 324;
         private readonly MetricsSampler _sampler;
         private readonly CancellationTokenSource _cts = new();
-        private readonly ConcurrentQueue<(DateTimeOffset At, CaptureResourceSample Sample)> _readings = new();
+        private readonly ConcurrentQueue<(ProbeTime Time, CaptureResourceSample Sample)> _readings = new();
         private readonly Task _loop;
 
         public BackgroundLoop(MetricsSampler sampler, bool includeDetails, Process target)
@@ -459,6 +501,7 @@ public static class CaptureOrchestrator
                 {
                     try
                     {
+                        var startedAtMs = QpcMilliseconds;
                         var sample = sampler.SampleOnce();
                         var readAt = DateTimeOffset.UtcNow;
                         var available = ReadAvailable(memory);
@@ -467,7 +510,7 @@ public static class CaptureOrchestrator
                         var processTime = includeDetails ? ReadProcessCpu(target) : null;
                         var otherCpu = EstimateOtherCpu(sample.CpuPercent, lastProcessTime, processTime,
                             tick - lastTick, Environment.ProcessorCount);
-                        _readings.Enqueue((readAt, new(0, sample.CpuPercent, sample.MemoryPercent, sample.GpuPercent,
+                        _readings.Enqueue((ProbeTime.ReadCompleted(readAt, startedAtMs), new(0, sample.CpuPercent, sample.MemoryPercent, sample.GpuPercent,
                             sample.VramUsedBytes, sample.VramTotalBytes, available, rate, otherCpu)));
                         lastProcessTime = processTime;
                         lastTick = tick;
@@ -479,9 +522,10 @@ public static class CaptureOrchestrator
             }, CancellationToken.None);
         }
 
-        public CaptureResourceSample[] ReadWindow(DateTimeOffset start, int seconds) =>
-            _readings.Where(entry => IsInWindow(entry.At, start, seconds))
-                .Select(entry => entry.Sample with { OffsetMs = (entry.At - start).TotalMilliseconds }).ToArray();
+        public CaptureResourceSample[] ReadWindow(ProbeWindow window) =>
+            _readings.Select(entry => (Offset: window.Offset(entry.Time), entry.Sample))
+                .Where(entry => entry.Offset.HasValue)
+                .Select(entry => entry.Sample with { OffsetMs = entry.Offset!.Value }).ToArray();
 
         public void Stop() => _cts.Cancel();
 
