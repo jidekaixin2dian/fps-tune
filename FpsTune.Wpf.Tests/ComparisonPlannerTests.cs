@@ -355,11 +355,13 @@ public sealed class ComparisonPlannerTests : IDisposable
     [InlineData("conditions")]
     [InlineData("identity")]
     [InlineData("foreground-unverified")]
+    [InlineData("timestamp-unverified")]
     [InlineData("frame-generation-unverified")]
     [InlineData("frame-generation-unexpected")]
     public async Task Invalid_guided_baseline_prevents_system_writes(string issue)
     {
-        var source = GuidedRun("preflight", "0xa", generated: issue == "frame-generation-unexpected");
+        var source = GuidedRun("preflight", "0xa", generated: issue == "frame-generation-unexpected",
+            estimated: issue == "timestamp-unverified");
         var setup = new ComparisonSetup("route", "low", ComparisonFrameGeneration.Off);
         if (issue == "conditions") setup = setup with { Quality = "" };
         if (issue == "identity") source = source with { TargetProcessId = null };
@@ -390,10 +392,12 @@ public sealed class ComparisonPlannerTests : IDisposable
     [InlineData("events-lost")]
     [InlineData("foreground-changed")]
     [InlineData("swap-chain-changed")]
+    [InlineData("timestamp-unverified")]
     public async Task Invalid_after_context_keeps_frame_evidence_and_rolls_back(string problem)
     {
         var before = GuidedRun("after-a", "0xa");
-        var after = GuidedRun("after-b", problem == "swap-chain-changed" ? "0xb" : "0xa");
+        var after = GuidedRun("after-b", problem == "swap-chain-changed" ? "0xb" : "0xa",
+            estimated: problem == "timestamp-unverified");
         if (problem == "events-lost") after = after with { EventsLost = 23 };
         if (problem == "foreground-changed") after = after with { ForegroundInterrupted = true };
         var count = 0;
@@ -466,12 +470,13 @@ public sealed class ComparisonPlannerTests : IDisposable
     private ComparisonRequest GuidedRequest() =>
         new(["sysmain"], Path.Combine(_root, "FixtureGame.exe"), CooldownSeconds: 0);
 
-    private CaptureRun GuidedRun(string name, string chain, bool generated = false)
+    private CaptureRun GuidedRun(string name, string chain, bool generated = false, bool estimated = false)
     {
         const int pid = 101;
         var path = Path.Combine(_root, name + ".csv");
         var rows = Enumerable.Range(1, 6000).Select(i => generated && i == 40
-            ? $"{pid},{chain},{i * 10},0,Generated,NA" : $"{pid},{chain},{i * 10},10,Application,10");
+            ? $"{pid},{chain},{i * 10},0,Generated,NA"
+            : $"{pid},{chain},{(estimated ? "" : (i * 10).ToString(System.Globalization.CultureInfo.InvariantCulture))},10,Application,10");
         File.WriteAllLines(path, new[] { "ProcessID,SwapChainAddress,TimeInMs,FrameTime,FrameType,DisplayedTime" }.Concat(rows));
         return SuccessfulRun(path) with
         {

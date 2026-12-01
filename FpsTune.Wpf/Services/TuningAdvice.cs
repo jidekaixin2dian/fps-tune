@@ -87,6 +87,10 @@ internal static class TuningAdvice
             return new(run, Str.T("Str.TuningAdviceNoEvidence"), []);
         if (series.TimeEstimated || series.SpanMs < MinEvidenceSpanMs)
             return new(run, Str.T("Str.TuningAdviceShort"), []);
+        if (run.Conditions?.Setup.FrameGeneration == ComparisonFrameGeneration.On && !series.CanSeparateGeneratedFrames)
+            return new(run, Str.T("Str.ComparisonGeneratedFramesUnverified"), []);
+        if (run.Conditions?.Setup.FrameGeneration == ComparisonFrameGeneration.Off && series.GeneratedFrameObserved)
+            return new(run, Str.T("Str.ComparisonUnexpectedGeneratedFrames"), []);
 
         var findings = new List<TuningAdviceFinding>();
         var appFrames = series.AppFrames.ToArray();
@@ -137,16 +141,18 @@ internal static class TuningAdvice
                 }
             }
         }
-        return new(run, null, findings, series.RenderedFps, series.DisplayedFps);
+        return series.CanSeparateGeneratedFrames
+            ? new(run, null, findings, series.RenderedFps, series.DisplayedFps)
+            : new(run, null, findings);
     }
 
     internal static TuningAdviceFinding CapConflict(TuningLimitSnapshot setting) =>
         Finding(TuningAdviceKind.Limit, setting.KnownGameFps ?? 0, setting.KnownDriverFps ?? 0);
 
-    internal static CaptureRun? FindLatest(string expectedGameKey, CancellationToken ct)
+    internal static TuningAdviceResult? FindLatestResult(string expectedGameKey, CancellationToken ct)
     {
         var root = CaptureOrchestrator.CapturesRoot;
-        CaptureRun? fallback = null;
+        TuningAdviceResult? fallback = null;
         try
         {
             if (!Directory.Exists(root)) return null;
@@ -169,10 +175,9 @@ internal static class TuningAdvice
                         && run.GameKey == expectedGameKey)
                     {
                         var local = run with { CsvPath = csv.FullName, JsonPath = json.FullName };
-                        if (local.ResourceTimelineAligned is true && local.EventsLost is not > 0)
-                            return local;
-                        if (fallback is null || (fallback.EventsLost is > 0 && local.EventsLost is not > 0))
-                            fallback = local;
+                        var evaluation = FromCapture(local, expectedGameKey, ct);
+                        if (evaluation.EvidenceNote is null) return evaluation;
+                        fallback ??= evaluation;
                     }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)

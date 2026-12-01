@@ -3073,6 +3073,7 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.ComparisonReturnToGame">请在 20 秒内切回游戏，采样开始后保持游戏在前台。</s:String>
     <s:String x:Key="Str.ComparisonLongFrames">每分钟长帧（超过 50 毫秒）  {0}</s:String>
     <s:String x:Key="Str.ComparisonEstimatedClock">部分采样按逐帧用时累计，分段为估计。</s:String>
+    <s:String x:Key="Str.ComparisonTimestampUnverified">采样缺少连续的逐帧时间戳。可保留原始读数，重新记录后再比较。</s:String>
     <s:String x:Key="Str.ComparisonFrameTypeValues">实际渲染 FPS  {0}   显示 FPS  {1}</s:String>
     <s:String x:Key="Str.ComparisonSetupSummary">{0} · {1} · 帧生成{2}</s:String>
     <s:String x:Key="Str.GainVerdictSteadier">值得保留：平均帧基本持平或更高，长帧更少</s:String>

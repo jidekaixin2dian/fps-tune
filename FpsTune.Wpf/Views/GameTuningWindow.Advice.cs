@@ -33,8 +33,8 @@ public partial class GameTuningWindow
             {
                 // Non-NVIDIA and unavailable driver profiles have independent unknown values.
             }
-            var saved = loadSample ? TuningAdvice.FindLatest(gameKey, CancellationToken.None) : null;
-            return (driver, advice: saved is null ? null : TuningAdvice.FromCapture(saved, gameKey, CancellationToken.None));
+            var advice = loadSample ? TuningAdvice.FindLatestResult(gameKey, CancellationToken.None) : null;
+            return (driver, advice);
         });
         if (_closed || _adviceGeneration != generation || _adviceCapture is not null)
             return;

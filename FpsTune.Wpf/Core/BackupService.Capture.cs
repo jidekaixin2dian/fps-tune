@@ -242,6 +242,7 @@ public static partial class BackupService
     public sealed class RestoreAllResult
     {
         public List<(string File, string Id)> Restored { get; } = new();
+        internal List<(string File, string Id)> PreviouslyRestored { get; } = new();
         public List<string> Failures { get; } = new();
 
         /// <summary>内容为空或无法解析、永远不可能再产生还原的备份：已改名 .stale 归档（一次性告知，不再反复报失败）。</summary>

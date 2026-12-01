@@ -49,6 +49,37 @@ public sealed class BackupAnchorTests
     }
 
     [Fact]
+    public void Comparison_retry_credits_an_already_persisted_restore_without_writing_it_again()
+    {
+        var dir = NewDir();
+        BackupService.BackupDirOverride = dir;
+        var restored = new List<string>();
+        BackupService.RestoreRecordOverride = record => restored.Add(record.Id);
+        try
+        {
+            string[] ids = ["transparency-off", "sticky-keys-off"];
+            var file = BackupService.Capture(ids, null);
+            var first = BackupService.RestoreOperationBackup(file, [ids[0]]);
+            Assert.Empty(first.Failures);
+            Assert.Contains(ids[0], restored);
+            Assert.True(File.Exists(file));
+            restored.Clear();
+
+            var retry = BackupService.RestoreOperationBackup(file, ids);
+            var receipt = ComparisonPlanner.VerifyRollback(file, ids, retry);
+            Assert.True(receipt.Ok, receipt.Error);
+            Assert.Equal(2, receipt.RestoredCount);
+            Assert.Contains(ids[1], restored);
+            Assert.DoesNotContain(ids[0], restored);
+            Assert.True(File.Exists(file + ".restored"));
+        }
+        finally
+        {
+            Reset(dir);
+        }
+    }
+
+    [Fact]
     public void Empty_backup_is_archived_as_stale_instead_of_failing_forever()
     {
         var dir = NewDir();

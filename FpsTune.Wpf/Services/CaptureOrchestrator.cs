@@ -257,18 +257,18 @@ public static class CaptureOrchestrator
 
                 // ---- finalize ----
                 trace.Stage("finalize");
-                var parsed = await Task.Run(
-                    () => FrameTimeStats.ReadCaptureSeries(File.ReadLines(csvPath), ct, FrameTimeStats.MaxFrameCount, target.Id),
-                    ct).ConfigureAwait(false);
-                var appFrames = parsed.Series?.AppFrames.Select(row => row.FrameTimeMs).ToArray();
-                if (appFrames is not { Length: >= 30 })
+                var strict = !string.IsNullOrWhiteSpace(request.GamePath) || request.ProcessId.HasValue
+                    || request.RequireForeground || request.IncludeResourceTimeline || request.TrackFrameTypes;
+                var (frame, parseError, frameCount, series) = await Task.Run(
+                    () => ReadCapture(csvPath, target.Id, strict, ct), ct).ConfigureAwait(false);
+                if (frame is null)
                 {
-                    var (error, reason) = parsed.Error switch
+                    var (error, reason) = parseError switch
                     {
                         FrameParseError.UnknownColumns =>
                             (CaptureGuidance.Describe(CaptureGuidance.IncompatibleSampler), CaptureGuidance.IncompatibleSampler),
                         FrameParseError.TooFewFrames or FrameParseError.TooFewLines =>
-                            ($"有效帧样本不足（{parsed.FrameCount} 帧），采样窗口内目标可能没有在渲染。", CaptureGuidance.ParseFailed),
+                            ($"有效帧样本不足（{frameCount} 帧），采样窗口内目标可能没有在渲染。", CaptureGuidance.ParseFailed),
                         FrameParseError.TooManyFrames =>
                             ("采样数据超出解析容量。", CaptureGuidance.ParseFailed),
                         FrameParseError.TargetMismatch =>
@@ -280,13 +280,12 @@ public static class CaptureOrchestrator
                     trace.Item("parse", "failed", reason);
                     return CaptureRun.Fail(request, directory, id, error, reason);
                 }
-                var frame = FrameTimeStats.Summarize(appFrames);
                 trace.Item("parse", "succeeded", $"{frame.Samples} 帧");
 
                 // Windows Stopwatch and PresentMon's CPUStartQPCTime use the same system clock.
                 // Relative CSV timestamps and older traces can still carry raw context, without a matched timeline.
                 var window = new ProbeWindow(sampleStarted, seconds * 1000d);
-                if (request.IncludeResourceTimeline && parsed.Series is { QpcOriginMs: { } origin, SpanMs: var span }
+                if (request.IncludeResourceTimeline && series is { QpcOriginMs: { } origin, SpanMs: var span }
                     && origin >= traceStartMs - 1000 && origin + span <= traceEndMs + 50)
                     window = new(sampleStarted, span, origin);
                 var gpuCapture = telemetryTask is null ? null : await telemetryTask.ConfigureAwait(false);
@@ -339,7 +338,25 @@ public static class CaptureOrchestrator
         }
     }
 
-    /// <summary>按 PID / 进程名定位目标。唯一同名才按名采（多实例不确定目标），路径锚给定时校验身份。</summary>
+    private static (FrameSummary? Frame, FrameParseError? Error, int FrameCount, FrameCaptureSeries? Series) ReadCapture(
+        string csvPath, int pid, bool strict, CancellationToken ct)
+    {
+        var lines = File.ReadLines(csvPath);
+        if (!strict)
+        {
+            var raw = FrameTimeStats.Parse(lines, ct, FrameTimeStats.MaxFrameCount);
+            return (raw.Frame, raw.Error, raw.FrameCount, null);
+        }
+
+        var parsed = FrameTimeStats.ReadCaptureSeries(lines, ct, FrameTimeStats.MaxFrameCount, pid);
+        if (parsed.Series is not { } series) return (null, parsed.Error, parsed.FrameCount, null);
+        var appFrames = series.AppFrames.Select(row => row.FrameTimeMs).ToArray();
+        return appFrames.Length < 30
+            ? (null, FrameParseError.TooFewFrames, appFrames.Length, series)
+            : (FrameTimeStats.Summarize(appFrames), null, appFrames.Length, series);
+    }
+
+    /// <summary>按 PID 或进程名定位目标；绑定游戏路径的采样还要求完整路径匹配。</summary>
     private static (Process? Process, string Failure) FindTargetProcess(CaptureRequest request)
     {
         if (FindProcessOverride is { } injected)
@@ -362,7 +379,7 @@ public static class CaptureOrchestrator
 
             var matching = candidates.Where(candidate =>
                 expected is null || ProcessIdentity.MatchesPath(candidate, expected)).ToArray();
-            var selected = matching.Length == 1 ? matching[0] : null;
+            var selected = matching.Length == 1 || expected is null && matching.Length > 0 ? matching[0] : null;
             foreach (var candidate in candidates)
                 if (!ReferenceEquals(candidate, selected)) candidate.Dispose();
             if (selected is not null) return (selected, "");

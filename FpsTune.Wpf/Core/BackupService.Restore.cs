@@ -274,6 +274,12 @@ public static partial class BackupService
             if (fileFailed)
                 continue;
 
+            if (anchoredFile is not null && selection is not null)
+            {
+                result.PreviouslyRestored.AddRange(records.Where(record => record.Restored && selection.Contains(record.Id))
+                    .Select(record => (file, record.Id)));
+            }
+
             // 按选择过滤：已还原的记录不再执行，文件里还有未选中的待还原记录时不消费。
             var (targets, _) = FilterRecords(records, selection);
             if (targets.Count == 0)

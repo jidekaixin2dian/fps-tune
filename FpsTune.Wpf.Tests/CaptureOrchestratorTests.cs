@@ -178,6 +178,30 @@ public sealed class CaptureOrchestratorTests : IDisposable
     }
 
     [Fact]
+    public async Task Named_cli_capture_keeps_multichain_totals_while_game_capture_refuses_ambiguity()
+    {
+        UseDefaultInjection();
+        CaptureOrchestrator.SamplerOverride = (_, pid, _, _, csv, _) =>
+        {
+            var rows = new[] { "ProcessID,SwapChainAddress,TimeInMs,FrameTime,DisplayedTime" }
+                .Concat(Enumerable.Range(1, 60).SelectMany(i => new[]
+                    { $"{pid},0x20,{i * 10},10,10", $"{pid},0x21,{i * 10},10,10" }));
+            File.WriteAllLines(csv, rows);
+            return Task.FromResult(new PresentMonSampler.CaptureOutcome(true));
+        };
+        var named = new CaptureRequest("fixture", DurationSec: 1, IncludeBackground: false, IncludeGpu: false);
+
+        var raw = await CaptureOrchestrator.CaptureAsync(named, CancellationToken.None);
+        Assert.Null(raw.Error);
+        Assert.Equal(120, raw.Frames);
+
+        var game = await CaptureOrchestrator.CaptureAsync(named with { GamePath = Path.Combine(_root, "fixture.exe") },
+            CancellationToken.None);
+        Assert.NotNull(game.Error);
+        Assert.Equal(0, game.Frames);
+    }
+
+    [Fact]
     public async Task A_single_same_named_process_with_the_wrong_path_is_rejected()
     {
         CaptureOrchestrator.PresentMonOverride = () => Path.Combine(_root, "pm.exe");

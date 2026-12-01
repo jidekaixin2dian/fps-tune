@@ -227,6 +227,8 @@ public static class ComparisonPlanner
             return new("Str.ComparisonShortWindow", "short-window");
         if (!required) return null;
 
+        if (series.TimeEstimated)
+            return new("Str.ComparisonTimestampUnverified", "timestamp-unverified");
         if (run.ForegroundInterrupted is null)
             return new("Str.ComparisonForegroundUnverified", "foreground-unverified");
         if (gameKey is null || !string.Equals(gameKey, run.GameKey, StringComparison.Ordinal)
@@ -354,7 +356,7 @@ public static class ComparisonPlanner
         if (requested.Count == 0)
             return new(false, 0, Str.T("Str.NoRestorableBackups"));
         var path = Path.GetFullPath(backupFile);
-        var restored = result.Restored.Where(item => requested.Contains(item.Id)
+        var restored = result.Restored.Concat(result.PreviouslyRestored).Where(item => requested.Contains(item.Id)
                 && string.Equals(Path.GetFullPath(item.File), path, StringComparison.OrdinalIgnoreCase))
             .Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
         var missing = requested.Except(restored, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();

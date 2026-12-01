@@ -1,11 +1,13 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Text.Json;
 using FpsTune.Wpf.Services;
 using FpsTune.Wpf.Views;
 using Xunit;
 
 namespace FpsTune.Wpf.Tests;
 
+[Collection("BackupService serial")]
 public sealed class TuningAdviceTests
 {
     private static CaptureRun Capture() => new("sample", DateTimeOffset.Now, 60, null, 6000, 100, 100, 10, 2,
@@ -26,8 +28,11 @@ public sealed class TuningAdviceTests
     public void Suggests_gpu_or_cpu_work_only_with_sustained_valid_frame_evidence()
     {
         var capture = Capture();
-        var gpu = Assert.Single(TuningAdvice.Evaluate(capture, Trace()).Findings);
+        var result = TuningAdvice.Evaluate(capture, Trace());
+        var gpu = Assert.Single(result.Findings);
         Assert.Equal(TuningAdviceKind.Gpu, gpu.Kind);
+        Assert.Null(result.RenderedFps);
+        Assert.Null(result.DisplayedFps);
         var cpu = Assert.Single(TuningAdvice.Evaluate(capture, Trace(cpu: 9, gpu: 2)).Findings);
         Assert.Equal(TuningAdviceKind.Cpu, cpu.Kind);
         Assert.Empty(TuningAdvice.Evaluate(capture, Trace(gpu: null)).Findings);
@@ -35,6 +40,43 @@ public sealed class TuningAdviceTests
         Assert.Empty(TuningAdvice.Evaluate(capture with { ForegroundInterrupted = true }, Trace()).Findings);
         Assert.Empty(TuningAdvice.Evaluate(capture with { TargetProcessId = 38 }, Trace()).Findings);
         Assert.Empty(TuningAdvice.Evaluate(capture, Trace(estimated: true)).Findings);
+    }
+
+    [Fact]
+    public void Short_new_record_does_not_hide_the_latest_usable_trace()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "fpstune-advice-history-" + Guid.NewGuid().ToString("N"));
+        var previous = UserDataPaths.RootOverride;
+        UserDataPaths.RootOverride = root;
+        try
+        {
+            WriteCapture("capture-20261130-140000", 60_000);
+            WriteCapture("capture-20261130-140100", 2000);
+
+            var advice = Assert.IsType<TuningAdviceResult>(TuningAdvice.FindLatestResult("game", CancellationToken.None));
+            Assert.Equal("capture-20261130-140000", advice.Run.Id);
+            Assert.Equal(TuningAdviceKind.Gpu, Assert.Single(advice.Findings).Kind);
+        }
+        finally
+        {
+            UserDataPaths.RootOverride = previous;
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+
+        static void WriteCapture(string id, int spanMs)
+        {
+            var dir = Path.Combine(CaptureOrchestrator.CapturesRoot, id);
+            Directory.CreateDirectory(dir);
+            var csv = Path.Combine(dir, "frames.csv");
+            var json = Path.Combine(dir, "run.json");
+            var rows = new[] { "ProcessID,SwapChainAddress,CPUStartQPCTimeInMs,FrameTime,CPUBusy,GPUBusy,DisplayedTime" }
+                .Concat(Enumerable.Range(1, spanMs / 10).Select(i => $"37,0x20,{1_000_000 + i * 10},10,3,9,10"));
+            File.WriteAllLines(csv, rows);
+            File.WriteAllText(json, JsonSerializer.Serialize(Capture() with
+            {
+                Id = id, CsvPath = csv, JsonPath = json, Frames = spanMs / 10, ResourceTimelineAligned = true
+            }, CaptureOrchestrator.JsonOpts));
+        }
     }
 
     [Fact]

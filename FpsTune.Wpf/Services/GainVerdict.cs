@@ -153,8 +153,10 @@ public static class GainVerdict
         var afterSummary = FrameTimeStats.Summarize(after.AppFrames.Select(frame => frame.FrameTimeMs).ToArray());
         var beforeLong = 60_000d * beforeSummary.Stutters / before.SpanMs;
         var afterLong = 60_000d * afterSummary.Stutters / after.SpanMs;
+        var separated = before.CanSeparateGeneratedFrames && after.CanSeparateGeneratedFrames;
         var evidence = new GainFrameEvidence(beforeSummary, afterSummary, beforeLong, afterLong,
-            before.RenderedFps, after.RenderedFps, before.DisplayedFps, after.DisplayedFps,
+            separated ? before.RenderedFps : null, separated ? after.RenderedFps : null,
+            separated ? before.DisplayedFps : null, separated ? after.DisplayedFps : null,
             before.TimeEstimated || after.TimeEstimated);
         issueKey ??= before.HasFrameKinds != after.HasFrameKinds ? "Str.ComparisonFrameKindsMismatch"
             : span < expected * .90 ? "Str.ComparisonShortWindow" : null;
