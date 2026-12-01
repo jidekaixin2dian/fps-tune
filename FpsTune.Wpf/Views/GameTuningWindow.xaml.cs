@@ -16,7 +16,7 @@ public partial class GameTuningWindow : Window
     private readonly IReadOnlyList<string>? _candidates;
     private GameVideoConfig? _config;
     private bool _closed;
-    private bool _busy => DriverSettings.IsBusy;
+    private bool _busy => DriverSettings.IsBusy || _adviceCapture is not null;
     private int _configGeneration;
     internal SessionConditions? Recording { get; private set; }
     internal bool OpenDisplay { get; private set; }
@@ -31,8 +31,17 @@ public partial class GameTuningWindow : Window
         Cs2Tab.Visibility = GameTuning.SupportsConsoleCommands(_game) ? Visibility.Visible : Visibility.Collapsed;
         DeltaDlssCard.Visibility = _game == CompetitiveGame.DeltaForce ? Visibility.Visible : Visibility.Collapsed;
         FrameFixTab.Visibility = DeltaPreparation.IsGameExecutable(gamePath) ? Visibility.Visible : Visibility.Collapsed;
+        if (_game == CompetitiveGame.DeltaForce)
+        {
+            AdviceTab.Visibility = Visibility.Visible;
+            AdviceTab.IsChecked = true;
+        }
         ShowSection(); UpdateCommand();
-        Loaded += async (_, _) => { await DiscoverAsync(); };
+        Loaded += async (_, _) =>
+        {
+            await DiscoverAsync();
+            if (AdviceTab.IsChecked == true) await ReadAdviceAsync();
+        };
         Closed += (_, _) => { _closed = true; ++_configGeneration; };
         Closing += (_, e) => { if (_busy) { e.Cancel = true; StatusText.Text = Str.T("Str.TuningBusy"); } };
     }
@@ -55,6 +64,7 @@ public partial class GameTuningWindow : Window
         StatusText.Text = "";
         SaveBaselineButton.IsEnabled = PrepareRecordButton.IsEnabled = false; ConfigRows.ItemsSource = null;
         SourcePathText.Text = BaselineStatus.Text = "";
+        RefreshAdviceSettings();
         if (SourceBox.SelectedItem is not Source source) return;
         try
         {
@@ -63,6 +73,7 @@ public partial class GameTuningWindow : Window
             _config = config; SourcePathText.Text = config.Path; SourcePathText.ToolTip = config.Path;
             ConfigStatus.Text = Str.T("Str.TuningConfigTime", config.LastWrite);
             PrepareRecordButton.IsEnabled = true; ShowComparison();
+            RefreshAdviceSettings();
         }
         catch (Exception ex) { if (generation == _configGeneration && !_closed) ConfigStatus.Text = PrivacyScrub.Sanitize(ex.Message); }
     }
@@ -131,10 +142,16 @@ public partial class GameTuningWindow : Window
         return true;
     }
     internal Task ChangeDriverAsync(bool restore) => DriverSettings.ChangeDriverAsync(restore);
-    private void Tab_Changed(object sender, RoutedEventArgs e) { if (ConfigPanel is not null) ShowSection(); }
+    private async void Tab_Changed(object sender, RoutedEventArgs e)
+    {
+        if (ConfigPanel is null || AdvicePanel is null) return;
+        ShowSection();
+        if (IsLoaded && AdviceTab.IsChecked == true) await ReadAdviceAsync();
+    }
     private void ShowSection()
     {
         ConfigPanel.Visibility = ConfigTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        AdvicePanel.Visibility = AdviceTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         DriverPanel.Visibility = DriverTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         CommandPanel.Visibility = Cs2Tab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         FrameFixPanel.Visibility = FrameFixTab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;

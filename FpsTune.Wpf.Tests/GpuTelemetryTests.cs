@@ -13,6 +13,29 @@ public class GpuTelemetryTests
         "NVIDIA GeForce RTX 5070 Ti Laptop GPU, 0, 3630, 12227, 54, 22.31, 115.00, 1575, 14001, [N/A], 0x0000000000000000";
 
     [Fact]
+    public void Graphics_adapter_resolution_checks_pid_type_and_uniqueness()
+    {
+        const string first = "GPU-01ed9414-55fe-4aa3-a61c-641bae0b2189";
+        const string second = "GPU-9dd32927-0efe-4049-aa62-30d9275dce33";
+        static string Device(string uuid, string type) => $"""
+            <gpu>
+              <uuid>{uuid}</uuid>
+              <processes><process_info><pid>51</pid><type>{type}</type></process_info></processes>
+            </gpu>
+            """;
+        static string Wrap(string body) =>
+            "<!DOCTYPE nvidia_smi_log SYSTEM \"nvsmi_device_v12.dtd\"><nvidia_smi_log>" + body + "</nvidia_smi_log>";
+
+        var one = Wrap(Device(first, "C") + Device(second, "C+G"));
+        Assert.Equal(second, Services.GpuTelemetryService.FindGraphicsAdapter(one, 51));
+        Assert.Null(Services.GpuTelemetryService.FindGraphicsAdapter(one, 120));
+        Assert.Null(Services.GpuTelemetryService.FindGraphicsAdapter(Wrap(Device(first, "G") + Device(second, "C+G")), 51));
+        Assert.Null(Services.GpuTelemetryService.FindGraphicsAdapter(Wrap(Device("arg", "G")), 51));
+        Assert.Null(Services.GpuTelemetryService.FindGraphicsAdapter("<invalid", 51));
+    }
+
+
+    [Fact]
     public void Parses_a_real_nvidia_smi_line_and_keeps_unsupported_fields_null()
     {
         var reading = GpuTelemetry.Parse(RealLine);

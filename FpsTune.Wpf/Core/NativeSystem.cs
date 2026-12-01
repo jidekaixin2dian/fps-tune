@@ -37,7 +37,10 @@ internal static class NativeSystem
         return systemPath;
     }
 
-    public static NativeResult Run(string fileName, params string[] arguments)
+    public static NativeResult Run(string fileName, params string[] arguments) =>
+        RunWithTimeout(fileName, 30000, arguments);
+
+    internal static NativeResult RunWithTimeout(string fileName, int milliseconds, params string[] arguments)
     {
         if (RunOverride is not null) { _ = ResolveExecutable(fileName); return RunOverride(fileName, arguments); }
         var psi = new ProcessStartInfo
@@ -60,7 +63,7 @@ internal static class NativeSystem
 
             var outputTask = process.StandardOutput.ReadToEndAsync();
             var errorTask = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(30000))
+            if (!process.WaitForExit(milliseconds))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
                 return new NativeResult(-1, "", "System command timed out; check the backup before retrying.");

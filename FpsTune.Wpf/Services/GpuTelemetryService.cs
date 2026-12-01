@@ -1,4 +1,7 @@
 using System.Globalization;
+using System.IO;
+using System.Xml;
+using System.Xml.Linq;
 using FpsTune.Wpf.Core;
 
 namespace FpsTune.Wpf.Services;
@@ -27,15 +30,18 @@ internal static class GpuTelemetryService
 
     private static GpuTelemetrySnapshot? _cached;
 
-    internal static GpuTelemetrySnapshot Read(bool allowCache = true)
+    internal static GpuTelemetrySnapshot Read(bool allowCache = true, string? adapter = null)
     {
         if (ReadOverride is { } injected) return injected();
-        if (allowCache && _cached is { } cached && DateTimeOffset.Now - cached.At < CacheWindow) return cached;
+        if (adapter is null && allowCache && _cached is { } cached && DateTimeOffset.Now - cached.At < CacheWindow) return cached;
 
         GpuTelemetrySnapshot snapshot;
         try
         {
-            var result = NativeSystem.Run("nvidia-smi.exe", GpuTelemetry.Query, "--format=csv,noheader,nounits");
+                        string[] arguments = adapter is null
+                ? [GpuTelemetry.Query, "--format=csv,noheader,nounits"]
+                : ["--id=" + adapter, GpuTelemetry.Query, "--format=csv,noheader,nounits"];
+            var result = NativeSystem.RunWithTimeout("nvidia-smi.exe", 3000, arguments);
             if (!result.Success || string.IsNullOrWhiteSpace(result.Output))
             {
                 snapshot = GpuTelemetrySnapshot.Unavailable(Str.T("Str.GpuUnavailableNoSmi",
@@ -55,9 +61,49 @@ internal static class GpuTelemetryService
             snapshot = GpuTelemetrySnapshot.Unavailable(PrivacyScrub.Sanitize(ex.Message));
         }
 
-        _cached = snapshot;
+        if (adapter is null) _cached = snapshot;
         return snapshot;
     }
+
+    // Use the selected process's graphics context rather than assuming the first NVIDIA adapter.
+    internal static string? FindGraphicsAdapter(int pid)
+    {
+        if (ReadOverride is not null) return null;
+        var result = NativeSystem.RunWithTimeout("nvidia-smi.exe", 2500, "-q", "-x");
+        return result.Success ? FindGraphicsAdapter(result.Output, pid) : null;
+    }
+
+    internal static string? FindGraphicsAdapter(string xml, int pid)
+    {
+        if (pid <= 0 || xml.Length is 0 or > 2_000_000) return null;
+        try
+        {
+            using var input = new StringReader(xml);
+            using var reader = XmlReader.Create(input, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, MaxCharactersInDocument = 2_000_000
+            });
+            var root = XDocument.Load(reader).Root;
+            if (root?.Name != "nvidia_smi_log") return null;
+            string? match = null;
+            foreach (var gpu in root.Elements("gpu"))
+            {
+                var processes = gpu.Element("processes")?.Elements("process_info");
+                if (processes is null || !processes.Any(item =>
+                    int.TryParse(item.Element("pid")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+                    && id == pid && item.Element("type")?.Value.Trim().Split('+').Contains("G") == true))
+                    continue;
+                var uuid = gpu.Element("uuid")?.Value;
+                if (match is not null || uuid?.StartsWith("GPU-", StringComparison.Ordinal) != true
+                    || !Guid.TryParseExact(uuid.AsSpan(4), "D", out var guid))
+                    return null;
+                match = "GPU-" + guid.ToString("D");
+            }
+            return match;
+        }
+        catch (XmlException) { return null; }
+    }
+
 
     /// <summary>格式：显存 "3.6 / 11.9 GB"；读不到写"—"。</summary>
     internal static string FormatMemory(GpuReading reading)

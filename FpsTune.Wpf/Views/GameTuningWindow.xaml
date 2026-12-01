@@ -9,6 +9,7 @@
                 <TextBlock x:Name="GameGuide" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" MaxWidth="790" Margin="0,8,0,0"/></StackPanel>
         </DockPanel>
         <WrapPanel Grid.Row="1" Margin="0,0,0,16">
+            <RadioButton x:Name="AdviceTab" GroupName="tuning" Content="{DynamicResource Str.TuningAdviceTitle}" Style="{StaticResource ChoiceTabStyle}" Visibility="Collapsed" Checked="Tab_Changed" Margin="0,0,8,0"/>
             <RadioButton x:Name="ConfigTab" GroupName="tuning" Content="{DynamicResource Str.TuningConfigTab}" Style="{StaticResource ChoiceTabStyle}" IsChecked="True" Checked="Tab_Changed" Margin="0,0,8,0"/>
             <RadioButton x:Name="DriverTab" GroupName="tuning" Content="{DynamicResource Str.TuningDriverTab}" Style="{StaticResource ChoiceTabStyle}" Checked="Tab_Changed" Margin="0,0,8,0"/>
             <RadioButton x:Name="Cs2Tab" GroupName="tuning" Content="{DynamicResource Str.TuningCs2Tab}" Style="{StaticResource ChoiceTabStyle}" Checked="Tab_Changed"/>
@@ -44,6 +45,38 @@
                     <TextBlock x:Name="SceneText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,12"/>
                     <WrapPanel><ComboBox x:Name="DurationBox" Width="140" SelectedIndex="1" AutomationProperties.Name="{DynamicResource Str.TuningDuration}"><ComboBoxItem Content="60 s" Tag="60"/><ComboBoxItem Content="120 s" Tag="120"/><ComboBoxItem Content="180 s" Tag="180"/></ComboBox>
                         <Button x:Name="PrepareRecordButton" Content="{DynamicResource Str.TuningBringConditions}" Style="{StaticResource PrimaryButtonStyle}" IsEnabled="False" Click="PrepareRecord_Click" Margin="12,0,0,0"/></WrapPanel>
+                </StackPanel></Border>
+            </StackPanel>
+            <StackPanel x:Name="AdvicePanel" Visibility="Collapsed">
+                <Border Style="{StaticResource CardStyle}"><StackPanel>
+                    <TextBlock Text="{DynamicResource Str.TuningAdviceTitle}" Style="{StaticResource CardTitleStyle}"/>
+                    <TextBlock Text="{DynamicResource Str.TuningAdviceIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,12"/>
+                    <WrapPanel>
+                        <Button x:Name="AdviceCaptureButton" Content="{DynamicResource Str.TuningAdviceCapture}" Style="{StaticResource PrimaryButtonStyle}" Click="AdviceCapture_Click" Margin="0,0,8,0"/>
+                        <Button x:Name="AdviceStopButton" Content="{DynamicResource Str.PrepareStop}" Style="{StaticResource SecondaryButtonStyle}" Visibility="Collapsed" Click="AdviceStop_Click" Margin="0,0,8,0"/>
+                    </WrapPanel>
+                    <TextBlock x:Name="AdviceSampleSummary" Visibility="Collapsed" Style="{StaticResource SectionLabelStyle}" TextWrapping="Wrap" Margin="0,14,0,0"/>
+                    <TextBlock x:Name="AdviceFrameSplit" Visibility="Collapsed" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <TextBlock x:Name="AdviceEvidence" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,10,0,0" AutomationProperties.LiveSetting="Polite"/>
+                    <ItemsControl x:Name="AdviceFindings" Margin="0,8,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,10,0,9">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}" Style="{StaticResource SectionLabelStyle}"/>
+                                        <TextBlock Text="{Binding Evidence}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                        <TextBlock Text="{Binding Action}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel></Border>
+                <Border Style="{StaticResource CardStyle}" Margin="0,14,0,0"><StackPanel>
+                    <TextBlock Text="{DynamicResource Str.TuningAdviceLimits}" Style="{StaticResource CardTitleStyle}"/>
+                    <TextBlock x:Name="AdviceGameSettings" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,7,0,0"/>
+                    <TextBlock x:Name="AdviceDriverSettings" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,4,0,9"/>
+                    <Button x:Name="AdviceDriverButton" Content="{DynamicResource Str.TuningDriverTab}" Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Click="AdviceDriver_Click"/>
                 </StackPanel></Border>
             </StackPanel>
             <StackPanel x:Name="DriverPanel" Visibility="Collapsed">

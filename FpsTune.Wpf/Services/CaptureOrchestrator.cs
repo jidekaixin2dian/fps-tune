@@ -204,8 +204,9 @@ public static class CaptureOrchestrator
             using var probes = CancellationTokenSource.CreateLinkedTokenSource(ct);
             using var foreground = request.RequireForeground ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
             var foregroundTask = foreground is null ? null : TrackForegroundAsync(targetPid, foreground.Token);
-            Task<IReadOnlyList<TimedGpuReading>>? telemetryTask = request.IncludeGpu
-                ? Task.Run(() => CollectGpuAsync(seconds, probes.Token), probes.Token)
+            int? gpuTarget = request.IncludeResourceTimeline && !string.IsNullOrWhiteSpace(request.GamePath) ? targetPid : null;
+            Task<GpuCapture>? telemetryTask = request.IncludeGpu
+                ? Task.Run(() => CollectGpuAsync(seconds, gpuTarget, probes.Token), probes.Token)
                 : null;
             using var background = StartBackground(request, target);
             try
@@ -274,8 +275,9 @@ public static class CaptureOrchestrator
                 var frame = FrameTimeStats.Summarize(appFrames);
                 trace.Item("parse", "succeeded", $"{frame.Samples} 帧");
 
-                var gpuReadings = telemetryTask is null ? [] : (await telemetryTask.ConfigureAwait(false))
-                    .Where(entry => IsInWindow(entry.At, sampleStarted, seconds)).ToArray();
+                var gpuCapture = telemetryTask is null ? null : await telemetryTask.ConfigureAwait(false);
+                var gpuReadings = gpuCapture?.Readings.Where(entry => IsInWindow(entry.At, sampleStarted, seconds))
+                    .ToArray() ?? [];
                 var gpu = SummarizeGpu(gpuReadings, seconds);
                 trace.Item("gpu", gpu is null ? "skipped" : "succeeded", gpu is null ? null : $"{gpu.Samples} 次读数");
                 var resources = background?.ReadWindow(sampleStarted, seconds) ?? [];
@@ -298,6 +300,7 @@ public static class CaptureOrchestrator
                     SampleElapsedMs = sampleElapsed,
                     EventsLost = outcome.LostEvents > 0 ? outcome.LostEvents : null,
                     ForegroundInterrupted = foregroundInterrupted,
+                    GpuTelemetryMatchesTarget = gpuCapture is { MatchesTarget: true } && gpuReadings.Length > 0 ? true : null,
                     ResourceTimeline = request.IncludeResourceTimeline && resources.Length > 0 ? resources : null,
                     GpuTimeline = request.IncludeResourceTimeline && gpuReadings.Length > 0
                         ? gpuReadings.Select(entry => ToGpuSample(entry, sampleStarted)).ToArray() : null
@@ -389,21 +392,27 @@ public static class CaptureOrchestrator
     private static bool IsInWindow(DateTimeOffset at, DateTimeOffset start, int seconds) =>
         at >= start && at <= start.AddSeconds(seconds);
 
-    private static async Task<IReadOnlyList<TimedGpuReading>> CollectGpuAsync(int seconds, CancellationToken ct)
+    private sealed record GpuCapture(IReadOnlyList<TimedGpuReading> Readings, bool MatchesTarget);
+
+    private static async Task<GpuCapture> CollectGpuAsync(int seconds, int? targetPid, CancellationToken ct)
     {
         var readings = new List<TimedGpuReading>();
         var sw = Stopwatch.StartNew();
+        var adapter = targetPid is { } pid && GpuReadOverride is null ? GpuTelemetryService.FindGraphicsAdapter(pid) : null;
         while (sw.Elapsed.TotalSeconds < seconds)
         {
             ct.ThrowIfCancellationRequested();
-            var snapshot = GpuReadOverride?.Invoke() ?? GpuTelemetryService.Read(allowCache: false);
+            var snapshot = GpuReadOverride?.Invoke() ?? GpuTelemetryService.Read(allowCache: false, adapter: adapter);
             if (snapshot.Reading is { } reading)
                 readings.Add(new(snapshot.At, reading));
             var remaining = seconds - sw.Elapsed.TotalSeconds;
             if (remaining <= 0) break;
             await Task.Delay(TimeSpan.FromSeconds(Math.Min(2, remaining)), ct).ConfigureAwait(false);
         }
-        return readings;
+        ct.ThrowIfCancellationRequested();
+        var matches = adapter is not null && targetPid is { } verifiedPid &&
+            adapter.Equals(GpuTelemetryService.FindGraphicsAdapter(verifiedPid), StringComparison.Ordinal);
+        return new(readings, matches);
     }
 
     private static CaptureGpuSample ToGpuSample(TimedGpuReading entry, DateTimeOffset start) =>
