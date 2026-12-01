@@ -83,24 +83,26 @@ public static class ComparisonPlanner
         using var trace = OperationDiagnostics.Begin("comparison",
             $"{items.Length} · {request.SampleSeconds}s × 2", null);
         var stage = ComparisonStage.Before;
+        var requiresEvidence = confirmSetup is not null || !string.IsNullOrWhiteSpace(request.GamePath);
         CaptureRun? before = null;
         CaptureRun? after = null;
         ComparisonApplyOutcome? applied = null;
         try
         {
             StartStage(ComparisonStage.Before, "before");
+            var gameKey = SessionConditionRules.CaptureGame(request.GamePath, null).GameKey;
             var beforeConditions = await ReadConditionsAsync().ConfigureAwait(false);
+            if (requiresEvidence && beforeConditions?.Setup.IsComplete != true)
+                return Fail(Str.T("Str.ComparisonConditionsIncomplete"), "conditions-incomplete");
             before = await CaptureAsync(request, beforeConditions, ct).ConfigureAwait(false);
             if (before.Error is not null)
                 return Fail(ClassifyCaptureReason(before.ReasonCode, before.Error), before.ReasonCode ?? "before-failed");
             var beforeFrames = await ReadFramesAsync(before, ct).ConfigureAwait(false);
             if (!HasSamples(beforeFrames))
-                return Fail(Str.T("Str.ComparisonBeforeParseFailed"), "before-parse-failed");
-            if (before.EventsLost is > 0 || before.ForegroundInterrupted == true)
-                return Fail(Str.T(before.EventsLost is > 0 ? "Str.ComparisonEventsLost" : "Str.ComparisonForegroundChanged"),
-                    before.EventsLost is > 0 ? "events-lost" : "foreground-changed");
-            if (confirmSetup is not null && beforeFrames.Series!.SpanMs < request.SampleSeconds * 900d)
-                return Fail(Str.T("Str.ComparisonShortWindow"), "before-short-window");
+                return Fail(Str.T(ParseFailureKey(beforeFrames.Error, isBefore: true)), "before-parse-failed");
+            if (WindowIssue(before, beforeFrames.Series!, beforeConditions, gameKey,
+                    request.SampleSeconds, requiresEvidence) is { } unusableBefore)
+                return Fail(Str.T(unusableBefore.Key), unusableBefore.Code);
             trace.Item("before", "succeeded", before.Frames.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
             StartStage(ComparisonStage.Apply, "apply");
@@ -111,6 +113,8 @@ public static class ComparisonPlanner
                     : await ApplyDefaultAsync(items, request.GamePath, ct).ConfigureAwait(false);
             if (!applied.Ok)
                 return Fail(Str.T("Str.ComparisonApplyFailed", applied.Error ?? ""), "apply-failed", restore: true);
+            if (applied.ChangedIds.Count == 0)
+                return Fail(Str.T("Str.ComparisonNoEffectiveChanges"), "no-changes");
             if (string.IsNullOrEmpty(applied.BackupFile) || !File.Exists(applied.BackupFile))
                 return Fail(Str.T("Str.ComparisonBackupMissing"), "no-backup", restore: true);
             trace.Item("apply", "succeeded", applied.ChangedIds.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -123,6 +127,8 @@ public static class ComparisonPlanner
 
             StartStage(ComparisonStage.After, "after");
             var afterConditions = await ReadConditionsAsync().ConfigureAwait(false);
+            if (requiresEvidence && ComparisonCaptureConditions.Issue(beforeConditions, afterConditions) is { } conditionIssue)
+                return Fail(Str.T(conditionIssue), "conditions-changed", restore: true);
             after = await CaptureAsync(request, afterConditions, ct).ConfigureAwait(false);
             if (after.Error is not null)
                 return Fail(ClassifyCaptureReason(after.ReasonCode, after.Error), after.ReasonCode ?? "after-failed", restore: true);
@@ -131,14 +137,25 @@ public static class ComparisonPlanner
             StartStage(ComparisonStage.Verdict, "verdict");
             var afterFrames = await ReadFramesAsync(after, ct).ConfigureAwait(false);
             if (!HasSamples(afterFrames))
-                return Fail(Str.T("Str.ComparisonAfterParseFailed"), "verdict-failed", restore: true);
+                return Fail(Str.T(ParseFailureKey(afterFrames.Error, isBefore: false)), "verdict-failed", restore: true);
 
-            var issue = EvidenceIssue(before, after, beforeConditions, afterConditions, confirmSetup is not null);
+            var issue = WindowIssue(after, afterFrames.Series!, afterConditions, gameKey,
+                request.SampleSeconds, requiresEvidence)
+                ?? PairIssue(before, after, beforeFrames.Series!, afterFrames.Series!);
             var verdict = GainVerdict.EvaluateTimed(beforeFrames.Series!, afterFrames.Series!,
                 request.SampleSeconds, before.GameKey ?? request.GamePath ?? "",
-                beforeConditions?.Setup.Scene ?? "", issue);
+                beforeConditions?.Setup.Scene ?? "", issue?.Key);
+            if (issue is not null)
+            {
+                var restored = RollbackInternal(applied.BackupFile, applied.ChangedIds, trace);
+                trace.Item("verdict", "reference-only", issue.Code);
+                trace.Settle("failed");
+                return new(true, Str.T("Str.ComparisonReferenceOnly") + RollbackNote(restored), issue.Code,
+                    verdict, before, after, applied.BackupFile, applied.ChangedIds,
+                    restored?.Ok == true, restored is { Ok: false } ? restored.Error : null);
+            }
             trace.Item("verdict", "succeeded", verdict.Decision.ToString());
-            AppendArchive(request, verdict, before, after, applied.BackupFile);
+            AppendArchive(request with { Items = applied.ChangedIds }, verdict, before, after, applied.BackupFile);
             trace.Settle("succeeded");
             return new(true, null, null, verdict, before, after, applied.BackupFile, applied.ChangedIds, false, null);
         }
@@ -166,6 +183,7 @@ public static class ComparisonPlanner
             if (confirmSetup is null) return null;
             var setup = await confirmSetup(stage, ct).ConfigureAwait(false);
             if (setup is null) throw new OperationCanceledException();
+            if (!setup.IsComplete) return new ComparisonCaptureConditions(setup, null);
             return await Task.Run(() => ComparisonCaptureConditions.Collect(request.GamePath, setup), ct)
                 .ConfigureAwait(false);
         }
@@ -189,15 +207,62 @@ public static class ComparisonPlanner
     private static bool HasSamples(FrameCaptureParseResult parsed) =>
         parsed.Series is { } series && series.AppFrames.Take(30).Count() == 30;
 
-    private static string? EvidenceIssue(CaptureRun before, CaptureRun after,
-        ComparisonCaptureConditions? beforeConditions, ComparisonCaptureConditions? afterConditions, bool required)
+    private sealed record EvidenceProblem(string Key, string Code);
+
+    private static string ParseFailureKey(FrameParseError? error, bool isBefore) => error switch
     {
-        if (before.EventsLost is > 0 || after.EventsLost is > 0) return "Str.ComparisonEventsLost";
-        if (before.ForegroundInterrupted == true || after.ForegroundInterrupted == true)
-            return "Str.ComparisonForegroundChanged";
+        FrameParseError.AmbiguousSwapChain => "Str.CaptureAmbiguousSwapChain",
+        FrameParseError.TargetMismatch => "Str.CaptureTargetMismatch",
+        _ => isBefore ? "Str.ComparisonBeforeParseFailed" : "Str.ComparisonAfterParseFailed",
+    };
+
+    private static EvidenceProblem? WindowIssue(CaptureRun run, FrameCaptureSeries series,
+        ComparisonCaptureConditions? conditions, string? gameKey, int seconds, bool required)
+    {
+        if (run.EventsLost is > 0) return new("Str.ComparisonEventsLost", "events-lost");
+        if (run.ForegroundInterrupted == true) return new("Str.ComparisonForegroundChanged", "foreground-changed");
+        if (series.SpanMs < seconds * 900d
+            || GainVerdict.BuildTimedRounds(series, Math.Min(series.SpanMs, seconds * 1000d))
+                .Count(round => round is not null) < StatisticsThresholds.MinRounds)
+            return new("Str.ComparisonShortWindow", "short-window");
+        if (!required) return null;
+
+        if (run.ForegroundInterrupted is null)
+            return new("Str.ComparisonForegroundUnverified", "foreground-unverified");
+        if (gameKey is null || !string.Equals(gameKey, run.GameKey, StringComparison.Ordinal)
+            || run.TargetProcessId is not > 0 || run.TargetProcessId != series.ProcessId
+            || ReadSwapChainAddress(series.SwapChainAddress) is null)
+            return new("Str.ComparisonCaptureIdentityMissing", "identity-unverified");
+
+        if (conditions?.Setup.FrameGeneration == ComparisonFrameGeneration.On && !series.CanSeparateGeneratedFrames)
+            return new("Str.ComparisonGeneratedFramesUnverified", "frame-generation-unverified");
+        if (conditions?.Setup.FrameGeneration == ComparisonFrameGeneration.Off && series.GeneratedFrameObserved)
+            return new("Str.ComparisonUnexpectedGeneratedFrames", "frame-generation-unexpected");
+        return null;
+    }
+
+    private static ulong? ReadSwapChainAddress(string? value)
+    {
+        var text = value.AsSpan().Trim();
+        if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            text = text[2..];
+        return ulong.TryParse(text, System.Globalization.NumberStyles.AllowHexSpecifier,
+            System.Globalization.CultureInfo.InvariantCulture, out var address) && address > 0 ? address : null;
+    }
+
+    private static EvidenceProblem? PairIssue(CaptureRun before, CaptureRun after,
+        FrameCaptureSeries beforeSeries, FrameCaptureSeries afterSeries)
+    {
         if (before.TargetProcessId is { } pid && after.TargetProcessId is { } afterPid && pid != afterPid)
-            return "Str.ComparisonProcessChanged";
-        return required ? ComparisonCaptureConditions.Issue(beforeConditions, afterConditions) : null;
+            return new("Str.ComparisonProcessChanged", "process-changed");
+        var beforeChain = ReadSwapChainAddress(beforeSeries.SwapChainAddress);
+        var afterChain = ReadSwapChainAddress(afterSeries.SwapChainAddress);
+        if ((beforeChain is not null || afterChain is not null) ? beforeChain != afterChain
+            : !string.Equals(beforeSeries.SwapChainAddress, afterSeries.SwapChainAddress, StringComparison.OrdinalIgnoreCase))
+            return new("Str.ComparisonSwapChainChanged", "swap-chain-changed");
+        if (beforeSeries.HasFrameKinds != afterSeries.HasFrameKinds)
+            return new("Str.ComparisonFrameKindsMismatch", "frame-kinds-changed");
+        return null;
     }
 
     /// <summary>结论卡上的一键回滚：按本流程自己的备份快照还原已改动项。</summary>
@@ -261,7 +326,7 @@ public static class ComparisonPlanner
         if (changedIds.Count == 0)
         {
             trace.Item("rollback", "skipped", "no-changes");
-            return new ComparisonRollbackResult(true, 0, null);
+            return new ComparisonRollbackResult(false, 0, Str.T("Str.NoRestorableBackups"));
         }
         ComparisonRollbackResult outcome;
         try
@@ -279,14 +344,26 @@ public static class ComparisonPlanner
     }
 
     private static ComparisonRollbackResult RestoreDefault(string backupFile, IReadOnlyList<string> changedIds)
+        => Task.Run(() => VerifyRollback(backupFile, changedIds,
+            BackupService.RestoreOperationBackup(backupFile, changedIds))).GetAwaiter().GetResult();
+
+    internal static ComparisonRollbackResult VerifyRollback(string backupFile,
+        IReadOnlyList<string> changedIds, BackupService.RestoreAllResult result)
     {
-        return Task.Run(() =>
-        {
-            var result = BackupService.RestoreOperationBackup(backupFile, changedIds);
-            if (result.Failures.Count > 0)
-                return new ComparisonRollbackResult(false, result.Restored.Count, string.Join("；", result.Failures));
-            return new ComparisonRollbackResult(true, result.Restored.Count, null);
-        }).GetAwaiter().GetResult();
+        var requested = changedIds.ToHashSet(StringComparer.Ordinal);
+        if (requested.Count == 0)
+            return new(false, 0, Str.T("Str.NoRestorableBackups"));
+        var path = Path.GetFullPath(backupFile);
+        var restored = result.Restored.Where(item => requested.Contains(item.Id)
+                && string.Equals(Path.GetFullPath(item.File), path, StringComparison.OrdinalIgnoreCase))
+            .Select(item => item.Id).ToHashSet(StringComparer.Ordinal);
+        var missing = requested.Except(restored, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        var errors = new List<string>(result.Failures);
+        if (result.ArchivedStale.Count > 0)
+            errors.Add(Str.T("Str.ComparisonRollbackArchived"));
+        if (missing.Length > 0)
+            errors.Add(Str.T("Str.ComparisonRollbackMissingIds", string.Join(", ", missing)));
+        return new(errors.Count == 0, restored.Count, errors.Count == 0 ? null : string.Join(" ", errors));
     }
 
     private static async Task<CaptureRun> CaptureAsync(ComparisonRequest request,
@@ -297,6 +374,7 @@ public static class ComparisonPlanner
             : Path.GetFileNameWithoutExtension(request.GamePath);
         var captureRequest = new CaptureRequest(
             name ?? "", GamePath: request.GamePath, DurationSec: request.SampleSeconds, Label: "comparison",
+            IncludeResourceTimeline: conditions is not null,
             TrackFrameTypes: true, RequireForeground: conditions is not null, Conditions: conditions);
         return CaptureOverride is { } injected
             ? await injected(captureRequest, ct).ConfigureAwait(false)

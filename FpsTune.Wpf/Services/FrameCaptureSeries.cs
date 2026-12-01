@@ -6,7 +6,7 @@ internal enum CapturedFrameKind { Unknown, Application, Generated, Repeated }
 
 internal readonly record struct CapturedFrame(
     double OffsetMs, double FrameTimeMs, double? CpuBusyMs, double? GpuBusyMs,
-    double? DisplayedTimeMs, CapturedFrameKind Kind);
+    double? DisplayedTimeMs, CapturedFrameKind Kind, bool? Displayed = null);
 
 internal sealed record FrameCaptureSeries(
     IReadOnlyList<CapturedFrame> Frames, bool TimeEstimated, double SpanMs,
@@ -15,6 +15,9 @@ internal sealed record FrameCaptureSeries(
     internal double? QpcOriginMs { get; init; }
 
     internal bool HasFrameKinds => Frames.All(frame => frame.Kind != CapturedFrameKind.Unknown);
+    internal bool GeneratedFrameObserved { get; init; }
+    internal bool CanSeparateGeneratedFrames =>
+        Frames.Any(frame => frame.Kind == CapturedFrameKind.Generated) && RenderedFps is > 0 && DisplayedFps is > 0;
     internal double? RenderedFps => HasFrameKinds && !TimeEstimated && SpanMs > 0
         ? Frames.Count(frame => frame.Kind == CapturedFrameKind.Application) * 1000d / SpanMs : null;
 
@@ -23,13 +26,14 @@ internal sealed record FrameCaptureSeries(
         get
         {
             if (!HasFrameKinds || TimeEstimated || SpanMs <= 0) return null;
-            var displayed = Frames.Count(frame => frame.Kind != CapturedFrameKind.Repeated && frame.DisplayedTimeMs is > 0);
+            var displayed = Frames.Count(frame => frame.Kind != CapturedFrameKind.Repeated
+                && (frame.Displayed ?? (frame.DisplayedTimeMs is > 0)));
             return displayed == 0 ? null : displayed * 1000d / SpanMs;
         }
     }
 
     internal IEnumerable<CapturedFrame> AppFrames =>
-        HasFrameKinds ? Frames.Where(frame => frame.Kind == CapturedFrameKind.Application) : Frames;
+        Frames.Where(frame => frame.Kind is CapturedFrameKind.Application or CapturedFrameKind.Unknown);
 }
 
 internal sealed record FrameCaptureParseResult(
@@ -38,9 +42,11 @@ internal sealed record FrameCaptureParseResult(
 internal static class FrameCaptureSeriesReader
 {
     private readonly record struct Row(double? Time, double Frame, double? Cpu, double? Gpu,
-        double? Displayed, CapturedFrameKind Kind);
+        double? DisplayedTime, CapturedFrameKind Kind, bool? IsDisplayed);
     private readonly record struct Chain(int? Pid, string? Address);
     private const int MinFrames = 30;
+    // Ignore a one-off surface lifetime or compositor transition.
+    private const int MinActiveDisplayFrames = 3;
     // The real bundled 2.5.1 export uses the InMs suffix. Legacy v1 names the unit explicitly.
     private static readonly (string Name, double Scale, bool AbsoluteQpc)[] TimeColumns =
         [("CPUStartQPCTimeInMs", 1, true), ("CPUStartQPCTime", 1, true), ("CPUStartTimeInMs", 1, false),
@@ -70,6 +76,7 @@ internal static class FrameCaptureSeriesReader
         var dropColumn = Find(header, "Dropped");
 
         var chains = new Dictionary<Chain, List<Row>>();
+        var generatedChains = new HashSet<Chain>();
         var count = 0;
         do
         {
@@ -81,7 +88,7 @@ internal static class FrameCaptureSeriesReader
             int? pid = null;
             string? chain = null;
             var kind = CapturedFrameKind.Unknown;
-            var dropped = false;
+            bool? dropped = null;
             for (var i = 0; FrameTimeStats.NextField(line, ref position, out var field); i++)
             {
                 if (i == frameColumn)
@@ -97,25 +104,38 @@ internal static class FrameCaptureSeriesReader
                     pid = id;
                 if (i == chainColumn && !field.IsEmpty) chain = field.ToString();
                 if (i == kindColumn) kind = GetKind(field);
-                if (i == dropColumn) dropped = field.SequenceEqual("1") || field.Equals("true", StringComparison.OrdinalIgnoreCase);
+                if (i == dropColumn)
+                {
+                    if (field.SequenceEqual("1") || field.Equals("true", StringComparison.OrdinalIgnoreCase)) dropped = true;
+                    if (field.SequenceEqual("0") || field.Equals("false", StringComparison.OrdinalIgnoreCase)) dropped = false;
+                }
             }
             if (targetPid is { } expected && pidColumn >= 0 && pid != expected) continue;
+            var key = new Chain(pid, chain);
+            if (kind == CapturedFrameKind.Generated) generatedChains.Add(key);
+            if (frame is null && kind is (CapturedFrameKind.Generated or CapturedFrameKind.Repeated)
+                && timestamp is not null)
+                frame = displayed;
             if (frame is not { } ms || !double.IsFinite(ms)) continue;
             if (++count > maxFrames) return new(null, FrameParseError.TooManyFrames, count, header);
-            var key = new Chain(pid, chain);
             if (!chains.TryGetValue(key, out var frames)) chains[key] = frames = [];
-            frames.Add(new(timestamp, ms, cpu, gpu, dropped ? null : displayed, kind));
+            bool? isDisplayed = dropped.HasValue ? !dropped : displayed is > 0 ? true : null;
+            frames.Add(new(timestamp, ms, cpu, gpu, dropped == true ? null : displayed, kind, isDisplayed));
         } while (rows.MoveNext());
 
-        var ranked = chains.OrderByDescending(group => group.Value.Count).Take(2).ToArray();
-        if (ranked.Length == 0 || ranked[0].Value.Count < MinFrames)
+        var displayedChains = chains.Where(chain => chain.Value.Count(row =>
+            row.IsDisplayed == true && row.Kind != CapturedFrameKind.Repeated) >= MinActiveDisplayFrames).Take(2).ToArray();
+        var candidates = displayedChains.Length > 0
+            ? displayedChains
+            : chains.Where(chain => chain.Value.Count >= MinFrames
+                && chain.Value.Any(row => row.IsDisplayed != false)).Take(2).ToArray();
+        if (candidates.Length > 1)
+            return new(null, FrameParseError.AmbiguousSwapChain, count, header);
+        if (candidates.Length == 0 || candidates[0].Value.Count < MinFrames)
             return new(null, count == 0 && targetPid.HasValue && pidColumn >= 0
                 ? FrameParseError.TargetMismatch : FrameParseError.TooFewFrames, count, header);
-        // Multiple equally active chains do not give a reliable title-wide FPS. Do not merge them.
-        if (ranked.Length > 1 && ranked[1].Value.Count * 10L >= ranked[0].Value.Count * 9L)
-            return new(null, FrameParseError.AmbiguousSwapChain, count, header);
 
-        var chosen = ranked[0];
+        var chosen = candidates[0];
         var selected = chosen.Value;
         var estimated = !HasMonotonicTime(selected);
         var origin = estimated ? 0 : selected[0].Time!.Value - selected[0].Frame;
@@ -125,11 +145,14 @@ internal static class FrameCaptureSeriesReader
         {
             elapsed = estimated ? elapsed + row.Frame : row.Time!.Value - origin;
             if (!double.IsFinite(elapsed)) return new(null, FrameParseError.TooFewFrames, result.Count, header);
-            result.Add(new(elapsed, row.Frame, row.Cpu, row.Gpu, row.Displayed, row.Kind));
+            result.Add(new(elapsed, row.Frame, row.Cpu, row.Gpu, row.DisplayedTime, row.Kind, row.IsDisplayed));
         }
-        return new(new(result, estimated, elapsed, chosen.Key.Pid ?? targetPid, chosen.Key.Address)
-            { QpcOriginMs = !estimated && time.AbsoluteQpc ? origin : null },
-            null, result.Count, header);
+        var series = new FrameCaptureSeries(result, estimated, elapsed, chosen.Key.Pid, chosen.Key.Address)
+        {
+            GeneratedFrameObserved = generatedChains.Contains(chosen.Key),
+            QpcOriginMs = !estimated && time.AbsoluteQpc ? origin : null,
+        };
+        return new(series, null, result.Count, header);
     }
 
     private static bool HasMonotonicTime(List<Row> frames)

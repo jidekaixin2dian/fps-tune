@@ -381,13 +381,15 @@ public static class CaptureOrchestrator
     private static bool ForegroundStillPresent(int pid) =>
         ForegroundOverride?.Invoke(pid) ?? Win32ForegroundProbe.ForegroundProcessId() == pid;
 
+    internal const int ForegroundPollIntervalMs = 200;
+
     private static async Task<bool> WaitForForegroundAsync(int pid, CancellationToken ct)
     {
         var wait = Stopwatch.StartNew();
         while (wait.Elapsed < TimeSpan.FromSeconds(20))
         {
             if (ForegroundStillPresent(pid)) return true;
-            await Task.Delay(250, ct).ConfigureAwait(false);
+            await Task.Delay(ForegroundPollIntervalMs, ct).ConfigureAwait(false);
         }
         return false;
     }
@@ -396,7 +398,7 @@ public static class CaptureOrchestrator
     {
         try
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(ForegroundPollIntervalMs));
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
                 if (!ForegroundStillPresent(pid)) return true;
         }

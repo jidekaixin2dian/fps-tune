@@ -7,7 +7,7 @@ namespace FpsTune.Wpf.Tests;
 public sealed class FrameCaptureSeriesTests
 {
     [Fact]
-    public void Uses_target_pid_and_dominant_chain_with_real_251_columns()
+    public void Uses_target_pid_and_physically_displayed_chain_with_real_251_columns()
     {
         var rows = new List<string>
         {
@@ -17,8 +17,8 @@ public sealed class FrameCaptureSeriesTests
         {
             rows.Add($"game.exe,42,main,{frame * 10 + 2},10,{frame * 10},3,7,10,Application");
             rows.Add($"other.exe,83,other,{frame * 8},8,{frame * 8},2,5,8,Application");
-            if (frame % 4 == 0)
-                rows.Add($"game.exe,42,menu,{frame * 10},10,{frame * 10},4,5,10,Application");
+            rows.Add($"game.exe,42,background,{frame * 10},10,{frame * 10},4,5,NA,Application");
+            rows.Add($"game.exe,42,background,{frame * 10 + 1},10,{frame * 10 + 1},4,5,NA,Application");
         }
 
         var result = Read(rows, pid: 42);
@@ -110,6 +110,34 @@ public sealed class FrameCaptureSeriesTests
         var unclassified = Assert.IsType<FrameCaptureSeries>(Read(rows).Series);
         Assert.Null(unclassified.RenderedFps);
         Assert.Null(unclassified.DisplayedFps);
+        Assert.Equal(20, unclassified.AppFrames.Count());
+        Assert.True(unclassified.GeneratedFrameObserved);
+    }
+
+    [Fact]
+    public void Two_displayed_chains_are_ambiguous_even_with_unequal_present_counts()
+    {
+        var rows = new[] { "ProcessID,SwapChainAddress,FrameTime,DisplayedTime" }
+            .Concat(Enumerable.Repeat("42,0x1,16,16", 120))
+            .Concat(Enumerable.Repeat("42,0x2,16,16", 30));
+
+        Assert.Equal(FrameParseError.AmbiguousSwapChain, Read(rows, 42).Error);
+    }
+
+    [Fact]
+    public void Repeated_and_zero_interval_generated_rows_do_not_leak_into_the_app_series()
+    {
+        var rows = new[] { "ProcessID,SwapChainAddress,TimeInMs,FrameTime,FrameType,DisplayedTime" }
+            .Concat(Enumerable.Range(1, 50).SelectMany(index => new[]
+            {
+                $"42,0x1,{index * 10},10,Unknown,10",
+                $"42,0x1,{index * 10 + 1},0,Generated,NA",
+                $"42,0x1,{index * 10 + 2},10,Repeated,10",
+            }));
+        var series = Assert.IsType<FrameCaptureSeries>(Read(rows, 42).Series);
+        Assert.Equal(50, series.AppFrames.Count());
+        Assert.True(series.GeneratedFrameObserved);
+        Assert.False(series.CanSeparateGeneratedFrames);
     }
 
     [Fact]

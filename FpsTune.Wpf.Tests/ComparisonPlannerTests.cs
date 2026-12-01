@@ -1,3 +1,4 @@
+using FpsTune.Wpf.Core;
 using FpsTune.Wpf.Services;
 using Xunit;
 
@@ -33,6 +34,7 @@ public sealed class ComparisonPlannerTests : IDisposable
         ComparisonPlanner.ApplyOverride = null;
         ComparisonPlanner.RestoreOverride = null;
         ComparisonPlanner.CooldownOverride = null;
+        ComparisonPlanner.ArchiveEntryOverride = null;
         try { Directory.Delete(_root, recursive: true); } catch { }
     }
 
@@ -325,30 +327,172 @@ public sealed class ComparisonPlannerTests : IDisposable
     }
 
     [Fact]
-    public async Task Changing_recording_conditions_keeps_measured_numbers_without_recommendation()
+    public async Task Changing_recording_conditions_rolls_back_without_a_second_sample()
     {
-        var beforeCsv = WriteFrameCsv("conditions-a.csv");
-        var afterCsv = WriteFrameCsv("conditions-b.csv", ms: 1000d / 100);
-        var backup = Path.Combine(_root, "conditions-backup.json");
-        File.WriteAllText(backup, "{}");
+        var baseline = GuidedRun("conditions-a", "0xa");
+        var backup = PrepareGuidedApply();
         var captures = new List<CaptureRequest>();
         ComparisonPlanner.CaptureOverride = (request, _) =>
         {
             captures.Add(request);
-            return Task.FromResult(SuccessfulRun(captures.Count == 1 ? beforeCsv : afterCsv));
+            return Task.FromResult(baseline);
         };
-        ComparisonPlanner.ApplyOverride = (_, _, _) => Task.FromResult(new ComparisonApplyOutcome(true, null, backup, ["sysmain"]));
-        ComparisonPlanner.CooldownOverride = (_, _) => Task.CompletedTask;
 
-        var result = await ComparisonPlanner.RunAsync(Request("sysmain"), CancellationToken.None,
+        var result = await ComparisonPlanner.RunAsync(GuidedRequest(), CancellationToken.None,
             confirmSetup: (stage, _) => Task.FromResult<ComparisonSetup?>(new("route",
                 stage == ComparisonStage.Before ? "low" : "high", ComparisonFrameGeneration.Off)));
 
-        Assert.True(result.Ok);
-        Assert.Equal(GainDecision.Insufficient, result.Verdict!.Decision);
-        Assert.Equal("Str.ComparisonConditionsChanged", result.Verdict.ReasonKey);
-        Assert.NotNull(result.Verdict.FrameEvidence);
-        Assert.All(captures, request => Assert.True(request.RequireForeground && request.TrackFrameTypes));
+        Assert.False(result.Ok);
+        Assert.Equal("conditions-changed", result.ReasonCode);
+        Assert.True(result.RolledBack);
+        Assert.Equal(baseline, result.Before);
+        Assert.Equal(backup, result.BackupFile);
+        Assert.Null(result.After);
+        Assert.True(Assert.Single(captures).RequireForeground);
     }
 
+    [Theory]
+    [InlineData("conditions")]
+    [InlineData("identity")]
+    [InlineData("foreground-unverified")]
+    [InlineData("frame-generation-unverified")]
+    [InlineData("frame-generation-unexpected")]
+    public async Task Invalid_guided_baseline_prevents_system_writes(string issue)
+    {
+        var source = GuidedRun("preflight", "0xa", generated: issue == "frame-generation-unexpected");
+        var setup = new ComparisonSetup("route", "low", ComparisonFrameGeneration.Off);
+        if (issue == "conditions") setup = setup with { Quality = "" };
+        if (issue == "identity") source = source with { TargetProcessId = null };
+        if (issue == "foreground-unverified") source = source with { ForegroundInterrupted = null };
+        if (issue == "frame-generation-unverified") setup = setup with { FrameGeneration = ComparisonFrameGeneration.On };
+        var applied = 0;
+        ComparisonPlanner.ApplyOverride = (_, _, _) =>
+        {
+            applied++;
+            return Task.FromResult(new ComparisonApplyOutcome(false, "unexpected apply", null, []));
+        };
+        ComparisonPlanner.CaptureOverride = (_, _) => Task.FromResult(source);
+
+        var result = await ComparisonPlanner.RunAsync(GuidedRequest(), CancellationToken.None,
+            confirmSetup: (_, _) => Task.FromResult<ComparisonSetup?>(setup));
+
+        Assert.False(result.Ok);
+        Assert.Equal(issue switch
+        {
+            "conditions" => "conditions-incomplete",
+            "identity" => "identity-unverified",
+            _ => issue,
+        }, result.ReasonCode);
+        Assert.Equal(0, applied);
+    }
+
+    [Theory]
+    [InlineData("events-lost")]
+    [InlineData("foreground-changed")]
+    [InlineData("swap-chain-changed")]
+    public async Task Invalid_after_context_keeps_frame_evidence_and_rolls_back(string problem)
+    {
+        var before = GuidedRun("after-a", "0xa");
+        var after = GuidedRun("after-b", problem == "swap-chain-changed" ? "0xb" : "0xa");
+        if (problem == "events-lost") after = after with { EventsLost = 23 };
+        if (problem == "foreground-changed") after = after with { ForegroundInterrupted = true };
+        var count = 0;
+        ComparisonPlanner.CaptureOverride = (_, _) => Task.FromResult(++count == 1 ? before : after);
+        var backup = PrepareGuidedApply();
+        var entries = 0;
+        ComparisonPlanner.ArchiveEntryOverride = _ =>
+        {
+            entries++;
+            throw new InvalidOperationException("Invalid evidence may not be archived");
+        };
+
+        var result = await ComparisonPlanner.RunAsync(GuidedRequest(), CancellationToken.None,
+            confirmSetup: (_, _) => Task.FromResult<ComparisonSetup?>(new("range", "low", ComparisonFrameGeneration.Off)));
+
+        Assert.True(result.Ok);
+        Assert.Equal(problem, result.ReasonCode);
+        Assert.Equal(GainDecision.Insufficient, result.Verdict!.Decision);
+        Assert.NotNull(result.Verdict.FrameEvidence);
+        Assert.Equal(backup, result.BackupFile);
+        Assert.Equal(after, result.After);
+        Assert.True(result.RolledBack);
+        Assert.Equal(0, entries);
+    }
+
+    [Fact]
+    public async Task No_effective_application_skips_second_sample_and_gain_archive()
+    {
+        var before = GuidedRun("no-changes", "0xa");
+        var samples = 0;
+        ComparisonPlanner.CaptureOverride = (_, _) => { samples++; return Task.FromResult(before); };
+        ComparisonPlanner.ApplyOverride = (_, _, _) =>
+            Task.FromResult(new ComparisonApplyOutcome(true, null, null, []));
+        var entries = 0;
+        ComparisonPlanner.ArchiveEntryOverride = _ =>
+        {
+            entries++;
+            throw new InvalidOperationException("No changes may not be archived");
+        };
+
+        var result = await ComparisonPlanner.RunAsync(GuidedRequest(), CancellationToken.None,
+            confirmSetup: (_, _) => Task.FromResult<ComparisonSetup?>(new("range", "low", ComparisonFrameGeneration.Off)));
+
+        Assert.Equal("no-changes", result.ReasonCode);
+        Assert.Equal(before, result.Before);
+        Assert.Equal(1, samples);
+        Assert.Equal(0, entries);
+    }
+
+    [Fact]
+    public void Rollback_requires_each_requested_id_from_this_snapshot_and_rejects_stale_archives()
+    {
+        var backup = Path.Combine(_root, "op.json");
+        var otherBackup = Path.Combine(_root, "other.json");
+        var result = new BackupService.RestoreAllResult();
+        result.Restored.Add((backup, "a"));
+        result.Restored.Add((backup, "a"));
+        result.Restored.Add((otherBackup, "b"));
+        result.Restored.Add((backup, "unrequested"));
+        var partial = ComparisonPlanner.VerifyRollback(backup, ["a", "b"], result);
+        Assert.False(partial.Ok);
+        Assert.Equal(1, partial.RestoredCount);
+
+        result.Restored.Add((backup, "b"));
+        Assert.True(ComparisonPlanner.VerifyRollback(backup, ["a", "b"], result).Ok);
+        result.ArchivedStale.Add("op.json");
+        Assert.False(ComparisonPlanner.VerifyRollback(backup, ["a", "b"], result).Ok);
+    }
+
+    private ComparisonRequest GuidedRequest() =>
+        new(["sysmain"], Path.Combine(_root, "FixtureGame.exe"), CooldownSeconds: 0);
+
+    private CaptureRun GuidedRun(string name, string chain, bool generated = false)
+    {
+        const int pid = 101;
+        var path = Path.Combine(_root, name + ".csv");
+        var rows = Enumerable.Range(1, 6000).Select(i => generated && i == 40
+            ? $"{pid},{chain},{i * 10},0,Generated,NA" : $"{pid},{chain},{i * 10},10,Application,10");
+        File.WriteAllLines(path, new[] { "ProcessID,SwapChainAddress,TimeInMs,FrameTime,FrameType,DisplayedTime" }.Concat(rows));
+        return SuccessfulRun(path) with
+        {
+            GameKey = SessionConditionRules.CaptureGame(GuidedRequest().GamePath, null).GameKey,
+            TargetProcessId = pid,
+            ForegroundInterrupted = false
+        };
+    }
+
+    private string PrepareGuidedApply()
+    {
+        var backup = Path.Combine(_root, "guided-backup.json");
+        File.WriteAllText(backup, "{}");
+        ComparisonPlanner.ApplyOverride = (_, _, _) =>
+            Task.FromResult(new ComparisonApplyOutcome(true, null, backup, ["sysmain"]));
+        ComparisonPlanner.RestoreOverride = (path, ids) =>
+        {
+            Assert.Equal(backup, path);
+            Assert.Equal(["sysmain"], ids);
+            return new(true, 1, null);
+        };
+        return backup;
+    }
 }

@@ -108,7 +108,12 @@ public partial class ComparisonCard : UserControl
             SetupValidation.Text = Str.T("Str.ComparisonSetupMissing");
             return;
         }
-        _lastSetup = new(scene, quality, (ComparisonFrameGeneration)Math.Max(0, SetupFrameGeneration.SelectedIndex));
+        if (SetupFrameGeneration.SelectedIndex < 1)
+        {
+            SetupValidation.Text = Str.T("Str.ComparisonSetupSelectFrameGeneration");
+            return;
+        }
+        _lastSetup = new(scene, quality, (ComparisonFrameGeneration)SetupFrameGeneration.SelectedIndex);
         SetupPanel.Visibility = Visibility.Collapsed;
         StatusText.Text = Str.T("Str.ComparisonReturnToGame");
         _pendingSetup?.TrySetResult(_lastSetup);
@@ -232,6 +237,8 @@ public partial class ComparisonCard : UserControl
             StageDot(stage).Background = (Brush)FindResource("DangerBrush");
         ResultPanel.Visibility = Visibility.Collapsed;
         StatusText.Text = Str.T("Str.ComparisonFailed", PrivacyScrub.Sanitize(result.Error ?? ""));
+        AppendRawCapture(result.Before, "Str.ComparisonStageBefore");
+        AppendRawCapture(result.After, "Str.ComparisonStageAfter");
         _result = result;
         var canRestore = !result.RolledBack && result.AppliedIds.Count > 0 && File.Exists(result.BackupFile);
         RollbackButton.Visibility = canRestore ? Visibility.Visible : Visibility.Collapsed;
@@ -265,10 +272,12 @@ public partial class ComparisonCard : UserControl
             _ => "Str.ComparisonAdviceInsufficient",
         });
 
-        RollbackButton.Visibility = verdict.Decision == GainDecision.Keep ? Visibility.Collapsed : Visibility.Visible;
+        RollbackButton.Visibility = verdict.Decision == GainDecision.Keep || result.RolledBack
+            ? Visibility.Collapsed : Visibility.Visible;
         RollbackButton.Content = Str.T("Str.ComparisonRollbackNow");
         RollbackButton.IsEnabled = true;
-        StatusText.Text = Str.T("Str.ComparisonDone");
+        StatusText.Text = result.Error is { } report
+            ? PrivacyScrub.Sanitize(report) : Str.T("Str.ComparisonDone");
     }
 
     private void RenderFrameEvidence(ComparisonResult result, GainVerdictResult verdict)
@@ -291,6 +300,8 @@ public partial class ComparisonCard : UserControl
                 FrameTypesText.Visibility = Visibility.Visible;
             }
         }
+        if (result.Before?.ForegroundInterrupted is not null || result.After?.ForegroundInterrupted is not null)
+            SampleNoteText.Text += " " + Str.T("Str.ComparisonForegroundSampling", CaptureOrchestrator.ForegroundPollIntervalMs);
         if (result.Before?.Conditions is { } conditions)
         {
             ConditionsNoteText.Text = Str.T("Str.ComparisonSetupSummary", conditions.Setup.Scene,
@@ -302,6 +313,12 @@ public partial class ComparisonCard : UserControl
                 }));
             ConditionsNoteText.Visibility = Visibility.Visible;
         }
+    }
+
+    private void AppendRawCapture(CaptureRun? run, string labelKey)
+    {
+        if (run is { Error: null, Frames: > 0 })
+            StatusText.Text += "\n" + Str.T("Str.ComparisonRawCapture", Str.T(labelKey), run.AvgFps, run.P1Low, run.P99Ms);
     }
 
     private static string Pair(double before, double after) =>

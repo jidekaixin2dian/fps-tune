@@ -6,8 +6,11 @@ public enum ComparisonFrameGeneration { Unknown, Off, On }
 
 public sealed record ComparisonSetup(string Scene, string Quality, ComparisonFrameGeneration FrameGeneration)
 {
-    internal bool IsComplete => !string.IsNullOrWhiteSpace(Scene) && !string.IsNullOrWhiteSpace(Quality)
+    internal bool IsComplete => IsRecorded(Scene, 160) && IsRecorded(Quality, 120)
         && FrameGeneration is ComparisonFrameGeneration.Off or ComparisonFrameGeneration.On;
+
+    private static bool IsRecorded(string? value, int maxLength) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= maxLength && !value.Any(char.IsControl);
 }
 
 public sealed record ComparisonCaptureConditions(ComparisonSetup Setup, IReadOnlyDictionary<string, string>? GameSettings)
