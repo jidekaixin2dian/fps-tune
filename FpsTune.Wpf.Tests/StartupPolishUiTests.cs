@@ -231,10 +231,27 @@ public sealed class StartupPolishUiTests
             var window = new MainWindow { Width = 1180, Height = 760 };
             app.MainWindow = window; DlssFeedbackTests.PrepareBackgroundWindow(window); window.Show();
             var dialogTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
+            var checkingRestore = false;
+            var acceptRestore = false;
+            string? restoreCaption = null;
+            string? restoreMessage = null;
             dialogTimer.Tick += (_, _) =>
             {
-                if (app.Windows.OfType<AppDialogWindow>().FirstOrDefault(dialog => dialog.IsVisible) is { } dialog)
-                    ((Button)dialog.FindName("ConfirmButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (app.Windows.OfType<AppDialogWindow>().FirstOrDefault(dialog => dialog.IsVisible) is not { } dialog) return;
+                var confirm = (Button)dialog.FindName("ConfirmButton");
+                if (checkingRestore)
+                {
+                    restoreCaption = (string)confirm.Content;
+                    restoreMessage = ((TextBlock)dialog.FindName("MessageTextBlock")).Text;
+                    if (!acceptRestore)
+                    {
+                        ((Button)dialog.FindName("CancelButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        return;
+                    }
+                    dialogTimer.Stop();
+                    ReadabilityAndFramesUiTests.Render((FrameworkElement)dialog.Content, "delta-cache-confirm-dark");
+                }
+                confirm.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             };
 
             try
@@ -274,10 +291,26 @@ public sealed class StartupPolishUiTests
                     ReadabilityAndFramesUiTests.Render(page, "delta-cache-" + theme);
                 }
 
+                Directory.CreateDirectory(pso);
+                File.WriteAllText(Path.Combine(pso, "shader"), "rebuilt");
+                rescan.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                DlssFeedbackTests.PumpUntil(() => rescan.IsEnabled);
+                Assert.True(restore.IsEnabled);
+
+                checkingRestore = true;
+                restore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(Str.T("Str.DeltaFixKeepAndRestore"), restoreCaption);
+                Assert.Contains(pso, restoreMessage);
+                Assert.Equal("rebuilt", File.ReadAllText(Path.Combine(pso, "shader")));
+
+                acceptRestore = true;
                 restore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 DlssFeedbackTests.PumpUntil(() => rescan.IsEnabled);
                 Assert.False(restore.IsEnabled);
                 Assert.Equal("shader", File.ReadAllText(Path.Combine(pso, "shader")));
+                var kept = Assert.Single(Directory.GetDirectories(Path.GetDirectoryName(pso)!, "PSOCache.preserved-*"));
+                Assert.Equal("rebuilt", File.ReadAllText(Path.Combine(kept, "shader")));
+                Assert.Contains(kept, ((TextBlock)page.FindName("ResultText")).Text);
             }
             finally
             {

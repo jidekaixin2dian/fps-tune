@@ -88,10 +88,17 @@ public partial class DeltaFixView : UserControl
         SetStep(StepPill1, StepState1, scan.GameFound);
         SetStep(StepPill2, StepState2, scan.PsoBackup is not null);
         SetStep(StepPill3, StepState3, scan.SavedBackup is not null || scan.DxBackup is not null);
-        PsoStatusText.Text = scan.PsoBackup is null ? "" : Str.T("Str.DeltaFixBackupAt", scan.PsoBackup);
-        LegacyStatusText.Text = string.Join("\n", new[] { scan.SavedBackup, scan.DxBackup }
-            .Where(path => path is not null)
-            .Select(path => Str.T("Str.DeltaFixBackupAt", path!)));
+        PsoStatusText.Text = string.Join("\n", BackupLines(scan.PsoBackup, scan.PreviousPsoBackup));
+        LegacyStatusText.Text = string.Join("\n", BackupLines(scan.SavedBackup, scan.PreviousSavedBackup)
+            .Concat(BackupLines(scan.DxBackup, null)));
+    }
+
+    private static IEnumerable<string> BackupLines(string? selected, string? previous)
+    {
+        if (selected is not null && selected != previous)
+            yield return Str.T("Str.DeltaFixBackupAt", selected);
+        if (previous is not null)
+            yield return Str.T("Str.DeltaFixPreviousBackupAt", previous);
     }
 
     private void UpdateButtons()
@@ -122,12 +129,29 @@ public partial class DeltaFixView : UserControl
     private async void LegacyFix_Click(object sender, RoutedEventArgs e)
         => await ConfirmAndRunAsync("Str.DeltaFixLegacyConfirm", "Str.DeltaFixLegacyAction", DeltaFrameFixService.FixLegacy);
 
-    private async void PsoRestore_Click(object sender, RoutedEventArgs e)
-        => await ConfirmAndRunAsync("Str.DeltaFixRestoreConfirm", "Str.DeltaFixRestoreStep",
-            gameExe => [DeltaFrameFixService.RestorePsoCache(gameExe)]);
+    private async void PsoRestore_Click(object sender, RoutedEventArgs e) => await ConfirmRestoreAsync(psoOnly: true);
 
-    private async void LegacyRestore_Click(object sender, RoutedEventArgs e)
-        => await ConfirmAndRunAsync("Str.DeltaFixLegacyRestoreConfirm", "Str.DeltaFixRestoreStep", DeltaFrameFixService.RestoreLegacy);
+    private async void LegacyRestore_Click(object sender, RoutedEventArgs e) => await ConfirmRestoreAsync(psoOnly: false);
+
+    private async Task ConfirmRestoreAsync(bool psoOnly)
+    {
+        if (_busy || _scan is not { GameFound: true, GameRunning: false } scan) return;
+        DeltaRestoreTarget?[] choices = psoOnly ? [scan.PsoRestore] : [scan.SavedRestore, scan.DxRestore];
+        var targets = choices.OfType<DeltaRestoreTarget>().ToArray();
+        if (targets.Length == 0) return;
+
+        var intro = Str.T(psoOnly ? "Str.DeltaFixRestoreConfirm" : "Str.DeltaFixLegacyRestoreConfirm", scan.GameDir);
+        var details = targets.Select(target => Str.T(
+            target.HasCurrent ? "Str.DeltaFixRestoreWillKeep" : "Str.DeltaFixRestoreWillMove", target.Backup, target.Directory));
+        var button = Str.T(targets.Any(target => target.HasCurrent) ? "Str.DeltaFixKeepAndRestore" : "Str.DeltaFixRestoreStep");
+        if (!DialogService.Confirm(Str.T("Str.DeltaFixTitle"), intro + "\n\n" + string.Join("\n\n", details), confirmText: button)
+            || !ReferenceEquals(scan, _scan)) return;
+
+        if (psoOnly)
+            await RunAsync(gameExe => [DeltaFrameFixService.RestorePsoCache(gameExe, scan.PsoRestore!)]);
+        else
+            await RunAsync(gameExe => DeltaFrameFixService.RestoreLegacy(gameExe, scan.SavedRestore, scan.DxRestore));
+    }
 
     private async Task ConfirmAndRunAsync(string promptKey, string buttonKey, Func<string?, IReadOnlyList<DeltaFixStep>> change)
     {
