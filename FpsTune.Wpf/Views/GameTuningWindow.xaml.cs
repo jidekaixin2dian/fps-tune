@@ -30,6 +30,7 @@ public partial class GameTuningWindow : Window
         SceneText.Text = Str.T("Str.TuningSceneHint", GameTuning.Scene(gamePath));
         Cs2Tab.Visibility = GameTuning.SupportsConsoleCommands(_game) ? Visibility.Visible : Visibility.Collapsed;
         DeltaDlssCard.Visibility = _game == CompetitiveGame.DeltaForce ? Visibility.Visible : Visibility.Collapsed;
+        FrameFixTab.Visibility = DeltaPreparation.IsGameExecutable(gamePath) ? Visibility.Visible : Visibility.Collapsed;
         ShowSection(); UpdateCommand();
         Loaded += async (_, _) => { await DiscoverAsync(); };
         Closed += (_, _) => { _closed = true; ++_configGeneration; };
@@ -145,7 +146,7 @@ public partial class GameTuningWindow : Window
         if (Owner is MainWindow main)
         {
             Close();
-            main.OpenDeltaFixFromHome();
+            main.OpenDeltaFix(_gamePath);
             return;
         }
         // 没有主窗口（例如测试宿主）时退回页面路由不可用：直接提示，不再造一个重复的弹窗。

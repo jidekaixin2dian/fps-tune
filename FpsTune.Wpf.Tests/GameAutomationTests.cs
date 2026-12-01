@@ -489,29 +489,40 @@ public sealed class GameAutomationTests : IDisposable
         }
     }
 
-    [Fact]
-    public async Task Delta_frame_fix_renames_pso_and_saved_as_reversible_backups()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Delta_frame_fix_renames_pso_and_saved_as_reversible_backups(bool modernLayout)
     {
         var root = Path.Combine(Path.GetTempPath(), "fps-tune-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root, "Saved", "PSOCache"));
         Directory.CreateDirectory(Path.Combine(root, "Saved", "Settings"));
         File.WriteAllText(Path.Combine(root, "Saved", "Settings", "user.cfg"), "graphics");
-        File.WriteAllText(Path.Combine(root, "DeltaForceClient-Win64-Shipping.exe"), "stub");
-        var gameExe = Path.Combine(root, "DeltaForceClient-Win64-Shipping.exe");
+        File.WriteAllText(Path.Combine(root, "Saved", "PSOCache", "shader.bin"), "12345");
+        var exeDir = modernLayout ? Path.Combine(root, "Binaries", "Win64") : root;
+        Directory.CreateDirectory(exeDir);
+        var gameExe = Path.Combine(exeDir, DeltaFrameFixService.GameExecutable);
+        File.WriteAllText(gameExe, "stub");
+        var decoy = Path.Combine(exeDir, "Saved", "PSOCache");
+        if (modernLayout) Directory.CreateDirectory(decoy);
         var fakeDx = Path.Combine(root, "DxCache");
         Directory.CreateDirectory(fakeDx);
         File.WriteAllText(Path.Combine(fakeDx, "shader.bin"), "stub");
         DeltaFrameFixService.DxCacheDirOverride = fakeDx;
+        DeltaFrameFixService.GameRunningOverride = () => false;
         try
         {
             var scan = DeltaFrameFixService.Scan(gameExe);
             Assert.True(scan.GameFound);
             Assert.Equal(root, scan.GameDir);
+            Assert.Equal(5, scan.PsoCacheBytes);
+            Assert.Equal(8, scan.SavedBytes);
             var pso = DeltaFrameFixService.FixPsoCache(gameExe);
             Assert.True(pso.Succeeded);
             Assert.False(Directory.Exists(Path.Combine(root, "Saved", "PSOCache")));
             var renamed = Directory.GetDirectories(Path.Combine(root, "Saved"), "PSOCache.bak-*");
             Assert.Single(renamed);
+            if (modernLayout) Assert.True(Directory.Exists(decoy));
             // 7.31：Saved 改名 + DXCache（无目录则跳过）
             var steps = DeltaFrameFixService.FixLegacy(gameExe);
             Assert.All(steps, s => Assert.True(s.Succeeded, s.Detail));
@@ -526,9 +537,9 @@ public sealed class GameAutomationTests : IDisposable
         finally
         {
             DeltaFrameFixService.DxCacheDirOverride = null;
+            DeltaFrameFixService.GameRunningOverride = null;
             try { Directory.Delete(root, recursive: true); } catch { /* 清理失败可忽略 */ }
         }
-        await Task.CompletedTask;
     }
 
     [Fact]
@@ -545,6 +556,7 @@ public sealed class GameAutomationTests : IDisposable
         Directory.CreateDirectory(fakeDx);
         File.WriteAllText(Path.Combine(fakeDx, "shader.bin"), "stub");
         DeltaFrameFixService.DxCacheDirOverride = fakeDx;
+        DeltaFrameFixService.GameRunningOverride = () => false;
         try
         {
             // 执行 → 扫描能看见备份 → 还原后目录与内容原样回来
@@ -568,13 +580,14 @@ public sealed class GameAutomationTests : IDisposable
             Assert.All(steps, s => Assert.True(s.Succeeded, s.Detail));
             Assert.True(DeltaFrameFixService.RestoreSaved(gameExe).Succeeded);
             Assert.True(File.Exists(Path.Combine(root, "Saved", "Settings", "user.cfg")));
-            Assert.True(DeltaFrameFixService.RestoreDxCache().Succeeded);
+            Assert.True(DeltaFrameFixService.RestoreDxCache(gameExe).Succeeded);
             Assert.True(Directory.Exists(fakeDx));
-            Assert.False(DeltaFrameFixService.RestoreDxCache().Succeeded);
+            Assert.False(DeltaFrameFixService.RestoreDxCache(gameExe).Succeeded);
         }
         finally
         {
             DeltaFrameFixService.DxCacheDirOverride = null;
+            DeltaFrameFixService.GameRunningOverride = null;
             try { Directory.Delete(root, recursive: true); } catch { /* 清理失败可忽略 */ }
         }
     }

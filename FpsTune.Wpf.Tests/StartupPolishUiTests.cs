@@ -138,6 +138,7 @@ public sealed class StartupPolishUiTests
                 var page = ((ContentControl)window.FindName("PageHost")).Content;
                 Assert.IsType<DeltaFixView>(page);
                 Assert.NotNull(((FrameworkElement)page).FindName("PsoFixButton"));
+                DlssFeedbackTests.PumpUntil(() => ((Button)((FrameworkElement)page).FindName("RescanButton")).IsEnabled);
             }
             finally { window.Close(); }
         });
@@ -207,29 +208,84 @@ public sealed class StartupPolishUiTests
     public void Frame_fix_page_is_a_three_step_wizard_with_per_step_revert()
     {
         if (!IsChild()) { DlssFeedbackTests.RunIsolated(testType: typeof(StartupPolishUiTests)); return; }
-        RunUi((app, _) =>
+        RunUi((app, root) =>
         {
+            var selected = Path.Combine(root, "SelectedDelta");
+            var exeDir = Path.Combine(selected, "Binaries", "Win64");
+            Directory.CreateDirectory(exeDir);
+            var exe = Path.Combine(exeDir, DeltaFrameFixService.GameExecutable);
+            File.WriteAllText(exe, "fixture");
+            var pso = Path.Combine(selected, "Saved", "PSOCache");
+            Directory.CreateDirectory(pso);
+            File.WriteAllText(Path.Combine(pso, "shader"), "shader");
+            var active = AppState.GamePath;
+            var running = 1;
+            var checks = 0;
+            DeltaFrameFixService.DxCacheDirOverride = Path.Combine(root, "FakeDxCache");
+            DeltaFrameFixService.GameRunningOverride = () =>
+            {
+                Interlocked.Increment(ref checks);
+                return Volatile.Read(ref running) != 0;
+            };
+
             var window = new MainWindow { Width = 1180, Height = 760 };
             app.MainWindow = window; DlssFeedbackTests.PrepareBackgroundWindow(window); window.Show();
+            var dialogTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
+            dialogTimer.Tick += (_, _) =>
+            {
+                if (app.Windows.OfType<AppDialogWindow>().FirstOrDefault(dialog => dialog.IsVisible) is { } dialog)
+                    ((Button)dialog.FindName("ConfirmButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            };
+
             try
             {
-                window.NavigateTo("deltafix"); window.UpdateLayout();
+                window.OpenDeltaFix(exe);
+                window.UpdateLayout();
                 var page = (DeltaFixView)((ContentControl)window.FindName("PageHost")).Content;
-                // 页面在 Loaded 时才扫描（同真实进入页面的时序），先等这一步落地再断言状态。
-                DlssFeedbackTests.PumpUntil(() => ((TextBlock)page.FindName("ScanText")).Text.Length > 0);
-                foreach (var name in new[] { "StepPill1", "StepPill2", "StepPill3", "StepState1", "StepState2", "StepState3",
-                             "PsoFixButton", "PsoRestoreButton", "LegacyFixButton", "LegacyRestoreButton", "RescanButton" })
-                    Assert.NotNull(page.FindName(name));
-                // 还原按钮的可用性跟着真实扫描结果走（有备份才能还原），不能自说自话。
-                var scan = DeltaFrameFixService.Scan();
-                Assert.Equal(scan.PsoBackup is not null, ((Button)page.FindName("PsoRestoreButton")).IsEnabled);
-                Assert.Equal(scan.SavedBackup is not null || scan.DxBackup is not null,
-                    ((Button)page.FindName("LegacyRestoreButton")).IsEnabled);
-                Assert.Equal(scan.GameFound, ((Button)page.FindName("PsoFixButton")).IsEnabled);
-                var stepOne = (TextBlock)page.FindName("StepState1");
-                Assert.Equal(Str.T(scan.GameFound ? "Str.DeltaFixStateDone" : "Str.DeltaFixStatePending"), stepOne.Text);
+                var rescan = (Button)page.FindName("RescanButton");
+                var fix = (Button)page.FindName("PsoFixButton");
+                var restore = (Button)page.FindName("PsoRestoreButton");
+                var scanText = (TextBlock)page.FindName("ScanText");
+
+                DlssFeedbackTests.PumpUntil(() => rescan.IsEnabled);
+                Assert.Equal(1, Volatile.Read(ref checks));
+                Assert.Equal(active, AppState.GamePath);
+                Assert.Contains(selected, scanText.Text);
+                Assert.Contains(Str.T("Str.DeltaFixCloseGame"), scanText.Text);
+                Assert.False(fix.IsEnabled);
+                Assert.False(restore.IsEnabled);
+
+                Volatile.Write(ref running, 0);
+                rescan.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                DlssFeedbackTests.PumpUntil(() => rescan.IsEnabled);
+                Assert.Equal(2, Volatile.Read(ref checks));
+                Assert.True(fix.IsEnabled);
+                Assert.False(restore.IsEnabled);
+                Assert.Equal(Str.T("Str.DeltaFixStateDone"), ((TextBlock)page.FindName("StepState1")).Text);
+                Assert.False(((Button)page.FindName("LegacyRestoreButton")).IsEnabled);
+
+                dialogTimer.Start();
+                fix.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                DlssFeedbackTests.PumpUntil(() => restore.IsEnabled);
+                Assert.False(Directory.Exists(pso));
+                foreach (var theme in new[] { "light", "dark" })
+                {
+                    ThemeManager.SetMode(theme);
+                    ReadabilityAndFramesUiTests.Render(page, "delta-cache-" + theme);
+                }
+
+                restore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                DlssFeedbackTests.PumpUntil(() => rescan.IsEnabled);
+                Assert.False(restore.IsEnabled);
+                Assert.Equal("shader", File.ReadAllText(Path.Combine(pso, "shader")));
             }
-            finally { window.Close(); }
+            finally
+            {
+                dialogTimer.Stop();
+                window.Close();
+                DeltaFrameFixService.DxCacheDirOverride = null;
+                DeltaFrameFixService.GameRunningOverride = null;
+            }
         });
     }
 

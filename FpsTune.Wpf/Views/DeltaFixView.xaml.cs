@@ -4,50 +4,106 @@ using FpsTune.Wpf.Services;
 
 namespace FpsTune.Wpf.Views;
 
-/// <summary>三角洲掉帧修复：独立页面的三步向导（扫描 → PSO → Saved），每步可单独执行、单独还原。</summary>
 public partial class DeltaFixView : UserControl
 {
+    private string? _gameExe;
+    private DeltaFrameScan? _scan;
     private bool _busy;
+    private bool _scanQueued;
 
     public DeltaFixView()
     {
         InitializeComponent();
-        Loaded += (_, _) => Refresh();
+        UpdateButtons();
     }
 
-    /// <summary>回到本页时重新扫描一次（PSO/Saved 缓存可能已被游戏重建）。</summary>
-    internal void Reload() => Refresh();
-
-    private void Refresh()
+    internal void Reload(string? gameExe)
     {
+        var changed = !string.Equals(_gameExe, gameExe, StringComparison.OrdinalIgnoreCase);
+        _gameExe = gameExe;
+        if (changed)
+        {
+            _scan = null;
+            ResultText.Text = "";
+            ScanText.Text = Str.T("Str.DeltaFixScanning");
+            PsoStatusText.Text = LegacyStatusText.Text = "";
+            SetStep(StepPill1, StepState1, false);
+            SetStep(StepPill2, StepState2, false);
+            SetStep(StepPill3, StepState3, false);
+        }
+        if (_busy) _scanQueued |= changed;
+        else _ = RunAsync();
+    }
+
+    private async Task RunAsync(Func<string?, IReadOnlyList<DeltaFixStep>>? change = null)
+    {
+        if (_busy) return;
+        _busy = true;
+        UpdateButtons();
         try
         {
-            var scan = DeltaFrameFixService.Scan();
-            ScanText.Text = scan.Error is { } error ? error : Str.T("Str.DeltaFixScan",
-                scan.GameDir ?? "—",
-                FormatMiB(scan.PsoCacheBytes), FormatMiB(scan.SavedBytes), FormatMiB(scan.DxCacheBytes));
-            UpdateWizard(scan);
+            do
+            {
+                _scanQueued = false;
+                var gameExe = _gameExe;
+                if (change is null) ScanText.Text = Str.T("Str.DeltaFixScanning");
+                try
+                {
+                    var (steps, scan) = await Task.Run(() =>
+                    {
+                        var results = change?.Invoke(gameExe);
+                        return (results, DeltaFrameFixService.Scan(gameExe));
+                    });
+                    if (!_scanQueued)
+                    {
+                        if (steps is not null) ResultText.Text = Format(steps);
+                        ShowScan(scan);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    if (!_scanQueued)
+                    {
+                        ShowScan(new(false, null, 0, 0, 0, null, null, PrivacyScrub.Sanitize(ex.Message)));
+                    }
+                }
+                change = null;
+            } while (_scanQueued);
         }
-        catch (Exception ex) { ScanText.Text = PrivacyScrub.Sanitize(ex.Message); }
+        finally
+        {
+            _busy = false;
+            UpdateButtons();
+        }
     }
 
-    /// <summary>步骤条与两个按钮的可用性全部由扫描结果决定，执行/还原完立刻按新状态重画。</summary>
-    private void UpdateWizard(DeltaFrameScan scan)
+    private void ShowScan(DeltaFrameScan scan)
     {
+        _scan = scan;
+        ScanText.Text = scan.Error ?? Str.T("Str.DeltaFixScan",
+            scan.GameDir ?? "—",
+            FormatMiB(scan.PsoCacheBytes), FormatMiB(scan.SavedBytes), FormatMiB(scan.DxCacheBytes));
+        if (scan.GameRunning) ScanText.Text += "\n" + Str.T("Str.DeltaFixCloseGame");
+        if (scan.DxError is { } error) ScanText.Text += "\n" + Str.T("Str.DeltaFixDxUnavailable", error);
         SetStep(StepPill1, StepState1, scan.GameFound);
         SetStep(StepPill2, StepState2, scan.PsoBackup is not null);
         SetStep(StepPill3, StepState3, scan.SavedBackup is not null || scan.DxBackup is not null);
-        PsoFixButton.IsEnabled = scan.GameFound && !_busy;
-        LegacyFixButton.IsEnabled = scan.GameFound && !_busy;
-        PsoRestoreButton.IsEnabled = scan.PsoBackup is not null && !_busy;
-        LegacyRestoreButton.IsEnabled = (scan.SavedBackup is not null || scan.DxBackup is not null) && !_busy;
         PsoStatusText.Text = scan.PsoBackup is null ? "" : Str.T("Str.DeltaFixBackupAt", scan.PsoBackup);
         LegacyStatusText.Text = string.Join("\n", new[] { scan.SavedBackup, scan.DxBackup }
             .Where(path => path is not null)
             .Select(path => Str.T("Str.DeltaFixBackupAt", path!)));
     }
 
-    /// <summary>已完成 = 该步的备份目录已在（说明这步做过），边框转成强调色。</summary>
+    private void UpdateButtons()
+    {
+        var ready = !_busy && _scan is { GameFound: true, GameRunning: false };
+        RescanButton.IsEnabled = !_busy;
+        PsoFixButton.IsEnabled = ready;
+        LegacyFixButton.IsEnabled = ready && _scan!.DxError is null;
+        PsoRestoreButton.IsEnabled = ready && _scan!.PsoBackup is not null;
+        LegacyRestoreButton.IsEnabled = ready && (_scan!.SavedBackup is not null || _scan.DxBackup is not null);
+    }
+
     private static void SetStep(Border pill, TextBlock state, bool done)
     {
         pill.SetResourceReference(Control.BorderBrushProperty, done ? "AccentBrush" : "BorderBrush");
@@ -57,65 +113,28 @@ public partial class DeltaFixView : UserControl
 
     private static string FormatMiB(long bytes) => $"{bytes / (1024d * 1024):F1} MiB";
 
-    private async void Rescan_Click(object sender, RoutedEventArgs e)
-    {
-        RescanButton.IsEnabled = false;
-        try { await Task.Run(() => DeltaFrameFixService.Scan()); Refresh(); }
-        finally { RescanButton.IsEnabled = true; }
-    }
+    private async void Rescan_Click(object sender, RoutedEventArgs e) => await RunAsync();
 
     private async void PsoFix_Click(object sender, RoutedEventArgs e)
-    {
-        if (!DialogService.Confirm(Str.T("Str.DeltaFixTitle"), Str.T("Str.DeltaFixPsoConfirm"), confirmText: Str.T("Str.DeltaFixPsoAction"))) return;
-        _busy = true; PsoFixButton.IsEnabled = false;
-        try
-        {
-            var step = await Task.Run(() => DeltaFrameFixService.FixPsoCache(null));
-            ResultText.Text = Str.T("Str.DeltaFixStepResult", step.Name, Str.T(step.Succeeded ? "Str.PrepareStepDone" : "Str.PrepareStepAttention"), step.Detail);
-            Refresh();
-        }
-        catch (Exception ex) { ResultText.Text = PrivacyScrub.Sanitize(ex.Message); }
-        finally { _busy = false; PsoFixButton.IsEnabled = true; }
-    }
+        => await ConfirmAndRunAsync("Str.DeltaFixPsoConfirm", "Str.DeltaFixPsoAction",
+            gameExe => [DeltaFrameFixService.FixPsoCache(gameExe)]);
 
     private async void LegacyFix_Click(object sender, RoutedEventArgs e)
-    {
-        if (!DialogService.Confirm(Str.T("Str.DeltaFixTitle"), Str.T("Str.DeltaFixLegacyConfirm"), confirmText: Str.T("Str.DeltaFixLegacyAction"))) return;
-        _busy = true; LegacyFixButton.IsEnabled = false;
-        try
-        {
-            var steps = await Task.Run(() => DeltaFrameFixService.FixLegacy(null));
-            ResultText.Text = Format(steps);
-            Refresh();
-        }
-        catch (Exception ex) { ResultText.Text = PrivacyScrub.Sanitize(ex.Message); }
-        finally { _busy = false; LegacyFixButton.IsEnabled = true; }
-    }
+        => await ConfirmAndRunAsync("Str.DeltaFixLegacyConfirm", "Str.DeltaFixLegacyAction", DeltaFrameFixService.FixLegacy);
 
     private async void PsoRestore_Click(object sender, RoutedEventArgs e)
-    {
-        if (!DialogService.Confirm(Str.T("Str.DeltaFixTitle"), Str.T("Str.DeltaFixRestoreConfirm"), confirmText: Str.T("Str.DeltaFixRestoreStep"))) return;
-        _busy = true; PsoRestoreButton.IsEnabled = false;
-        try
-        {
-            var step = await Task.Run(() => DeltaFrameFixService.RestorePsoCache(null));
-            ResultText.Text = Format([step]);
-        }
-        catch (Exception ex) { ResultText.Text = PrivacyScrub.Sanitize(ex.Message); }
-        finally { _busy = false; Refresh(); }
-    }
+        => await ConfirmAndRunAsync("Str.DeltaFixRestoreConfirm", "Str.DeltaFixRestoreStep",
+            gameExe => [DeltaFrameFixService.RestorePsoCache(gameExe)]);
 
     private async void LegacyRestore_Click(object sender, RoutedEventArgs e)
+        => await ConfirmAndRunAsync("Str.DeltaFixLegacyRestoreConfirm", "Str.DeltaFixRestoreStep", DeltaFrameFixService.RestoreLegacy);
+
+    private async Task ConfirmAndRunAsync(string promptKey, string buttonKey, Func<string?, IReadOnlyList<DeltaFixStep>> change)
     {
-        if (!DialogService.Confirm(Str.T("Str.DeltaFixTitle"), Str.T("Str.DeltaFixRestoreConfirm"), confirmText: Str.T("Str.DeltaFixRestoreStep"))) return;
-        _busy = true; LegacyRestoreButton.IsEnabled = false;
-        try
-        {
-            var steps = await Task.Run(() => new[] { DeltaFrameFixService.RestoreSaved(null), DeltaFrameFixService.RestoreDxCache() });
-            ResultText.Text = Format(steps);
-        }
-        catch (Exception ex) { ResultText.Text = PrivacyScrub.Sanitize(ex.Message); }
-        finally { _busy = false; Refresh(); }
+        if (_busy || _scan is not { GameFound: true, GameRunning: false } scan) return;
+        if (DialogService.Confirm(Str.T("Str.DeltaFixTitle"), Str.T(promptKey, scan.GameDir), confirmText: Str.T(buttonKey))
+            && ReferenceEquals(scan, _scan))
+            await RunAsync(change);
     }
 
     private static string Format(IEnumerable<DeltaFixStep> steps)

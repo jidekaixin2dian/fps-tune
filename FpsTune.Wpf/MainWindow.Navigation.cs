@@ -64,6 +64,11 @@ public partial class MainWindow
 
     public void NavigateTo(string key)
     {
+        if (key == "deltafix")
+        {
+            OpenDeltaFix(AppState.GamePath);
+            return;
+        }
         if (_navButtons is not null && _navButtons.TryGetValue(key, out var button))
         {
             button.IsChecked = true;      // 选中态驱动 Nav_Checked → SwitchPage
@@ -217,7 +222,14 @@ public partial class MainWindow
         session.OpenAutomationOptions(targetPath);
     }
 
-    internal void OpenDeltaFixFromHome() => NavigateTo("deltafix");
+    internal void OpenDeltaFixFromHome() => OpenDeltaFix(AppState.GamePath);
+
+    internal void OpenDeltaFix(string? gameExe)
+    {
+        var page = (DeltaFixView)GetPage("deltafix");
+        SwitchPage(page);
+        page.Reload(gameExe);
+    }
 
     /// <summary>
     /// 控制台概览首次「基础建议」（P3-9）：先到检测页做一次只读体检建立信任与基线，

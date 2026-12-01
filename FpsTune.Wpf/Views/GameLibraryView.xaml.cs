@@ -185,7 +185,13 @@ public partial class GameLibraryView : UserControl
     }
     private void Select_Click(object sender, RoutedEventArgs e) { if (SelectTarget()) RefreshLibrary(); }
     private void Route_Click(object sender, RoutedEventArgs e)
-    { if (SelectTarget() && sender is Button { Tag: string route } && Window.GetWindow(this) is MainWindow main) main.NavigateTo(route); }
+    {
+        if (sender is not Button { Tag: string route } || Window.GetWindow(this) is not MainWindow main) return;
+        var selectedPath = (GameList.SelectedItem as GameRow)?.Profile.ExePath;
+        if (!SelectTarget()) return;
+        if (route == "deltafix") main.OpenDeltaFix(selectedPath);
+        else main.NavigateTo(route);
+    }
     private void AutoRecord_Click(object sender, RoutedEventArgs e)
     { if (!_loading && GameList.SelectedItem is GameRow row && Window.GetWindow(this) is MainWindow main) main.OpenRecordingOptions(row.Profile.ExePath); }
     private void Tuning_Click(object sender, RoutedEventArgs e)
