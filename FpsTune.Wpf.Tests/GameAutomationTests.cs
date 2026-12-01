@@ -39,6 +39,80 @@ public sealed class GameAutomationTests : IDisposable
         => new(device, 1u, 0, 0u, "sub", true, FriendlyName: "主显示器");
 
     [Fact]
+    public void Automation_disarms_its_timer_and_skips_discovery_when_disabled_then_resumes_on_setting_change()
+    {
+        var settings = SettingsService.Current;
+        var old = (settings.AutoPreparationEnabled, settings.AutoRefreshBoostEnabled, settings.AutoAffinityIsolateEnabled);
+        (settings.AutoPreparationEnabled, settings.AutoRefreshBoostEnabled, settings.AutoAffinityIsolateEnabled) = (false, false, false);
+        try
+        {
+            var calls = 0;
+            using var service = new GameSessionAutomationService
+            {
+                GamesProvider = () => { calls++; return []; },
+            };
+            service.Start();
+            service.Poll();
+            Assert.False(service.IsPollingScheduled);
+            Assert.Equal(0, calls);
+            settings.AutoPreparationEnabled = true;
+            service.ApplySettings();
+            Assert.True(service.IsPollingScheduled);
+            Assert.True(calls > 0);
+            settings.AutoPreparationEnabled = false;
+            service.ApplySettings();
+            Assert.False(service.IsPollingScheduled);
+            var afterDisable = calls;
+            service.Poll();
+            Assert.Equal(afterDisable, calls);
+        }
+        finally { (settings.AutoPreparationEnabled, settings.AutoRefreshBoostEnabled, settings.AutoAffinityIsolateEnabled) = old; }
+    }
+
+    [Fact]
+    public void Automation_retries_pending_restore_after_all_switches_are_off_without_scanning_processes()
+    {
+        var settings = SettingsService.Current;
+        var old = (settings.AutoPreparationEnabled, settings.AutoRefreshBoostEnabled, settings.AutoAffinityIsolateEnabled);
+        var oldBackoff = GameSessionAutomationService.RefreshRetryBackoff;
+        (settings.AutoPreparationEnabled, settings.AutoRefreshBoostEnabled, settings.AutoAffinityIsolateEnabled) = (false, true, false);
+        GameSessionAutomationService.RefreshRetryBackoff = TimeSpan.Zero;
+        try
+        {
+            var display = Display();
+            var fake = new FlakyModeApi();
+            var discoveries = 0;
+            var running = false;
+            using var service = new GameSessionAutomationService
+            {
+                GamesProvider = () => { discoveries++; return [Game()]; },
+                Probe = _ => new(running ? new GameProcessRun(100, 1) : null),
+                ModeApi = fake,
+                DisplaysProvider = () => [display],
+            };
+            service.Poll();
+            running = true;
+            service.Poll();
+            Assert.Equal(165, fake.Hz(display.GdiDeviceName));
+
+            var beforeDisable = discoveries;
+            fake.FailDevice = display.GdiDeviceName;
+            settings.AutoRefreshBoostEnabled = false;
+            service.ApplySettings();
+            Assert.Equal(165, fake.Hz(display.GdiDeviceName));
+            fake.FailDevice = null;
+            service.Poll();
+            Assert.Equal(60, fake.Hz(display.GdiDeviceName));
+            Assert.Equal(beforeDisable, discoveries);
+        }
+        finally
+        {
+            GameSessionAutomationService.RefreshRetryBackoff = oldBackoff;
+            (settings.AutoPreparationEnabled, settings.AutoRefreshBoostEnabled, settings.AutoAffinityIsolateEnabled) = old;
+        }
+    }
+
+    [Fact]
     public void Automation_runs_preparation_on_launch_edge_once_per_launch()
     {
         var settings = SettingsService.Current;
@@ -56,7 +130,12 @@ public sealed class GameAutomationTests : IDisposable
                 GamesProvider = () => [game],
                 Probe = _ => new GameProcessObservation(running ? new GameProcessRun(100, 1) : null),
                 PreparationResolver = _ => new GamePreparationOptions { Configured = true, CleanMemory = false, ApplyIcc = true, IccPreset = IccFilterPreset.Warm, DisplayIdentity = "DISPLAY1" },
-                PreparationRunner = (options, exe) => { runs.Add(exe); return Task.FromResult<IReadOnlyList<PreparationStep>>([new("s", true, "ok")]); },
+                PreparationRunner = (options, exe, gameAlreadyStarted) =>
+                {
+                    Assert.True(gameAlreadyStarted);
+                    runs.Add(exe);
+                    return Task.FromResult<IReadOnlyList<PreparationStep>>([new("s", true, "ok")]);
+                },
             };
             service.Poll(); // 基线：应用启动时游戏已在运行不算启动
             Assert.Empty(runs);
@@ -95,7 +174,7 @@ public sealed class GameAutomationTests : IDisposable
                 GamesProvider = () => [game],
                 Probe = _ => new GameProcessObservation(running ? new GameProcessRun(100, 1) : null),
                 PreparationResolver = _ => new GamePreparationOptions { Configured = false },
-                PreparationRunner = (options, exe) => { runs++; return Task.FromResult<IReadOnlyList<PreparationStep>>([]); },
+                PreparationRunner = (options, exe, gameAlreadyStarted) => { runs++; return Task.FromResult<IReadOnlyList<PreparationStep>>([]); },
             };
             service.Poll();
             running = true; service.Poll();

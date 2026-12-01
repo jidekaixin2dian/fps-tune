@@ -11,6 +11,7 @@ public partial class GamePreparationWindow : Window
     private sealed record IccChoice(IccFilterPreset? Preset, string Label) { public override string ToString() => Label; }
     private sealed record PlanSource(string? Path, string Name) { public override string ToString() => Name; }
     private sealed record PresetChoice(string Preset, IReadOnlyList<string> Ids) { public override string ToString() => Str.T("Str.PlanPresetChoice", PreparationPlanStore.PresetLabel(Preset), Ids.Count); }
+    private const int PressureMemoryMode = 3;
     private readonly GamePreparationOptions _original;
     private readonly string? _gamePath = AppState.GamePath;
     private string? _planError;
@@ -62,7 +63,9 @@ public partial class GamePreparationWindow : Window
 
     private void LoadOptions(GamePreparationOptions options)
     {
-        MemoryCheck.IsChecked = options.CleanMemory; MemoryMode.SelectedIndex = options.FullMemoryCleanup ? 2 : options.AllStandby ? 1 : 0;
+        MemoryCheck.IsChecked = options.CleanMemory;
+        MemoryMode.SelectedIndex = !options.Configured || options.CleanMemoryOnPressure
+            ? PressureMemoryMode : options.FullMemoryCleanup ? 2 : options.AllStandby ? 1 : 0;
         IccCheck.IsChecked = options.ApplyIcc; VibranceCheck.IsChecked = options.ApplyVibrance;
         VibranceSlider.Value = Math.Clamp(options.VibrancePercent, 0, 100);
         IccPresetBox.SelectedItem = IccPresetBox.Items.Cast<IccChoice>().FirstOrDefault(p => p.Preset == options.IccPreset);
@@ -140,8 +143,10 @@ public partial class GamePreparationWindow : Window
                 || parsed is < 20 or > 1000) { StatusText.Text = Str.T("Str.PrepareFrameLimitRange"); return; }
             frameLimit = parsed;
         }
+        var memoryMode = MemoryMode.SelectedIndex;
         var selected = new GamePreparationOptions { Configured = true, CleanMemory = MemoryCheck.IsChecked == true,
-            AllStandby = MemoryMode.SelectedIndex >= 1, FullMemoryCleanup = MemoryMode.SelectedIndex == 2, ApplyIcc = IccCheck.IsChecked == true,
+            AllStandby = memoryMode is 1 or 2, FullMemoryCleanup = memoryMode == 2,
+            CleanMemoryOnPressure = memoryMode == PressureMemoryMode, ApplyIcc = IccCheck.IsChecked == true,
             IccPreset = (IccPresetBox.SelectedItem as IccChoice)?.Preset, ApplyVibrance = VibranceCheck.IsChecked == true,
             VibrancePercent = (int)VibranceSlider.Value, DisplayIdentity = (DisplayBox.SelectedItem as DisplayChoice)?.Identity,
             ApplyOptimizations = OptimizationsCheck.IsChecked == true,

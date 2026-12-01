@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using FpsTune.Wpf.Services;
 
@@ -57,13 +58,13 @@ public partial class ConsoleView
         else if (!TryGetPreparation(out options)) return;
         if (_preparing) return;
         if (_preparation.IsBusy) { DialogService.Warning(Str.T("Str.PrepareFailed"), Str.T("Str.MemoryBusy")); return; }
-        if (_preparation.NeedsAdministrator(options))
+        var gamePath = AppState.GamePath;
+        if (!AdminHelper.IsAdministrator() && _preparation.NeedsAdministrator(options, gamePath))
         {
             if (DialogService.Confirm(Str.T("Str.PrepareAdminTitle"), Str.T("Str.PrepareAdminBody"), confirmText: Str.T("Str.RestartAsAdminShort")))
                 AdminHelper.RestartAsAdministrator();
             return;
         }
-        var gamePath = AppState.GamePath;
         var startedAt = DateTimeOffset.Now;
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var gameName = gamePath is null ? Str.T("Str.PlanSharedDefault") : GameContextService.DisplayNameFor(gamePath);
@@ -83,11 +84,16 @@ public partial class ConsoleView
             { if (_preparing && !cancellation.IsCancellationRequested) PreparationStatus.Text = MemoryCleanupSummary.Stage(p); });
             var results = await _preparation.RunAsync(options, memoryProgress: progress, cancellation: cancellation.Token, gamePath: gamePath);
             recordedSteps = results;
-            var ok = results.All(r => r.Succeeded);
-            var details = string.Join("\n\n", results.Select(r => Str.T("Str.PrepareStepResult", r.Name,
-                Str.T(r.Succeeded ? "Str.PrepareStepDone" : "Str.PrepareStepAttention"), r.Detail)));
-            PreparationStatus.Text = cancellation.IsCancellationRequested ? Str.T("Str.PrepareStopped") : Str.T(ok ? "Str.PrepareDone" : "Str.PreparePartial"); PreparationStatus.ToolTip = details;
-            PreparationStatus.Foreground = (Brush)FindResource(ok ? "OkBrush" : "WarningBrush");
+            var ok = results.All(r => r.Succeeded || r.Skipped);
+            var skipped = results.Count > 0 && results.All(r => r.Skipped);
+            var details = string.Join("\n\n", results.Select(r => Str.T("Str.PrepareStepResult", r.Name, r.Status, r.Detail)));
+            PreparationStatus.Text = cancellation.IsCancellationRequested ? Str.T("Str.PrepareStopped")
+                : skipped ? Str.T("Str.PrepareNothingToDo") : Str.T(ok ? "Str.PrepareDone" : "Str.PreparePartial");
+            if (!cancellation.IsCancellationRequested && results.Any(r => r.Skipped))
+                PreparationStatus.Text += "\n" + string.Join("\n", results.Where(r => r.Skipped).Select(r => r.Detail));
+            PreparationStatus.ToolTip = details;
+            PreparationStatus.SetResourceReference(TextBlock.ForegroundProperty,
+                skipped ? "TextSecondaryBrush" : ok ? "OkBrush" : "WarningBrush");
             if (!ok && !cancellation.IsCancellationRequested) DialogService.Warning(Str.T("Str.PreparePartial"), details + "\n\n" + Str.T("Str.PrepareRecovery"));
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { PreparationStatus.Text = Str.T("Str.PrepareStopped"); }

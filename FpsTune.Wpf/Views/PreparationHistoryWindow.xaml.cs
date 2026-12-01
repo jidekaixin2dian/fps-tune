@@ -1,7 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using FpsTune.Wpf.Services;
 
 namespace FpsTune.Wpf.Views;
@@ -40,10 +39,12 @@ public partial class PreparationHistoryWindow : Window
         if (row is null) return;
         var run = row.Run;
         GameText.Text = run.GameName; TimeText.Text = Str.T("Str.PreparationHistoryTime", row.Time, run.Seconds);
-        OutcomeText.Text = run.Outcome; OutcomeText.Foreground = (Brush)FindResource(run.Succeeded ? "OkBrush" : "WarningBrush");
+        OutcomeText.Text = run.Outcome;
+        OutcomeText.SetResourceReference(TextBlock.ForegroundProperty,
+            run.Skipped ? "TextSecondaryBrush" : run.Succeeded ? "OkBrush" : "WarningBrush");
         PlanText.Text = run.Plan; ErrorText.Text = run.Error;
         ErrorText.Visibility = string.IsNullOrEmpty(run.Error) ? Visibility.Collapsed : Visibility.Visible;
-        StepList.ItemsSource = run.Steps.Select(s => new { s.Succeeded, Title = s.Name + " · " + Str.T(s.Succeeded ? "Str.PrepareStepDone" : "Str.PrepareStepAttention"),
+        StepList.ItemsSource = run.Steps.Select(s => new { s.Succeeded, s.Skipped, Title = s.Name + " · " + s.Status,
             Detail = s.Detail + (string.IsNullOrWhiteSpace(s.Error) || s.Detail.Contains(s.Error, StringComparison.Ordinal) ? "" : "\n" + s.Error) }).ToArray();
     }
     internal bool ExportSelected(string path)

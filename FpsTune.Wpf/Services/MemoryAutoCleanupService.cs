@@ -4,6 +4,7 @@ namespace FpsTune.Wpf.Services;
 
 public sealed record MemoryAutoCleanupOptions(bool Enabled = false, int ThresholdMiB = 1024, int CooldownMinutes = 5)
 {
+    internal const ulong MinimumLowPriorityStandbyBytes = 128UL << 20;
     public MemoryAutoCleanupOptions Normalize() => this with
     { ThresholdMiB = Math.Clamp(ThresholdMiB, 256, 8192), CooldownMinutes = Math.Clamp(CooldownMinutes, 1, 60) };
 }
@@ -33,7 +34,7 @@ internal sealed class MemoryAutoCleanupService(MemoryCleanupService? memory = nu
             using var gate = SystemMutationGate.Acquire(TimeSpan.Zero);
             var snapshot = _memory.Read();
             if (snapshot.Available >= (ulong)policy.ThresholdMiB * 1024 * 1024
-                || snapshot.LowPriorityStandby is not { } cache || cache < 128UL * 1024 * 1024) return;
+                || snapshot.LowPriorityStandby is not { } cache || cache < MemoryAutoCleanupOptions.MinimumLowPriorityStandbyBytes) return;
             _lastAttempt = now; // Failed native operations also observe the cooldown.
             var result = _memory.Clean();
             LastStatus = result.After is { } after

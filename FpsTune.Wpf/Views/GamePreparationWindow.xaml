@@ -38,7 +38,12 @@
                 <TextBlock Grid.Column="2" Text="{DynamicResource Str.PrepareFrameLimitRange}" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" Margin="8,0,0,0" TextWrapping="Wrap"/>
             </Grid>
             <CheckBox x:Name="MemoryCheck" Content="{DynamicResource Str.PrepareMemoryScope}" FontSize="14"/>
-            <ComboBox x:Name="MemoryMode" Width="420" HorizontalAlignment="Left" Margin="28,8,0,16" IsEnabled="{Binding IsChecked, ElementName=MemoryCheck}" AutomationProperties.Name="{DynamicResource Str.MemoryScope}"><ComboBoxItem Content="{DynamicResource Str.MemoryLowMode}"/><ComboBoxItem Content="{DynamicResource Str.MemoryAllMode}"/><ComboBoxItem Content="{DynamicResource Str.PrepareFullMode}"/></ComboBox>
+            <ComboBox x:Name="MemoryMode" Width="420" HorizontalAlignment="Left" Margin="28,8,0,16" IsEnabled="{Binding IsChecked, ElementName=MemoryCheck}" AutomationProperties.Name="{DynamicResource Str.MemoryScope}">
+                <ComboBoxItem Content="{DynamicResource Str.MemoryLowMode}"/>
+                <ComboBoxItem Content="{DynamicResource Str.MemoryAllMode}"/>
+                <ComboBoxItem Content="{DynamicResource Str.PrepareFullMode}"/>
+                <ComboBoxItem Content="{DynamicResource Str.PreparePressureMode}" ToolTip="{DynamicResource Str.PreparePressureModeHint}"/>
+            </ComboBox>
             <CheckBox x:Name="IccCheck" Content="{DynamicResource Str.PrepareIcc}" FontSize="14"/>
             <ComboBox x:Name="IccPresetBox" Margin="28,8,0,16" IsEnabled="{Binding IsChecked, ElementName=IccCheck}" AutomationProperties.Name="{DynamicResource Str.IccPresetLabel}"/>
             <CheckBox x:Name="VibranceCheck" Content="{DynamicResource Str.PrepareVibrance}" FontSize="14"/>

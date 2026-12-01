@@ -64,6 +64,23 @@ internal sealed class MemoryCleanupService(IMemoryCleanupApi? api = null, Func<b
         if (!IsAdministrator) throw new UnauthorizedAccessException(Str.T("Str.MemoryAdmin"));
         var before = Read(); // A failed pre-read must not start a system operation.
         prepare?.Invoke();
+        return PurgeAndRead(before, allPriorities);
+    }
+
+    internal (Result? Cleanup, string? SkipReason) CleanLowPriorityIf(Func<MemorySnapshot, string?> skip)
+    {
+        using var gate = SystemMutationGate.Acquire();
+        if (IsBusy) throw new InvalidOperationException(Str.T("Str.MemoryBusy"));
+        MemorySnapshot before;
+        try { before = Read(); }
+        catch (Exception ex) { return (null, Str.T("Str.PreparePressureUnreadable", PrivacyScrub.Sanitize(ex.Message))); }
+        if (skip(before) is { } reason) return (null, reason);
+        if (!IsAdministrator) return (null, Str.T("Str.MemoryAdmin"));
+        return (PurgeAndRead(before, allPriorities: false), null);
+    }
+
+    private Result PurgeAndRead(MemorySnapshot before, bool allPriorities)
+    {
         _api.PurgeStandby(allPriorities);
         try { return new(before, Read(), null); }
         catch (Exception ex) { return new(before, null, ex.Message); } // The purge already ran; keep that distinction.

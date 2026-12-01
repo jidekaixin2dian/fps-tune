@@ -38,6 +38,7 @@ internal static class PreparationPlanStore
         { throw new InvalidDataException(Str.T("Str.PlanUnreadable"), ex); }
     }
     internal static bool Valid(GamePreparationOptions o) => o.Configured && o.HasActions
+        && (!o.CleanMemoryOnPressure || !o.FullMemoryCleanup && !o.AllStandby)
         && (o.IccPreset is null || Enum.IsDefined(o.IccPreset.Value)) && o.VibrancePercent is >= 0 and <= 100
         && (o.DisplayIdentity is null || o.DisplayIdentity.Length <= 4096 && !o.DisplayIdentity.Any(char.IsControl))
         && (!(o.ApplyIcc || o.ApplyVibrance) || !string.IsNullOrWhiteSpace(o.DisplayIdentity))
@@ -86,7 +87,8 @@ internal static class PreparationPlanStore
     internal static string DescribeActions(GamePreparationOptions o)
     {
         var actions = new List<string>();
-        if (o.CleanMemory) actions.Add(Str.T(o.FullMemoryCleanup ? "Str.MemoryFullAction" : o.AllStandby ? "Str.MemoryAllMode" : "Str.MemoryLowMode"));
+        if (o.CleanMemory) actions.Add(Str.T(o.CleanMemoryOnPressure ? "Str.PreparePressureMode" : o.FullMemoryCleanup
+            ? "Str.MemoryFullAction" : o.AllStandby ? "Str.MemoryAllMode" : "Str.MemoryLowMode"));
         if (o.ApplyOptimizations) actions.Add(Str.T("Str.PlanOptimizations", PresetLabel(o.OptimizationPreset)));
         if (o.ApplyPowerPlan) actions.Add(PowerPlanLabel());
         if (o.ApplyFrameLimit) actions.Add(Str.T("Str.PlanFrameLimit", o.FrameLimitFps ?? 0));

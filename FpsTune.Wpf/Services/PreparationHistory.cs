@@ -8,8 +8,9 @@ namespace FpsTune.Wpf.Services;
 internal sealed record PreparationRun(string Id, DateTimeOffset StartedAt, double Seconds, string? GameKey,
     string GameName, string Plan, bool Stopped, string? Error, IReadOnlyList<PreparationStep> Steps)
 {
-    [JsonIgnore] internal bool Succeeded => !Stopped && Error is null && Steps.Count > 0 && Steps.All(s => s.Succeeded);
-    [JsonIgnore] internal string Outcome => Str.T(Stopped ? "Str.PrepareStopped" : Succeeded ? "Str.PrepareDone"
+    [JsonIgnore] internal bool Succeeded => !Stopped && Error is null && Steps.Any(s => s.Succeeded) && Steps.All(s => s.Succeeded || s.Skipped);
+    [JsonIgnore] internal bool Skipped => !Stopped && Error is null && Steps.Count > 0 && Steps.All(s => s.Skipped);
+    [JsonIgnore] internal string Outcome => Str.T(Stopped ? "Str.PrepareStopped" : Skipped ? "Str.PrepareNothingToDo" : Succeeded ? "Str.PrepareDone"
         : Steps.Any(s => s.Succeeded) ? "Str.PreparePartial" : "Str.PrepareFailed");
 }
 
@@ -42,7 +43,7 @@ internal static class PreparationHistory
         && r.StartedAt != default && double.IsFinite(r.Seconds) && r.Seconds is >= 0 and <= 604800
         && (r.GameKey is null || r.GameKey.Length == 64 && r.GameKey.All(char.IsAsciiHexDigit))
         && r.GameName is { Length: <= 200 } && r.Plan is { Length: <= 4096 } && r.Error?.Length is not > 4096
-        && r.Steps is { Count: <= 3 } && r.Steps.All(s => s is not null && s.Name is { Length: <= 200 }
+        && r.Steps is { Count: <= 5 } && r.Steps.All(s => s is not null && (!s.Skipped || !s.Succeeded && s.Error is null) && s.Name is { Length: <= 200 }
             && s.Detail is { Length: <= 16000 } && s.Error?.Length is not > 4096);
 
     private static string Clean(string? value, int max)

@@ -1292,6 +1292,15 @@
     <s:String x:Key="Str.PrepareNeedsDetection">尚未完成当前游戏的检测，请先更新检测。</s:String>
     <s:String x:Key="Str.PrepareReviewBasics">查看基础建议</s:String>
     <s:String x:Key="Str.PrepareMemory">整理整机待机内存</s:String>
+    <s:String x:Key="Str.PreparePressureMode">按内存压力整理（推荐）</s:String>
+    <s:String x:Key="Str.PreparePressureModeHint">手动开局时检查可用内存，确认游戏尚未启动且低优先级待机缓存足够才整理。内存阈值沿用维护页设置。</s:String>
+    <s:String x:Key="Str.PreparePressureEnoughMemory">可用内存达到 {0} MiB，暂时无需整理。</s:String>
+    <s:String x:Key="Str.PreparePressureUnknownStandby">读不到低优先级待机缓存大小。</s:String>
+    <s:String x:Key="Str.PreparePressureSmallStandby">低优先级待机缓存不足 128 MiB。</s:String>
+    <s:String x:Key="Str.PreparePressureUnreadable">读不到内存状态（{0}）。</s:String>
+    <s:String x:Key="Str.PreparePressureNoGame">先选择游戏，再运行开局准备。</s:String>
+    <s:String x:Key="Str.PreparePressureGameRunning">游戏已启动。内存整理可在下次启动前执行。</s:String>
+    <s:String x:Key="Str.PreparePressureUnknownGameState">无法确认游戏已退出。</s:String>
     <s:String x:Key="Str.PrepareIcc">切换画面滤镜</s:String>
     <s:String x:Key="Str.PrepareVibrance">设置数字振动</s:String>
     <s:String x:Key="Str.PrepareDisplay">应用到显示器</s:String>
@@ -1313,6 +1322,8 @@
     <s:String x:Key="Str.PrepareAdminBody">准备设置已经保存。是否以管理员身份重新打开帧律？重新打开后，点击首页“开局准备”执行。</s:String>
     <s:String x:Key="Str.PrepareStepResult">{0} · {1}&#x0a;{2}</s:String>
     <s:String x:Key="Str.PrepareStepDone">完成</s:String>
+    <s:String x:Key="Str.PrepareStepSkipped">已跳过</s:String>
+    <s:String x:Key="Str.PrepareNothingToDo">本次开局准备已跳过</s:String>
     <s:String x:Key="Str.PrepareStepAttention">需处理</s:String>
     <s:String x:Key="Str.PrepareRecovery">画面参数和数字振动可在“显示与画质”中还原。</s:String>
     <s:String x:Key="Str.BasicAdviceAllReady">游戏模式、后台录制和显卡偏好的基础设置已经达标。&#x0a;&#x0a;每次开局的内存和画面设置，可到“准备设置”中配置。</s:String>
@@ -2121,7 +2132,7 @@
     <s:String x:Key="Str.FullscreenFailed">全屏方案应用失败：{0}</s:String>
     <s:String x:Key="Str.FullscreenStartupRestored">上次退出时全屏方案未还原，已自动还原</s:String>
     <s:String x:Key="Str.FullscreenStartupRestoreFailed">上次退出时全屏方案未还原，自动还原失败：{0}</s:String>
-    <s:String x:Key="Str.AutoSessionHint">开局准备使用各游戏已保存的方案，未配置或需要管理员时跳过并记录；刷新率与后台让路在游戏全部退出后自动还原；后台让路按维护页“后台应用整理”里挑选的应用清单生效。</s:String>
+    <s:String x:Key="Str.AutoSessionHint">自动准备使用各游戏已保存的方案，游戏启动后跳过内存整理。刷新率和后台让路会在游戏全部退出后还原。后台让路使用维护页“后台应用整理”的应用清单。</s:String>
     <s:String x:Key="Str.AutoSessionAuditFailed">游戏自动化状态更新失败：{0}</s:String>
     <s:String x:Key="Str.AutoSessionPrepDone">已为「{0}」自动执行开局准备（{1}/{2} 步成功）</s:String>
     <s:String x:Key="Str.AutoSessionPrepPartial">「{0}」自动开局准备部分失败（{1}/{2} 步成功）</s:String>

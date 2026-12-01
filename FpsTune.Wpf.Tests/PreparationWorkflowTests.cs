@@ -59,6 +59,63 @@ public sealed class PreparationWorkflowTests
     }
 
     [Fact]
+    public void New_plan_defaults_to_pressure_and_a_skipped_run_is_visible_in_home_and_history()
+    {
+        if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(PreparationWorkflowTests)); return; }
+        ReadabilityAndFramesUiTests.RunUi((app, _) =>
+        {
+            var game = AppState.GamePath!;
+            var dialog = new GamePreparationWindow();
+            WithDialog(dialog, () =>
+            {
+                Assert.Equal(3, ((ComboBox)dialog.FindName("MemoryMode")).SelectedIndex);
+                Click(dialog, "SaveButton");
+            });
+            Assert.True(PreparationPlanStore.Resolve(game).Options.CleanMemoryOnPressure);
+            var memory = new MemoryCleanupTests.FakeMemory();
+            var page = new ConsoleView(new GamePreparationService(new(memory, () => false, () => false)));
+            var host = new Window { Width = 1000, Height = 720, Content = page };
+            app.MainWindow = host;
+            DlssFeedbackTests.PrepareBackgroundWindow(host); host.Show();
+            try
+            {
+                Click(page, "StartPreparationButton");
+                DlssFeedbackTests.PumpUntil(() => File.Exists(PreparationHistory.FilePath));
+                Assert.Contains(Str.T("Str.PrepareNothingToDo"), ((TextBlock)page.FindName("PreparationStatus")).Text);
+                var run = Assert.Single(PreparationHistory.Read());
+                Assert.True(run.Skipped);
+                Assert.False(run.Succeeded);
+                Assert.True(Assert.Single(run.Steps).Skipped);
+                Assert.Equal(0, memory.Purges);
+
+                var mixed = Example(game, 1) with
+                {
+                    Steps = [new("a", true, "done"), new("b", true, "done"), new("c", true, "done"), new("d", true, "done"), run.Steps[0]],
+                };
+                PreparationHistory.Append(mixed);
+                Assert.True(PreparationHistory.Read()[0].Succeeded);
+                var history = new PreparationHistoryWindow(game) { Owner = host };
+                DlssFeedbackTests.PrepareBackgroundWindow(history);
+                history.Show();
+                try
+                {
+                    var runs = (ListBox)history.FindName("RunList");
+                    runs.SelectedIndex = 1;
+                    Assert.Equal(Str.T("Str.PrepareNothingToDo"), ((TextBlock)history.FindName("OutcomeText")).Text);
+                    foreach (var theme in new[] { "light", "dark" })
+                    {
+                        ThemeManager.SetMode(theme);
+                        Render(history, "history-pressure-skip-" + theme);
+                        Assert.Same(history.FindResource("TextSecondaryBrush"), ((TextBlock)history.FindName("OutcomeText")).Foreground);
+                    }
+                }
+                finally { history.Close(); }
+            }
+            finally { host.Close(); }
+        });
+    }
+
+    [Fact]
     public void Copy_plan_previews_without_writes_preserves_target_display_and_refuses_changed_target_or_invalid_source()
     {
         if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(PreparationWorkflowTests)); return; }

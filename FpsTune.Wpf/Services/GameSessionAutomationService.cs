@@ -24,6 +24,7 @@ internal sealed class GameSessionAutomationService : IDisposable
     private string _signature = "";
     private bool _refreshEngaged;
     private bool _affinityEngaged;
+    private bool _started;
     private DateTime _nextRefreshRetryAt;
     private int _polling;
     private int _disposed;
@@ -34,11 +35,12 @@ internal sealed class GameSessionAutomationService : IDisposable
     internal IDisplayModeApi? ModeApi { get; set; }
     internal Func<IReadOnlyList<IccDisplayInfo>>? DisplaysProvider { get; set; }
     internal Func<StateStore.GameProfile, GamePreparationOptions>? PreparationResolver { get; set; }
-    internal Func<GamePreparationOptions, string, Task<IReadOnlyList<PreparationStep>>>? PreparationRunner { get; set; }
+    internal Func<GamePreparationOptions, string, bool, Task<IReadOnlyList<PreparationStep>>>? PreparationRunner { get; set; }
     internal Func<ushort[]>? EfficiencyClassesProvider { get; set; }
     internal Func<string, IReadOnlyList<int>>? PidsByPathOverride { get; set; }
     /// <summary>进程启动时间读取（PID 复用身份核对）；测试注入。返回 null = 进程已不在。</summary>
     internal Func<int, DateTime?>? ProcessStartedAtOverride { get; set; }
+    internal bool IsPollingScheduled { get; private set; }
 
     public GameSessionAutomationService()
         => _timer = new Timer(TimerTick, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
@@ -48,7 +50,8 @@ internal sealed class GameSessionAutomationService : IDisposable
         lock (_gate)
         {
             if (_disposed != 0) return;
-            _timer.Change(TimeSpan.Zero, PollInterval);
+            _started = true;
+            UpdatePollingSchedule(immediately: true);
         }
     }
 
@@ -59,11 +62,24 @@ internal sealed class GameSessionAutomationService : IDisposable
         {
             _observed.Clear();
             _signature = "";
+            UpdatePollingSchedule();
         }
         Poll();
     }
 
     private void TimerTick(object? state) => Poll();
+
+    private void UpdatePollingSchedule(bool immediately = false)
+    {
+        if (!_started || _disposed != 0) return;
+        var settings = SettingsService.Current;
+        var needed = settings.AutoPreparationEnabled || settings.AutoRefreshBoostEnabled || settings.AutoAffinityIsolateEnabled
+            || _refreshEngaged || _affinityEngaged;
+        if (needed == IsPollingScheduled) return;
+        var period = needed ? PollInterval : Timeout.InfiniteTimeSpan;
+        _timer.Change(needed && immediately ? TimeSpan.Zero : period, period);
+        IsPollingScheduled = needed;
+    }
 
     internal void Poll()
     {
@@ -75,10 +91,21 @@ internal sealed class GameSessionAutomationService : IDisposable
             var prepEnabled = settings.AutoPreparationEnabled;
             var refreshEnabled = settings.AutoRefreshBoostEnabled;
             var affinityEnabled = settings.AutoAffinityIsolateEnabled;
+            if (!prepEnabled && !refreshEnabled && !affinityEnabled)
+            {
+                lock (_gate)
+                {
+                    _observed.Clear();
+                    _signature = "";
+                }
+                if (_refreshEngaged && DateTime.UtcNow >= _nextRefreshRetryAt)
+                    DisengageRefresh(Str.T("Str.AutoSessionRefreshReasonToggle"));
+                if (_affinityEngaged)
+                    DisengageAffinity(Str.T("Str.AutoSessionRefreshReasonToggle"));
+                return;
+            }
             var games = GamesProvider?.Invoke() ?? GameLibraryService.Read();
             var signature = $"{prepEnabled}|{refreshEnabled}|{affinityEnabled}|{string.Join("|", games.Select(g => g.ExePath.ToUpperInvariant()))}";
-            var configChanged = !string.Equals(_signature, signature, StringComparison.Ordinal);
-            _signature = signature;
 
             var observations = new Dictionary<string, GameProcessObservation>(StringComparer.OrdinalIgnoreCase);
             foreach (var game in games)
@@ -90,6 +117,8 @@ internal sealed class GameSessionAutomationService : IDisposable
             var restoreAffinityOnDisable = false;
             lock (_gate)
             {
+                var configChanged = !string.Equals(_signature, signature, StringComparison.Ordinal);
+                _signature = signature;
                 foreach (var (path, observation) in observations)
                 {
                     if (!observation.Reliable) continue; // 探测不可靠不是边沿
@@ -130,8 +159,8 @@ internal sealed class GameSessionAutomationService : IDisposable
 
             // 全部游戏退出后还原刷新率（含开关关闭或游戏库清空的场景）；部分失败按退避重试。
             var anyRunning = observations.Any(o => o.Value.Run is not null);
-            if (!anyRunning && DateTime.UtcNow >= _nextRefreshRetryAt)
-                DisengageRefresh(Str.T("Str.AutoSessionRefreshReasonAllGames"));
+            if (_refreshEngaged && !restoreOnDisable && (!refreshEnabled || !anyRunning) && DateTime.UtcNow >= _nextRefreshRetryAt)
+                DisengageRefresh(Str.T(refreshEnabled ? "Str.AutoSessionRefreshReasonAllGames" : "Str.AutoSessionRefreshReasonToggle"));
         }
         catch (Exception ex)
         {
@@ -139,6 +168,7 @@ internal sealed class GameSessionAutomationService : IDisposable
         }
         finally
         {
+            lock (_gate) UpdatePollingSchedule();
             Volatile.Write(ref _polling, 0);
         }
     }
@@ -154,16 +184,24 @@ internal sealed class GameSessionAutomationService : IDisposable
                 return;
             }
             var service = new GamePreparationService();
-            if (service.NeedsAdministrator(options) && !AdminHelper.IsAdministrator())
+            if (!AdminHelper.IsAdministrator() && service.NeedsAdministrator(options, game.ExePath, gameAlreadyStarted: true))
             {
                 Audit(Str.T("Str.AutoSessionPrepSkipped", game.Name, Str.T("Str.AutoSessionPrepNoAdmin")));
                 return;
             }
-            var results = await (PreparationRunner?.Invoke(options, game.ExePath)
-                ?? service.RunAsync(options, gamePath: game.ExePath));
-            var ok = results.All(r => r.Succeeded);
-            Audit(Str.T(ok ? "Str.AutoSessionPrepDone" : "Str.AutoSessionPrepPartial",
-                game.Name, results.Count(r => r.Succeeded), results.Count));
+            var results = await (PreparationRunner?.Invoke(options, game.ExePath, true)
+                ?? service.RunAsync(options, gamePath: game.ExePath, gameAlreadyStarted: true));
+            var skipped = results.Where(r => r.Skipped).ToArray();
+            var skippedDetails = string.Join("\n", skipped.Select(r => Str.T("Str.PrepareStepResult", r.Name, r.Status, r.Detail)));
+            if (skipped.Length > 0 && skipped.Length == results.Count)
+            {
+                Audit(Str.T("Str.AutoSessionPrepSkipped", game.Name, skippedDetails));
+                return;
+            }
+            var ok = results.All(r => r.Succeeded || r.Skipped);
+            var summary = Str.T(ok ? "Str.AutoSessionPrepDone" : "Str.AutoSessionPrepPartial",
+                game.Name, results.Count(r => r.Succeeded), results.Count);
+            Audit(skipped.Length == 0 ? summary : summary + "\n" + skippedDetails);
         }
         catch (Exception ex)
         {
@@ -397,9 +435,10 @@ internal sealed class GameSessionAutomationService : IDisposable
             if (Volatile.Read(ref _disposed) != 0) return;
             Volatile.Write(ref _disposed, 1);
             _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            IsPollingScheduled = false;
             _timer.Dispose();
         }
-        DisengageRefreshCore(new WindowsDisplayModeApi(), IndependentDisplays(), Str.T("Str.AutoSessionRefreshReasonExit"));
+        if (_refreshEngaged) DisengageRefresh(Str.T("Str.AutoSessionRefreshReasonExit"));
         DisengageAffinity(Str.T("Str.AutoSessionRefreshReasonExit"));
     }
 }

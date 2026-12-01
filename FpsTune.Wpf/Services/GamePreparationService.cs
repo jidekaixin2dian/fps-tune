@@ -10,6 +10,8 @@ public sealed record GamePreparationOptions
     public bool CleanMemory { get; init; } = true;
     public bool AllStandby { get; init; }
     public bool FullMemoryCleanup { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool CleanMemoryOnPressure { get; init; }
     public bool ApplyIcc { get; init; }
     public IccFilterPreset? IccPreset { get; init; } = IccFilterPreset.Vivid;
     public bool ApplyVibrance { get; init; }
@@ -24,10 +26,15 @@ public sealed record GamePreparationOptions
     [JsonIgnore] public bool HasActions => CleanMemory || ApplyIcc || ApplyVibrance || ApplyOptimizations || ApplyFrameLimit || ApplyPowerPlan;
 }
 
-internal sealed record PreparationStep(string Name, bool Succeeded, string Detail, string? Error = null);
+internal sealed record PreparationStep(string Name, bool Succeeded, string Detail, string? Error = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Skipped = false)
+{
+    [JsonIgnore] internal string Status => Str.T(Skipped ? "Str.PrepareStepSkipped" : Succeeded ? "Str.PrepareStepDone" : "Str.PrepareStepAttention");
+}
 
 /// <summary>Composes the existing writers; their original backup and readback contracts remain authoritative.</summary>
-internal sealed class GamePreparationService(MemoryCleanupService? memory = null, BackgroundMemoryService? background = null)
+internal sealed class GamePreparationService(MemoryCleanupService? memory = null, BackgroundMemoryService? background = null,
+    Func<string, GameProcessObservation>? observeGame = null)
 {
     private readonly MemoryCleanupService _memory = memory ?? new();
     private readonly BackgroundMemoryService _background = background ?? new();
@@ -37,11 +44,37 @@ internal sealed class GamePreparationService(MemoryCleanupService? memory = null
     // Only the synchronous worker holding the mutation lease may reuse memory cleanup.
     internal static bool BlocksMemoryCleanup => IsRunning && !_ownsMutationThread;
     internal bool IsBusy => _memory.IsBusy || IsRunning;
-    internal bool NeedsAdministrator(GamePreparationOptions options)
+    internal bool NeedsAdministrator(GamePreparationOptions options, string? gamePath = null, bool gameAlreadyStarted = false)
     {
-        if (options.CleanMemory && !_memory.IsAdministrator) return true;
+        if (!_memory.IsAdministrator && options.CleanMemory && !gameAlreadyStarted
+            && (!options.CleanMemoryOnPressure || PressureAllowsCleanup(gamePath)))
+            return true;
         try { return OptimizationIdsFor(options).Any(NeedsAdmin); }
         catch (Exception) { return true; } // 预设无法解析按需管理员处理；RunAsync 会给出真实错误
+    }
+    private static bool RequiresUnconditionalMemoryCleanup(GamePreparationOptions options, bool gameAlreadyStarted)
+        => options.CleanMemory && !options.CleanMemoryOnPressure && !gameAlreadyStarted;
+
+    private bool PressureAllowsCleanup(string? gamePath)
+    {
+        try { return PressureSkipReason(gamePath, _memory.Read()) is null; }
+        catch (Exception) { return false; } // 正常执行时回报读不到的原因，此处不为不确定的操作请求提升。
+    }
+
+    private string? PressureSkipReason(string? gamePath, MemorySnapshot snapshot)
+    {
+        var threshold = SettingsService.Current.MemoryAutoCleanup.Normalize().ThresholdMiB;
+        if (snapshot.Available >= ((ulong)threshold << 20))
+            return Str.T("Str.PreparePressureEnoughMemory", threshold);
+        if (snapshot.LowPriorityStandby is not { } lowPriorityStandby)
+            return Str.T("Str.PreparePressureUnknownStandby");
+        if (lowPriorityStandby < MemoryAutoCleanupOptions.MinimumLowPriorityStandbyBytes)
+            return Str.T("Str.PreparePressureSmallStandby");
+        if (string.IsNullOrWhiteSpace(gamePath))
+            return Str.T("Str.PreparePressureNoGame");
+        var observation = (observeGame ?? AutoPerformanceSessionService.ObserveProcess)(gamePath);
+        if (observation.Run is not null) return Str.T("Str.PreparePressureGameRunning");
+        return observation.Reliable ? null : Str.T("Str.PreparePressureUnknownGameState");
     }
     private static bool NeedsAdmin(string id) =>
         OptimizationCatalog.Items.FirstOrDefault(i => i.Id == id) is { Admin: true, Available: true };
@@ -59,7 +92,8 @@ internal sealed class GamePreparationService(MemoryCleanupService? memory = null
     }
 
     internal async Task<IReadOnlyList<PreparationStep>> RunAsync(GamePreparationOptions options, IProgress<PreparationStep>? progress = null,
-        IProgress<MemoryCleanupProgress>? memoryProgress = null, CancellationToken cancellation = default, string? gamePath = null)
+        IProgress<MemoryCleanupProgress>? memoryProgress = null, CancellationToken cancellation = default, string? gamePath = null,
+        bool gameAlreadyStarted = false)
     {
         if (Interlocked.CompareExchange(ref _running, 1, 0) != 0) throw new InvalidOperationException(Str.T("Str.PrepareBusy"));
         try
@@ -79,7 +113,10 @@ internal sealed class GamePreparationService(MemoryCleanupService? memory = null
                         throw new InvalidOperationException(Str.T("Str.PrepareFrameLimitRange"));
                     if (options.ApplyFrameLimit && string.IsNullOrWhiteSpace(gamePath))
                         throw new InvalidOperationException(Str.T("Str.PrepareFrameLimitNeedsGame"));
-                    if (NeedsAdministrator(options)) throw new UnauthorizedAccessException(Str.T("Str.MemoryAdmin"));
+                    var optimizationIds = OptimizationIdsFor(options);
+                    if (!_memory.IsAdministrator && (RequiresUnconditionalMemoryCleanup(options, gameAlreadyStarted)
+                        || optimizationIds.Any(NeedsAdmin)))
+                        throw new UnauthorizedAccessException(Str.T("Str.MemoryAdmin"));
                     IccDisplayInfo? display = null;
                     if (options.ApplyIcc || options.ApplyVibrance)
                     {
@@ -98,7 +135,6 @@ internal sealed class GamePreparationService(MemoryCleanupService? memory = null
                     }
                     var steps = new List<PreparationStep>();
                     // 同步复用引擎：本工作线程已持有 SystemMutationGate，同线程重入安全。
-                    var optimizationIds = OptimizationIdsFor(options);
                     if (optimizationIds.Count > 0) Run(Str.T("Str.PrepareSystemStep"), () =>
                     {
                         var receipt = NativeOptimizationEngine.ApplyItemsWithReceipt(optimizationIds, gamePath);
@@ -158,6 +194,18 @@ internal sealed class GamePreparationService(MemoryCleanupService? memory = null
                     // Clear caches last, after profile installation and other preparation work.
                     if (options.CleanMemory) Run(Str.T("Str.PrepareMemory"), () =>
                     {
+                        var name = Str.T("Str.PrepareMemory");
+                        if (gameAlreadyStarted)
+                            return new(name, false, Str.T("Str.PreparePressureGameRunning"), Skipped: true);
+                        if (options.CleanMemoryOnPressure)
+                        {
+                            var (cleanup, skipReason) = _memory.CleanLowPriorityIf(snapshot =>
+                            {
+                                cancellation.ThrowIfCancellationRequested();
+                                return PressureSkipReason(gamePath, snapshot);
+                            });
+                            return cleanup is null ? new(name, false, skipReason!, Skipped: true) : DescribeCleanup(name, cleanup);
+                        }
                         if (options.FullMemoryCleanup)
                         {
                             memoryProgress?.Report(new("discovery", 0, 0));
@@ -167,14 +215,9 @@ internal sealed class GamePreparationService(MemoryCleanupService? memory = null
                             var success = MemoryCleanupSummary.Succeeded(full, targets.Count);
                             var fullDetail = MemoryCleanupSummary.Format(full, targets.Count, true, true, watch.Elapsed.TotalSeconds);
                             var causes = string.Join("\n", full.Apps.Where(a => a.Error is not null).Select(a => PrivacyScrub.Sanitize(a.Error!)));
-                            return new(Str.T("Str.PrepareMemory"), success, fullDetail, success ? null : full.Error ?? full.ReadError ?? (causes.Length > 0 ? causes : fullDetail));
+                            return new(name, success, fullDetail, success ? null : full.Error ?? full.ReadError ?? (causes.Length > 0 ? causes : fullDetail));
                         }
-                        var result = _memory.Clean(options.AllStandby);
-                        static string Size(ulong value) => $"{value / (1024d * 1024 * 1024):F2} GiB";
-                        var detail = result.After is { } after
-                            ? Str.T("Str.MemoryCleaned", Size(result.Before.Available), Size(after.Available))
-                            : Str.T("Str.MemoryCleanedReadFailed", result.ReadError ?? "");
-                        return new(Str.T("Str.PrepareMemory"), result.After is not null, detail, result.ReadError);
+                        return DescribeCleanup(name, _memory.Clean(options.AllStandby));
                     });
                     return (IReadOnlyList<PreparationStep>)steps;
                 }
@@ -182,5 +225,14 @@ internal sealed class GamePreparationService(MemoryCleanupService? memory = null
             });
         }
         finally { Volatile.Write(ref _running, 0); }
+    }
+
+    private static PreparationStep DescribeCleanup(string name, MemoryCleanupService.Result result)
+    {
+        static string Size(ulong value) => $"{value / (1024d * 1024 * 1024):F2} GiB";
+        var detail = result.After is { } after
+            ? Str.T("Str.MemoryCleaned", Size(result.Before.Available), Size(after.Available))
+            : Str.T("Str.MemoryCleanedReadFailed", result.ReadError ?? "");
+        return new(name, result.After is not null, detail, result.ReadError);
     }
 }
