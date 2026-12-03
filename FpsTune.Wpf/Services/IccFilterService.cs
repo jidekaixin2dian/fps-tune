@@ -38,9 +38,11 @@ public static class IccFilterService
     private static IIccSystemApi CreateApi() => ApiOverride?.Invoke() ?? new MscmsIccApi();
 
     private static string BackupDir()
-        => BackupDirOverride ?? Path.Combine(UserDataPaths.Root, "display-icc");
+        => FullscreenPresetWatcher.IccBackupDirectory(
+            PerAppFilterExecution.BackupDirectory(BackupDirOverride ?? Path.Combine(UserDataPaths.Root, "display-icc")));
 
     private static string BackupPath(string? identity = null) => DisplayBackupFiles.PathFor(BackupDir(), "backup", identity);
+    private static bool UsesAutomaticBackups => PerAppFilterExecution.UsesProgramBackups || FullscreenPresetWatcher.UsesScopedIccBackups;
 
     private sealed record Backup(string AssociationSubKey, string? DefaultProfile, string[] ListBefore, string CreatedAt, string? ExpectedProfile = null, string? PreviousProfile = null, string? Identity = null, string? DisplayName = null);
 
@@ -74,6 +76,7 @@ public static class IccFilterService
         }
         catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or IOException)
         {
+            if (UsesAutomaticBackups) throw new InvalidDataException(Str.T("Str.ColorBackupInvalid"), ex);
             // 损坏的备份既不能当「无改动」让 Apply 拿滤镜态当基线，也不能永远卡死 Apply/Restore：
             // 留档 .corrupt 后清掉，按无备份处理（Apply 会用当前真实状态重建基线）。
             try { AtomicFile.PreserveCorrupt(path); } catch { }
@@ -294,7 +297,7 @@ public static class IccFilterService
             throw new InvalidOperationException("还原后验证失败，备份已保留，可重试。");
 
         // 清掉我们装进色彩目录、但还原后已不被关联的 profile（含历史 FpsTune-Custom-* 残留）。
-        TryRemoveUnusedInstalledProfiles(colorDir, after);
+        if (!UsesAutomaticBackups) TryRemoveUnusedInstalledProfiles(colorDir, after);
         DeleteBackup(backup.Identity);
         return true;
     }

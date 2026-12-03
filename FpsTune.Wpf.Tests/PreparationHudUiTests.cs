@@ -61,7 +61,8 @@ public sealed class PreparationHudUiTests
                     SettingsService.Current.ThemeMode = theme; ThemeManager.SetMode(theme); Render(owner, $"home-{mode}-{theme}");
                 }
                 var home = (ConsoleView)((ContentControl)owner.FindName("PageHost")).Content;
-                Click(home, "GameLibraryButton"); Assert.IsType<GameLibraryView>(((ContentControl)owner.FindName("PageHost")).Content);
+                ((RadioButton)owner.FindName("DockGames")).IsChecked = true; owner.UpdateLayout();
+                Assert.IsType<GameLibraryView>(((ContentControl)owner.FindName("PageHost")).Content);
                 owner.NavigateTo("home"); Click(home, "RecordMatchButton"); Assert.IsType<SessionView>(((ContentControl)owner.FindName("PageHost")).Content);
             }
             finally { owner.Close(); }

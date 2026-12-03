@@ -7,11 +7,9 @@ using FpsTune.Wpf.Views;
 namespace FpsTune.Wpf;
 
 /// <summary>
-/// 主窗口的导航宿主：页面按需创建并缓存、侧栏选中态、路由键到页面的映射、以及各页面的入口方法。
+/// 主窗口的导航宿主：页面按需创建并缓存、底部 6 钮 Dock 与顶部二级分段栏同步、路由键到页面的映射、以及各页面的入口方法。
 /// <para>
-/// 边界：页面清单只有一处（<see cref="NavigationRegistry"/>，路由键 → 页面构造）；
-/// 侧栏按钮由 XAML 的路由键建立索引。
-/// 新增一个页面 = 注册表加一条 + XAML 加一个 <c>NavButton</c>，不再改 switch。
+/// 边界：页面清单与分组只有一处（<see cref="NavigationRegistry"/>，14 个路由键 + 6 个底部主分组）。
 /// 这里不碰窗口装饰、热键、通知卡与托盘——那些分别是外壳、<c>MainWindow.Hotkeys</c>、
 /// <c>MainWindow.Notifications</c> 与 <c>MainWindow.Lifetime</c> 的事。
 /// </para>
@@ -32,8 +30,13 @@ public partial class MainWindow
     // 页面按需创建、创建后缓存：启动只构建首页，显著降低冷启动时间与常驻内存。
     private readonly IReadOnlyDictionary<string, Func<UserControl>> _pageFactories = NavigationRegistry.Factories;
     private readonly Dictionary<string, UserControl> _pageCache = new();
+    private readonly Dictionary<string, string> _lastSectionRoute = new(StringComparer.Ordinal);
 
-    private Dictionary<string, Views.Controls.NavButton>? _navButtons;
+    private Dictionary<string, RadioButton>? _dockButtons;
+    private Dictionary<RadioButton, string>? _dockKeys;
+    private string? _activeSectionKey;
+    private string? _currentRoute;
+    private bool _syncingNav;
 
     private UserControl GetPage(string key)
     {
@@ -45,22 +48,19 @@ public partial class MainWindow
         return page;
     }
 
-    private Dictionary<string, Views.Controls.NavButton> BuildNavButtons()
-        => SidebarButtons(NavigationStack).ToDictionary(button => (string)button.Tag, StringComparer.Ordinal);
-
-    private static IEnumerable<Views.Controls.NavButton> SidebarButtons(Panel panel)
+    private void InitializeDockNavigation()
     {
-        foreach (var child in panel.Children)
+        _dockButtons = new Dictionary<string, RadioButton>(StringComparer.Ordinal)
         {
-            if (child is Views.Controls.NavButton button)
-                yield return button;
-            else if (child is Panel group)
-                foreach (var nested in SidebarButtons(group))
-                    yield return nested;
-        }
+            ["home"] = DockHome,
+            ["games"] = DockGames,
+            ["system"] = DockSystem,
+            ["visual"] = DockVisual,
+            ["session"] = DockSession,
+            ["maintain"] = DockMaintain,
+        };
+        _dockKeys = _dockButtons.ToDictionary(kv => kv.Value, kv => kv.Key);
     }
-
-    private IEnumerable<Views.Controls.NavButton> AllNavButtons => (_navButtons ??= BuildNavButtons()).Values;
 
     public void NavigateTo(string key)
     {
@@ -69,59 +69,138 @@ public partial class MainWindow
             OpenDeltaFix(AppState.GamePath);
             return;
         }
-        if (_navButtons is not null && _navButtons.TryGetValue(key, out var button))
-        {
-            button.IsChecked = true;      // 选中态驱动 Nav_Checked → SwitchPage
+        if (!_pageFactories.ContainsKey(key))
             return;
-        }
-        // 没有侧栏项的页面（掉帧修复）：直接切页，侧栏保持无选中。
-        if (_pageFactories.ContainsKey(key))
-            SwitchPage(GetPage(key));
+        var page = GetPage(key);
+        SwitchPage(key, page);
+        if (key == "opt" && page is OptimizeView opt)
+            opt.ReloadFromState();
     }
 
-    private void Nav_Checked(object sender, RoutedEventArgs e)
+    private void Dock_Checked(object sender, RoutedEventArgs e)
     {
-        if (_navButtons is null)
+        if (_syncingNav || _dockKeys is null || sender is not RadioButton radio)
             return;
-        if (sender is RadioButton { Tag: string key } && _pageFactories.ContainsKey(key))
-        {
-            // 侧栏导航分布在多个容器中（WPF 单选钮按逻辑父容器分组，跨容器不互斥），
-            // 这里手动保证全组唯一选中：修复"点过设置后其他按钮无法熄灭它、再点设置无响应"。
-            foreach (var radio in AllNavButtons)
-            {
-                if (!ReferenceEquals(radio, sender) && radio.IsChecked == true)
-                    radio.IsChecked = false;
-            }
-
-            SwitchPage(GetPage(key));
-            if (key == "opt" && GetPage("opt") is OptimizeView opt)
-                opt.ReloadFromState();
-        }
+        if (!_dockKeys.TryGetValue(radio, out var sectionKey) || !NavigationRegistry.DockByKey.TryGetValue(sectionKey, out var section))
+            return;
+        var target = _lastSectionRoute.GetValueOrDefault(sectionKey, section.DefaultRoute);
+        NavigateTo(target);
     }
 
-    private void SwitchPage(UserControl page)
+    private void Dock_Click(object sender, RoutedEventArgs e)
     {
+        if (_syncingNav || _dockKeys is null || sender is not RadioButton radio)
+            return;
+        if (_dockKeys.TryGetValue(radio, out var sectionKey) && sectionKey == "home" && _currentRoute == "home" && PageHost.Content is ConsoleView console)
+            console.FocusTop();
+    }
+
+    private void SubNav_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_syncingNav || sender is not RadioButton { Tag: string route })
+            return;
+        NavigateTo(route);
+    }
+
+    private void SwitchPage(string key, UserControl page)
+    {
+        _currentRoute = key;
+        SyncNavigationState(key);
         if (ReferenceEquals(PageHost.Content, page))
             return;
 
         // Present cached content immediately; whole-page fades delayed every navigation
         // and repeatedly rasterized CJK text at fractional translated positions.
+        var onHome = page is ConsoleView;
+        var focusHome = onHome && GlobalDockBar.IsKeyboardFocusWithin;
+        PageHost.MaxWidth = onHome ? double.PositiveInfinity : 1720;
         PageHost.Content = page;
-        var key = _pageCache.FirstOrDefault(kv => ReferenceEquals(kv.Value, page)).Key;
+        Views.Controls.UiMotion.AnimatePageEnter(page);
+        RefreshPageTip(key);
+        if (focusHome)
+            page.MoveFocus(new System.Windows.Input.TraversalRequest(System.Windows.Input.FocusNavigationDirection.First));
         if (!string.IsNullOrEmpty(key)) RememberRecentPage(key);
-        // "掉帧修复"没有侧栏项（入口在首页快捷、滤镜页、调校窗与游戏库），
-        // 进入时清掉其他页签的残留选中，保证侧栏任一时刻最多一项高亮。
-        // 用缓存键判断而不是取页面实例：GetPage 首次会构造页面，切任何页都会顺带把掉帧页建出来。
-        var onDeltaFix = string.Equals(key, "deltafix", StringComparison.Ordinal);
-        if (onDeltaFix)
+        if (!onHome) StartupNavigationRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void SyncNavigationState(string route)
+    {
+        if (_dockButtons is null) return;
+        _syncingNav = true;
+        try
         {
-            foreach (var radio in AllNavButtons)
+            var hasSection = NavigationRegistry.DockByRoute.TryGetValue(route, out var section);
+            if (hasSection && section is not null)
+                _lastSectionRoute[section.Key] = route;
+
+            foreach (var (sectionKey, button) in _dockButtons)
             {
-                if (radio.IsChecked == true)
-                    radio.IsChecked = false;
+                var shouldCheck = hasSection && section is not null && string.Equals(sectionKey, section.Key, StringComparison.Ordinal);
+                if (button.IsChecked != shouldCheck)
+                    button.IsChecked = shouldCheck;
             }
+
+            UpdateSettingsChrome(string.Equals(route, "settings", StringComparison.Ordinal));
+            SyncSubNavigation(hasSection ? section : null, route);
         }
-        if (!ReferenceEquals(page, GetPage("home"))) StartupNavigationRequested?.Invoke(this, EventArgs.Empty);
+        finally
+        {
+            _syncingNav = false;
+        }
+    }
+
+    private void SyncSubNavigation(DockSection? section, string activeRoute)
+    {
+        if (section is null || section.SubItems.Count == 0)
+        {
+            _activeSectionKey = section?.Key;
+            SubNavBar.Visibility = Visibility.Collapsed;
+            SubNavActions.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (!string.Equals(_activeSectionKey, section.Key, StringComparison.Ordinal))
+        {
+            _activeSectionKey = section.Key;
+            SubNavTabs.Children.Clear();
+            var tabStyle = (Style)FindResource("ConsoleSubTabStyle");
+            foreach (var item in section.SubItems)
+            {
+                var tab = new RadioButton
+                {
+                    GroupName = "SectionSubNav",
+                    Tag = item.Route,
+                    Style = tabStyle,
+                };
+                tab.Checked += SubNav_Checked;
+                SubNavTabs.Children.Add(tab);
+            }
+            RefreshSubNavigationLabels();
+        }
+
+        foreach (var tab in SubNavTabs.Children.OfType<RadioButton>())
+        {
+            var isCurrent = string.Equals(tab.Tag as string, activeRoute, StringComparison.Ordinal);
+            if (tab.IsChecked != isCurrent)
+                tab.IsChecked = isCurrent;
+        }
+
+        var showGameActions = string.Equals(section.Key, "games", StringComparison.Ordinal);
+        SubNavActions.Visibility = showGameActions ? Visibility.Visible : Visibility.Collapsed;
+        if (showGameActions) UpdateSubNavTuningState();
+        SubNavBar.Visibility = Visibility.Visible;
+    }
+
+    private void RefreshSubNavigationLabels()
+    {
+        if (_activeSectionKey is not { } key || !NavigationRegistry.DockByKey.TryGetValue(key, out var section)) return;
+        for (var i = 0; i < section.SubItems.Count && i < SubNavTabs.Children.Count; i++)
+        {
+            var item = section.SubItems[i];
+            var tab = (RadioButton)SubNavTabs.Children[i];
+            if (item.IncludeCatalogCount) tab.Content = Str.T(item.LabelKey, OptimizationCatalog.Items.Count);
+            else tab.SetResourceReference(ContentControl.ContentProperty, item.LabelKey);
+        }
     }
 
     /// <summary>首页"继续使用"：记录最近访问页面（首页本身除外），最多保留 6 个。</summary>
@@ -135,17 +214,6 @@ public partial class MainWindow
         if (recent.Count > 6) recent.RemoveRange(6, recent.Count - 6);
         try { SettingsService.Save(settings); }
         catch (Exception) { /* 最近访问记录失败不阻断导航。 */ }
-    }
-
-    /// <summary>导航分组折叠：组头勾选态控制子项面板显隐。</summary>
-    private void GroupHeader_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (sender is not System.Windows.Controls.Primitives.ToggleButton { Tag: string key })
-            return;
-        var items = FindName("NavGroup" + key + "Items") as Panel;
-        if (items is null) return;
-        items.Visibility = ((System.Windows.Controls.Primitives.ToggleButton)sender).IsChecked == true
-            ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void More_Click(object sender, RoutedEventArgs e)
@@ -183,6 +251,7 @@ public partial class MainWindow
     /// <summary>0.2.0 M2：概览页切换游戏后，同步检测页（未创建则创建）状态到当前游戏。</summary>
     internal void NotifyGameSwitched()
     {
+        UpdateSubNavTuningState();
         if (GetPage("detect") is DetectView detect)
             detect.OnGameSwitched();
     }
@@ -227,7 +296,7 @@ public partial class MainWindow
     internal void OpenDeltaFix(string? gameExe)
     {
         var page = (DeltaFixView)GetPage("deltafix");
-        SwitchPage(page);
+        SwitchPage("deltafix", page);
         page.Reload(gameExe);
     }
 

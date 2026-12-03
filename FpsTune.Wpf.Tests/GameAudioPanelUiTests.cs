@@ -131,7 +131,7 @@ public sealed class GameAudioPanelUiTests
     private static string Screenshot(FrameworkElement element, string name, string theme)
     {
         ThemeManager.SetMode(theme);
-        var expected = (Color)ColorConverter.ConvertFromString(theme == "light" ? "#F7F9FC" : "#0C1015")!;
+        var expected = (Color)ColorConverter.ConvertFromString(theme == "light" ? "#F7F9FC" : "#0E131D")!;
         DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)Application.Current.FindResource("AppBackdropBrush")).Color == expected);
 
         var frame = new DispatcherFrame();

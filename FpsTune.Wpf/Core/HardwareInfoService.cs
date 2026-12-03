@@ -9,9 +9,25 @@ namespace FpsTune.Wpf.Core;
 
 public sealed record HardwareInfo(string Cpu, string Gpu, double RamGB, string Os, bool IsLaptop, bool IsAdmin);
 
+public sealed record MemoryTopology(int StickCount, string? DdrType, int? RunningMHz, int? NominalMHz)
+{
+    public string FormatShort(double? totalGiB = null)
+    {
+        var parts = new List<string>(3);
+        if (totalGiB is { } g && g > 0) parts.Add($"{g:0.#} GB");
+        if (!string.IsNullOrWhiteSpace(DdrType))
+            parts.Add(RunningMHz is > 0 ? $"{DdrType}-{RunningMHz}" : DdrType);
+        else if (RunningMHz is > 0)
+            parts.Add($"{RunningMHz} MHz");
+        return parts.Count > 0 ? string.Join(" ", parts) : "RAM";
+    }
+}
+
 public static class HardwareInfoService
 {
     private static HardwareInfo? _cached;
+    private static MemoryTopology? _cachedMemoryTopology;
+    private static int? _cachedPhysicalCores;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MEMORYSTATUSEX
@@ -95,24 +111,114 @@ public static class HardwareInfoService
         try
         {
             var (speeds, configured) = QueryMemoryClocks();
+            var topo = GetMemoryTopology();
+            var singlePrefix = topo.StickCount == 1
+                ? Str.T("Str.DiagMemorySinglePrefix", topo.FormatShort(Get().RamGB)) + " "
+                : string.Empty;
 
             if (speeds.Count == 0)
-                return ("attention", fallback);
+                return ("attention", singlePrefix + fallback);
 
             var nominal = string.Join("/", speeds.Distinct().OrderBy(x => x));
             if (configured.Count == 0)
-                return ("ok", $"标称 {nominal} MHz（未读取到实际运行频率）");
+                return ("attention", singlePrefix + $"标称 {nominal} MHz（未读取到实际运行频率）");
 
             var running = string.Join("/", configured.Distinct().OrderBy(x => x));
             if (!speeds.Distinct().OrderBy(x => x).SequenceEqual(configured.Distinct().OrderBy(x => x)))
                 return ("attention",
-                    $"当前运行 {running} MHz 与内存标称 {nominal} MHz 不一致，可进 BIOS 检查 XMP / A-XMP / EXPO / DOCP 是否开启。");
-            return ("ok", $"当前 {running} MHz 与 BIOS 配置一致，无需进 BIOS 调整。");
+                    singlePrefix + $"当前运行 {running} MHz 与内存标称 {nominal} MHz 不一致，可进 BIOS 检查 XMP / A-XMP / EXPO / DOCP 是否开启。");
+            return ("ok", singlePrefix + $"当前 {running} MHz 与 BIOS 配置一致，无需进 BIOS 调整。");
         }
         catch
         {
             return ("attention", fallback);
         }
+    }
+
+    public static MemoryTopology GetMemoryTopology()
+    {
+        if (_cachedMemoryTopology is not null) return _cachedMemoryTopology;
+        try { _cachedMemoryTopology = QueryMemoryTopology(); }
+        catch { _cachedMemoryTopology = new MemoryTopology(0, null, null, null); }
+        return _cachedMemoryTopology;
+    }
+
+    public static int GetPhysicalCoreCount()
+    {
+        if (_cachedPhysicalCores.HasValue) return _cachedPhysicalCores.Value;
+        try { _cachedPhysicalCores = QueryPhysicalCores(); }
+        catch { _cachedPhysicalCores = 0; }
+        return _cachedPhysicalCores.Value;
+    }
+
+    public static (double TotalGiB, double FreeGiB, double UsedPercent)? GetMemoryPressure()
+    {
+        try
+        {
+            var status = new MEMORYSTATUSEX { dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>() };
+            if (!GlobalMemoryStatusEx(ref status) || status.ullTotalPhys == 0) return null;
+            var total = status.ullTotalPhys / (1024.0 * 1024.0 * 1024.0);
+            var free = status.ullAvailPhys / (1024.0 * 1024.0 * 1024.0);
+            var usedPct = (1.0 - (double)status.ullAvailPhys / status.ullTotalPhys) * 100.0;
+            return (total, free, usedPct);
+        }
+        catch { return null; }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static MemoryTopology QueryMemoryTopology()
+    {
+        var count = 0;
+        var speeds = new List<int>();
+        var configured = new List<int>();
+        string? ddr = null;
+        using var searcher = new System.Management.ManagementObjectSearcher(
+            "SELECT Speed, ConfiguredClockSpeed, SMBIOSMemoryType FROM Win32_PhysicalMemory");
+        using var results = searcher.Get();
+        foreach (System.Management.ManagementObject mo in results)
+        {
+            try
+            {
+                count++;
+                if (int.TryParse(mo["Speed"]?.ToString(), out var s) && s > 0) speeds.Add(s);
+                if (int.TryParse(mo["ConfiguredClockSpeed"]?.ToString(), out var c) && c > 0) configured.Add(c);
+                if (ddr is null && int.TryParse(mo["SMBIOSMemoryType"]?.ToString(), out var t))
+                {
+                    ddr = t switch
+                    {
+                        34 => "DDR5",
+                        35 => "LPDDR5",
+                        26 => "DDR4",
+                        30 => "LPDDR4",
+                        24 => "DDR3",
+                        _ => null
+                    };
+                }
+            }
+            finally { mo.Dispose(); }
+        }
+        return new MemoryTopology(
+            count,
+            ddr,
+            configured.Count > 0 ? configured.Max() : null,
+            speeds.Count > 0 ? speeds.Max() : null);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int QueryPhysicalCores()
+    {
+        var cores = 0;
+        using var searcher = new System.Management.ManagementObjectSearcher("SELECT NumberOfCores FROM Win32_Processor");
+        using var results = searcher.Get();
+        foreach (System.Management.ManagementObject mo in results)
+        {
+            try
+            {
+                if (int.TryParse(mo["NumberOfCores"]?.ToString(), out var c) && c > 0) cores += c;
+            }
+            finally { mo.Dispose(); }
+        }
+        return cores;
     }
 
     /// <summary>

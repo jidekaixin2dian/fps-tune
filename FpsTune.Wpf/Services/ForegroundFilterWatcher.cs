@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using FpsTune.Wpf.Core;
+using Microsoft.Win32.SafeHandles;
 
 namespace FpsTune.Wpf.Services;
 
@@ -33,6 +34,7 @@ internal sealed class ForegroundFilterWatcher : IDisposable
     private readonly IPerAppForegroundProbe _probe;
     private readonly PerAppFilterStateMachine _state = new();
     private readonly Timer _timer;
+    private readonly object _pollGate = new();
     private readonly object _gate = new();
     private bool _applied;
     private FilterAppRule? _appliedRule;
@@ -42,10 +44,11 @@ internal sealed class ForegroundFilterWatcher : IDisposable
     private string _detail = "";
     private string? _lastError;
     private DateTime _nextRetryAt;
-    private int _polling;
     private int _disposed;
+    private int _settingsChanged;
     private bool _paused;
     private bool _restoreFailed;
+    private bool _recoverPending;
     private DateTime _fullscreenCheckedAt;
     private bool _fullscreen;
 
@@ -67,44 +70,54 @@ internal sealed class ForegroundFilterWatcher : IDisposable
 
     public void Start()
     {
-        try { PerAppFilterExecution.RestoreOnStartup(); }
-        catch (Exception ex) { SetError(ex.Message); }
-        lock (_gate) { if (_disposed != 0) return; }
-        _timer.Change(TimeSpan.Zero, PollInterval);
+        lock (_pollGate)
+        {
+            if (Volatile.Read(ref _disposed) != 0) return;
+            _recoverPending = true;
+            try { RecoverPending(); }
+            catch (Exception ex)
+            {
+                _nextRetryAt = DateTime.UtcNow.Add(RetryBackoff);
+                SetError(ex.Message);
+            }
+            _timer.Change(TimeSpan.Zero, PollInterval);
+        }
     }
 
     internal void ApplySettings()
     {
-        _nextRetryAt = DateTime.MinValue; // 用户明确改设置：立即重试，不等退避
-        _state.Reset();
+        Volatile.Write(ref _settingsChanged, 1);
         Poll();
     }
 
     /// <summary>界面上的「停止」：立刻停下并还原，开关保持开着；再次开启跟随（或点「重新启动」）恢复。</summary>
     internal void Pause()
     {
-        _paused = true;
-        _state.Reset();
-        if (_applied) Disengage(Str.T("Str.FilterWatcherReasonStopped"), false);
-        SetDetail(Str.T("Str.FilterWatcherStopped"));
+        lock (_pollGate)
+        {
+            Volatile.Write(ref _paused, true);
+            ApplySettings();
+        }
     }
 
     internal void Resume()
     {
-        _paused = false;
-        _nextRetryAt = DateTime.MinValue;
-        _state.Reset();
-        Poll();
+        lock (_pollGate)
+        {
+            Volatile.Write(ref _paused, false);
+            ApplySettings();
+        }
     }
 
-    internal bool Paused => _paused;
+    internal bool Paused => Volatile.Read(ref _paused);
     private void TimerTick(object? state) => Poll();
 
     /// <summary>没有规则命中时，按「全自动」模板与范围判断要不要当场套上（「没收录也自动应用」）。</summary>
     private FilterAppRule? FallbackRule(ForegroundAppInfo app, AppSettings settings)
     {
         if (!settings.FilterAutoFallbackEnabled) return null;
-        if (FilterSchemeStore.AutoTemplate is not { PresetFileName.Length: > 0 } template) return null;
+        if (FilterSchemeStore.AutoTemplate is not { } template
+            || template.PresetFileName.Length == 0 && template.Vibrance is null && !template.IncludeScreen) return null;
         var scope = PerAppAutoScopeRules.Parse(settings.FilterAutoScope);
         var fullscreen = scope == PerAppAutoScope.Fullscreen && ForegroundFullscreen();
         if (!PerAppAutoScopeRules.Matches(scope, app.ExePath, fullscreen)) return null;
@@ -124,26 +137,36 @@ internal sealed class ForegroundFilterWatcher : IDisposable
 
     internal void Poll()
     {
-        if (Volatile.Read(ref _disposed) != 0 || Interlocked.Exchange(ref _polling, 1) != 0) return;
+        if (Volatile.Read(ref _disposed) != 0 || !Monitor.TryEnter(_pollGate)) return;
         try
         {
+            if (Volatile.Read(ref _disposed) != 0) return;
+            if (Interlocked.Exchange(ref _settingsChanged, 0) != 0)
+            {
+                _nextRetryAt = DateTime.MinValue;
+                _state.ResetCandidate();
+            }
+            if (_recoverPending)
+            {
+                if (DateTime.UtcNow < _nextRetryAt) return;
+                RecoverPending();
+            }
             var settings = SettingsService.Current;
             var enabled = settings.FilterWatcherEnabled;
             var suppressed = FullscreenPresetWatcher.SuppressesForegroundRules;
             if (_paused)
             {
                 _state.Reset();
-                if (DateTime.UtcNow >= _nextRetryAt)
-                    Disengage(Str.T("Str.FilterWatcherReasonStopped"), false);
-                SetDetail(Str.T("Str.FilterWatcherStopped"));
+                if (DateTime.UtcNow >= _nextRetryAt && Disengage(Str.T("Str.FilterWatcherReasonStopped")))
+                    SetDetail(Str.T("Str.FilterWatcherStopped"));
                 return;
             }
             if (!enabled || suppressed)
             {
                 _state.Reset();
-                if (DateTime.UtcNow >= _nextRetryAt)
-                    Disengage(Str.T(suppressed ? "Str.FullscreenReasonTakeover" : "Str.FilterWatcherReasonOff"), suppressed);
-                SetDetail(Str.T(suppressed ? "Str.FilterWatcherSuppressed" : "Str.FilterWatcherIdle"));
+                if (DateTime.UtcNow >= _nextRetryAt
+                    && Disengage(Str.T(suppressed ? "Str.FullscreenReasonTakeover" : "Str.FilterWatcherReasonOff")))
+                    SetDetail(Str.T(suppressed ? "Str.FilterWatcherSuppressed" : "Str.FilterWatcherIdle"));
                 return;
             }
             // 游戏已经退出但 GetForegroundWindow 仍可能返回失效窗口，不能把“窗口没了”当 Unknown
@@ -153,14 +176,15 @@ internal sealed class ForegroundFilterWatcher : IDisposable
                 && DateTime.UtcNow >= _nextRetryAt)
             {
                 _state.Reset();
-                Disengage(Str.T("Str.FilterWatcherReasonExit"), false);
+                Disengage(Str.T("Str.FilterWatcherReasonExit"));
                 return;
             }
             // 还原失败的退避到期：主动重试还原。此前还原失败后只有「进程退出边沿」
             // 一条路能再进还原，切焦点路径的失败（原进程还活着）退避到期后永远不会再试。
             if (_applied && _restoreFailed && DateTime.UtcNow >= _nextRetryAt)
             {
-                Disengage(Str.T("Str.FilterWatcherReasonRetry"), false);
+                _state.Reset();
+                Disengage(Str.T("Str.FilterWatcherReasonRetry"));
                 return;
             }
             var app = ReadForeground();
@@ -181,7 +205,7 @@ internal sealed class ForegroundFilterWatcher : IDisposable
             }
             var decision = _state.Update(rule, rule is null ? null : display);
             if (decision.Action == PerAppFilterAction.Restore)
-                Disengage(Str.T("Str.FilterWatcherReasonLeave"), false);
+                Disengage(Str.T("Str.FilterWatcherReasonLeave"));
             else if (decision.Action == PerAppFilterAction.Apply && rule is not null && display is not null)
             {
                 if (DateTime.UtcNow >= _nextRetryAt)
@@ -208,40 +232,60 @@ internal sealed class ForegroundFilterWatcher : IDisposable
             SetError(ex.Message);
             Record(AutoProfileActivityStore.KindFailed, Str.T("Str.FilterWatcherFailed", PrivacyScrub.Sanitize(ex.Message)));
         }
-        finally { Volatile.Write(ref _polling, 0); }
+        finally { Monitor.Exit(_pollGate); }
+    }
+
+    private void RecoverPending()
+    {
+        PerAppFilterExecution.RestoreOnStartup();
+        _recoverPending = false;
+        lock (_gate) _lastError = null;
     }
 
     private void Engage(string display, FilterAppRule rule, ForegroundAppInfo app)
     {
         lock (_gate)
         {
-            if (_applied && _appliedRule?.Key == rule.Key && _appliedDisplay == display) return;
+            if (_applied && _appliedRule == rule && _appliedDisplay == display) return;
         }
         // 换屏/换方案先恢复上次自动方案；失败保留旧凭证，不在未知原值上再写。
-        if (_applied) Disengage(Str.T("Str.FilterWatcherReasonRetarget"), false);
+        if (_applied && !Disengage(Str.T("Str.FilterWatcherReasonRetarget")))
+        {
+            _state.Reset();
+            return;
+        }
         string outcome;
         if (ApplyOverride is { } hook)
         {
             if (!hook(rule.PresetFileName)) throw new InvalidOperationException(Str.T("Str.DisplayWriteUnconfirmed"));
             outcome = rule.PresetFileName;
         }
-        else outcome = PerAppFilterExecution.Apply(display, rule);
-            lock (_gate)
+        else
+        {
+            using var gate = SystemMutationGate.Acquire();
+            if (Volatile.Read(ref _disposed) != 0 || !SettingsService.Current.FilterWatcherEnabled
+                || FullscreenPresetWatcher.SuppressesForegroundRules || FullscreenPendingStore.HasPending())
             {
-                _applied = true; _appliedRule = rule; _appliedDisplay = display; _appliedPid = app.ProcessId;
-                _lastError = null; _restoreFailed = false;
-                _detail = Str.T("Str.FilterWatcherActive", app.ProcessName, rule.PresetFileName);
+                _state.Reset();
+                return;
             }
+            try { outcome = PerAppFilterExecution.Apply(display, rule); }
+            catch
+            {
+                _recoverPending = true;
+                throw;
+            }
+        }
+        lock (_gate)
+        {
+            _applied = true; _appliedRule = rule; _appliedDisplay = display; _appliedPid = app.ProcessId;
+            _lastError = null; _restoreFailed = false;
+            _detail = Str.T("Str.FilterWatcherActive", app.ProcessName, rule.PresetFileName);
+        }
         AutoProfileActivityStore.Append(new AutoProfileEvent(DateTime.Now, AutoProfileActivityStore.KindApplied,
             app.ProcessName, rule.PresetFileName,
             Str.T("Str.FilterWatcherApplied", app.ProcessName, outcome)));
-        // 在飞兜底：进入 Engage 前的 _paused/_disposed 检查早已过去、写屏刚刚完成——
-        // 立刻还原，别把刚写上的滤镜留在「已停止/已退出」的状态下（下次还原要等几小时后的启动恢复）。
-        if (_paused || Volatile.Read(ref _disposed) != 0)
-        {
-            Disengage(_paused ? Str.T("Str.FilterWatcherReasonStopped") : Str.T("Str.FilterWatcherReasonExit"), false);
-            return;
-        }
+        if (Volatile.Read(ref _disposed) != 0) return;
         // 「进游戏时提示」：只弹托盘气泡，不抢焦点、不打断游戏。
         if (SettingsService.Current.FilterApplyNotify)
         {
@@ -261,37 +305,38 @@ internal sealed class ForegroundFilterWatcher : IDisposable
             ?? System.IO.Path.GetFileNameWithoutExtension(presetFileName);
     }
 
-    private void Disengage(string reason, bool suppressed)
+    private bool Disengage(string reason)
     {
-        FilterAppRule? previous; string? identity; int previousPid;
+        FilterAppRule? previous; string? identity;
         lock (_gate)
         {
-            previous = _appliedRule; identity = _appliedDisplay; previousPid = _appliedPid;
-            if (!_applied) { _detail = ""; return; }
-            _applied = false; _appliedRule = null; _appliedDisplay = null; _appliedPid = 0;
+            if (!_applied) return true;
+            previous = _appliedRule; identity = _appliedDisplay;
         }
         try
         {
             bool restored;
             if (RestoreOverride is { } hook) restored = hook();
-            else { restored = PerAppFilterExecution.Restore(identity!).Length > 0; PerAppFilterExecution.MarkRestored(); }
-            lock (_gate) { _lastError = null; _restoreFailed = false; _detail = Str.T("Str.FilterWatcherRestored", reason); }
+            else restored = PerAppFilterExecution.Restore(identity!).Length > 0;
+            lock (_gate)
+            {
+                _applied = false; _appliedRule = null; _appliedDisplay = null; _appliedPid = 0;
+                _lastError = null; _restoreFailed = false; _detail = Str.T("Str.FilterWatcherRestored", reason);
+            }
             AutoProfileActivityStore.Append(new AutoProfileEvent(DateTime.Now, AutoProfileActivityStore.KindInfo,
                 "", previous?.PresetFileName, Str.T("Str.FilterWatcherRestored", reason) + (restored ? "" : " · " + Str.T("Str.ColorNoBackup"))));
+            return true;
         }
         catch (Exception ex)
         {
-            // 恢复失败时重新标为已接管，后续轮询会继续尝试；绝不能丢掉 pending 后遗忘。
-            // 退避 10 秒再试，别在显示器拔出这类持续性故障上每 500ms 刷一次还原和失败记录。
-            // _appliedPid 也要一并恢复：退出边沿重试（Poll 里的 _appliedPid > 0 闸）靠它认出
-            // 原进程已退出；清零会让那次还原失败成为最后一次尝试。
+            // 还原失败就保留原接管状态，按退避重试。
             lock (_gate)
             {
-                _applied = true; _appliedRule = previous; _appliedDisplay = identity; _appliedPid = previousPid;
                 _lastError = ex.Message; _restoreFailed = true; _detail = ex.Message;
             }
             _nextRetryAt = DateTime.UtcNow.Add(RetryBackoff);
             Record(AutoProfileActivityStore.KindFailed, Str.T("Str.FilterWatcherRestoreFailed", PrivacyScrub.Sanitize(ex.Message)));
+            return false;
         }
     }
 
@@ -303,9 +348,11 @@ internal sealed class ForegroundFilterWatcher : IDisposable
                 return new(SettingsService.Current.FilterWatcherEnabled, _active?.ProcessName,
                     _applied ? _appliedRule?.PresetFileName : null, _detail,
                     FullscreenPresetWatcher.SuppressesForegroundRules, _appliedRule?.Vibrance,
-                    _appliedRule?.IncludeScreen == true, _lastError, _paused, _appliedRule?.Auto == true);
+                    _appliedRule?.IncludeScreen == true, _lastError, Paused, _appliedRule?.Auto == true);
         }
     }
+
+    internal string? AppliedRuleKey { get { lock (_gate) return _appliedRule?.Key; } }
 
     private ForegroundAppInfo? ReadForeground()
         => ForegroundProcessOverride is { } hook ? hook() : _probe.Read();
@@ -329,18 +376,26 @@ internal sealed class ForegroundFilterWatcher : IDisposable
 
     public void Dispose()
     {
-        lock (_gate)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        lock (_pollGate)
         {
-            if (Volatile.Read(ref _disposed) != 0) return;
-            Volatile.Write(ref _disposed, 1);
-            _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan); _timer.Dispose();
+            _timer.Dispose();
+            _state.Reset();
+            Disengage(Str.T("Str.FilterWatcherReasonExit"));
+            if (_recoverPending)
+            {
+                try { RecoverPending(); }
+                catch (Exception ex) { SetError(ex.Message); }
+            }
         }
-        _state.Reset(); Disengage(Str.T("Str.FilterWatcherReasonExit"), false);
     }
 }
 
 internal sealed class Win32PerAppForegroundProbe : IPerAppForegroundProbe
 {
+    private const uint ProcessQueryLimitedInformation = 0x1000;
+    private const int ErrorInsufficientBuffer = 122;
+
     public ForegroundAppInfo? Read()
     {
         try
@@ -350,15 +405,34 @@ internal sealed class Win32PerAppForegroundProbe : IPerAppForegroundProbe
             _ = GetWindowThreadProcessId(window, out var rawPid);
             var pid = (int)rawPid;
             if (pid <= 0 || pid == Environment.ProcessId) return null;
-            using var process = Process.GetProcessById(pid);
             var title = new StringBuilder(512);
             _ = GetWindowText(window, title, title.Capacity);
-            string path = "";
+
+            if (ReadImagePath(pid) is { } imagePath)
+                return new(Path.GetFileName(imagePath), imagePath, title.ToString(), pid);
+
+            using var process = Process.GetProcessById(pid);
+            var path = "";
             try { path = process.MainModule?.FileName ?? ""; }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
             return new(process.ProcessName + ".exe", path, title.ToString(), pid);
         }
         catch { return null; }
+    }
+
+    internal static string? ReadImagePath(int pid)
+    {
+        using var process = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+        if (process.IsInvalid) return null;
+
+        var path = new StringBuilder(260);
+        var length = path.Capacity;
+        if (QueryFullProcessImageNameW(process, 0, path, ref length)) return path.ToString();
+        if (Marshal.GetLastWin32Error() != ErrorInsufficientBuffer) return null;
+
+        path = new StringBuilder(32768);
+        length = path.Capacity;
+        return QueryFullProcessImageNameW(process, 0, path, ref length) ? path.ToString() : null;
     }
 
     public string? DisplayIdentity
@@ -384,6 +458,11 @@ internal sealed class Win32PerAppForegroundProbe : IPerAppForegroundProbe
         }
     }
 
+    [DllImport("kernel32.dll")]
+    private static extern SafeProcessHandle OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, int pid);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, uint flags, StringBuilder path, ref int length);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint handle, out uint processId);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint handle, StringBuilder text, int maxCount);

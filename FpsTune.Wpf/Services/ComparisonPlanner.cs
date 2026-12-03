@@ -301,8 +301,8 @@ public static class ComparisonPlanner
                         GainDecision.Rollback => "rollback",
                         _ => "insufficient",
                     },
-                    AvgBase: verdict.Analysis.AvgBase,
-                    AvgTest: verdict.Analysis.AvgTest,
+                    AvgBase: verdict.FrameEvidence?.Before.AvgFps ?? verdict.Analysis.AvgBase,
+                    AvgTest: verdict.FrameEvidence?.After.AvgFps ?? verdict.Analysis.AvgTest,
                     AvgDiffPct: verdict.Analysis.AvgDiffPct,
                     AvgDiffLowerPct: verdict.Analysis.AvgDiffLowerPct,
                     AvgDiffUpperPct: verdict.Analysis.AvgDiffUpperPct,
@@ -313,7 +313,13 @@ public static class ComparisonPlanner
                     SampleSeconds: request.SampleSeconds,
                     BackupFile: backupFile,
                     RolledBack: false,
-                    MachineFingerprint: GainArchiveService.CurrentFingerprint());
+                    MachineFingerprint: GainArchiveService.CurrentFingerprint())
+                {
+                    GameKey = before.GameKey,
+                    MachineKey = GainArchiveService.CurrentMachineKey(),
+                    P1Base = verdict.FrameEvidence?.Before.P1Low,
+                    P1Test = verdict.FrameEvidence?.After.P1Low
+                };
             GainArchiveService.Append(entry);
         }
         catch

@@ -204,7 +204,7 @@ public sealed class InputQueueUiTests
 
     private static void WaitForTheme(string theme)
     {
-        var expected = (Color)ColorConverter.ConvertFromString(theme == "light" ? "#F7F9FC" : "#0C1015")!;
+        var expected = (Color)ColorConverter.ConvertFromString(theme == "light" ? "#F7F9FC" : "#0E131D")!;
         DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)Application.Current.FindResource("AppBackdropBrush")).Color == expected);
     }
 

@@ -34,6 +34,44 @@ public class UpdateFlowTests
     }
 
     [Theory]
+    [InlineData("0.8.0", "0.9.0", false)]
+    [InlineData("0.8.0", "0.9.0", true)]
+    [InlineData("0.9.0", "1.0.0", false)]
+    [InlineData("0.9.0", "1.0.0", true)]
+    public void Maintained_directory_release_selects_the_full_setup_with_both_flavors_in_any_order(string current, string next, bool reverse)
+    {
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new[]
+        {
+            Release("1.6.2"), Release(next, directoryInstall: true, reverse: reverse), Release(current, directoryInstall: current == "0.9.0")
+        }));
+        var info = Assert.IsType<UpdateInfo>(UpdateService.SelectRelease(doc.RootElement));
+        Assert.Equal("v" + next, info.ReleaseTag);
+        Assert.True(UpdateService.IsNewer(info.ReleaseTag!, current));
+        Assert.EndsWith($"/FpsTune-Setup-{next}.exe", info.InstallerUrl);
+        Assert.EndsWith($"/FpsTune-Setup-Lite-{next}.exe", info.LiteInstallerUrl);
+        Assert.EndsWith($"/SHA256SUMS-v{next}.txt", info.ChecksumUrl);
+        UpdateRecovery.ValidateInfo(info);
+    }
+
+    [Fact]
+    public void Lite_only_or_mislabeled_asset_does_not_replace_the_full_setup()
+    {
+        var release = Release("1.0.0", directoryInstall: true, fullSetup: false);
+        using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new[] { release, Release("0.8.0") }));
+        Assert.Equal("v0.8.0", UpdateService.SelectRelease(doc.RootElement)?.ReleaseTag);
+    }
+
+    [Fact]
+    public void Checksum_lookup_uses_the_exact_offline_filename_in_a_dual_setup_manifest()
+    {
+        var liteHash = new string('a', 64);
+        var fullHash = new string('b', 64);
+        var manifest = $"{liteHash}  FpsTune-Setup-Lite-1.0.0.exe\n{fullHash}  FpsTune-Setup-1.0.0.exe";
+        Assert.Equal(fullHash, UpdateRecovery.ReadPackageHash(manifest, "1.0.0", directoryInstaller: true));
+        Assert.Throws<InvalidDataException>(() => UpdateRecovery.ReadPackageHash(manifest.Split('\n')[1], "1.0.0", directoryInstaller: true));
+    }
+
+    [Theory]
     [InlineData("0.2.4-")]
     [InlineData("0.2.4-beta..1")]
     [InlineData("0.2.4-beta.01")]
@@ -62,18 +100,26 @@ public class UpdateFlowTests
         Assert.True(settings.LowSpecMode);
     }
 
-    private static object Release(string version, bool draft = false, bool complete = true)
+    private static object Release(string version, bool draft = false, bool complete = true,
+        bool directoryInstall = false, bool reverse = false, bool fullSetup = true)
     {
         var number = version.Split('-')[0];
-        var baseUrl = "https://github.com/jidekaixin2dian/fps-tune/releases/";
+        var tag = "v" + version;
+        var installer = UpdateService.InstallerAssetName(number);
+        var lite = UpdateService.LiteInstallerAssetName(number);
+        var names = new List<(string Name, string File)>();
+        if (complete)
+        {
+            if (directoryInstall) names.Add((lite, lite));
+            names.Add((installer, fullSetup ? installer : lite));
+            names.Add((UpdateService.ChecksumAssetName(number), UpdateService.ChecksumAssetName(number)));
+            if (directoryInstall) names.Add(($"FpsTune-Portable-{number}.zip", $"FpsTune-Portable-{number}.zip"));
+        }
+        if (reverse) names.Reverse();
         return new
         {
-            tag_name = "v" + version, draft, html_url = baseUrl + "tag/v" + version,
-            assets = complete ? new[]
-            {
-                new { name = "FpsTune-Setup-" + number + ".exe", browser_download_url = baseUrl + "download/v" + version + "/setup.exe" },
-                new { name = "SHA256SUMS-v" + number + ".txt", browser_download_url = baseUrl + "download/v" + version + "/SHA256SUMS.txt" }
-            } : Array.Empty<object>()
+            tag_name = tag, draft, html_url = UpdateService.ReleaseUrlPrefix + "tag/" + tag,
+            assets = names.Select(asset => new { name = asset.Name, browser_download_url = UpdateService.ReleaseAssetUrl(tag, asset.File) })
         };
     }
 }

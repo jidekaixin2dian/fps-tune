@@ -8,11 +8,32 @@ public sealed class ProcessorPowerTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "fpstune-cpu-" + Guid.NewGuid().ToString("N"));
     private const string Plan = "381b4222-f694-41f0-9685-ff5bb260df2e";
-    public ProcessorPowerTests() => BackupService.BackupDirOverride = _dir;
+    public ProcessorPowerTests()
+    {
+        BackupService.BackupDirOverride = _dir;
+        CpuTopology.EfficiencyClassesOverride = () => [1, 1, 0, 0];
+        OptimizationCatalog.Invalidate();
+    }
     public void Dispose()
     {
         NativeSystem.RunOverride = null; NativePowerSettings.ReadOverride = null; BackupService.BackupDirOverride = null;
+        CpuTopology.EfficiencyClassesOverride = null;
+        OptimizationCatalog.Invalidate();
         if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Hybrid_scheduling_skips_before_creating_a_backup_if_the_cpu_is_not_known_to_be_hybrid(bool topologyReadable)
+    {
+        CpuTopology.EfficiencyClassesOverride = () => topologyReadable ? [0, 0, 0, 0] : [];
+        OptimizationCatalog.Invalidate();
+        Assert.Contains("cpu-pcore-sched", OptimizationCatalog.ResolvePreset("full"));
+        var result = Assert.Single(NativeOptimizationEngine.ApplyAll(["cpu-pcore-sched"], null,
+            _ => throw new Xunit.Sdk.XunitException("Unsupported hardware must skip before backup.")));
+        Assert.True(result.Skipped);
+        Assert.False(result.Changed);
     }
 
     [Theory]
@@ -20,10 +41,14 @@ public sealed class ProcessorPowerTests : IDisposable
     [InlineData("disk-awake-ac", false)] [InlineData("disk-awake-ac", true)]
     [InlineData("cpu-epp-ac", false)] [InlineData("cpu-max-ac", false)]
     [InlineData("cpu-epp-ac", true)] [InlineData("cpu-max-ac", true)]
+    [InlineData("cpu-freq-unlock", false)] [InlineData("cpu-freq-unlock", true)]
+    [InlineData("cpu-pcore-sched", false)] [InlineData("cpu-pcore-sched", true)]
     public void Receipt_restores_exact_AC_target_and_preserves_external_change(string id, bool externalChange)
     {
-        var option = PowerOption.For(id); var original = id == "wifi-performance-ac" ? 3 : 50; var value = original;
-        var external = id == "wifi-performance-ac" ? 2 : 75;
+        var option = PowerOption.For(id);
+        var original = id switch { "wifi-performance-ac" => 3, "cpu-freq-unlock" => 4800, "cpu-pcore-sched" => 5, _ => 50 };
+        var value = original;
+        var external = id switch { "wifi-performance-ac" => 2, "cpu-freq-unlock" => 4200, "cpu-pcore-sched" => 4, _ => 75 };
         var active = Plan; var writes = new List<string[]>();
         NativePowerSettings.ReadOverride = (plan, group, setting) =>
         {

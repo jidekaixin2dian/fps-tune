@@ -19,21 +19,23 @@ internal static class UpdateInstaller
     internal static async Task RetryAsync(UpdateAttempt attempt, Action<double> progress, CancellationToken token, Action<string>? stage = null)
     {
         if (UpdateRecovery.Busy(attempt)) throw new InvalidOperationException(Str.T("Str.UpdateInProgress"));
-        var target = await ReleaseAsync(attempt.Target.ReleaseTag!, token)
+        var target = await ReleaseAsync(attempt.Target.ReleaseTag!, token, exactTag: true)
             ?? throw new InvalidOperationException(Str.T("Str.UpdateAssetsMissing"));
         await RunAsync(target, attempt.PreviousPackageId, attempt.Mode, progress, token, stage);
     }
     internal static async Task RollbackAsync(UpdateAttempt attempt, Action<double> progress, CancellationToken token, Action<string>? stage = null)
     {
         if (UpdateRecovery.Busy(attempt)) throw new InvalidOperationException(Str.T("Str.UpdateInProgress"));
-        if (attempt.PreviousPackageId is null) throw new InvalidOperationException(Str.T("Str.UpdateRollbackUnavailable"));
-        var previous = UpdateRecovery.LoadPackage(attempt.PreviousPackageId);
-        var target = await ReleaseAsync(previous.Tag, token)
+        if (!UpdateRecovery.CanRollback(attempt)) throw new InvalidOperationException(Str.T("Str.UpdateRollbackUnavailable"));
+        var previous = UpdateRecovery.LoadPackage(attempt.PreviousPackageId!);
+        var target = await ReleaseAsync(previous.Tag, token, exactTag: true)
             ?? throw new InvalidOperationException(Str.T("Str.UpdateRollbackUnavailable"));
+        if (!UpdateRecovery.CanReplaceInstall(attempt.InstallDirectory, UpdateService.HasDirectoryInstaller(target)))
+            throw new InvalidOperationException(Str.T("Str.UpdateRollbackUnavailable"));
         await RunAsync(target, null, "rollback", progress, token, stage);
     }
-    private static Task<UpdateInfo?> ReleaseAsync(string version, CancellationToken token)
-        => UpdateRecovery.ReleaseOverride?.Invoke(version, token) ?? UpdateService.GetReleaseAsync(version, token);
+    private static Task<UpdateInfo?> ReleaseAsync(string version, CancellationToken token, bool exactTag = false)
+        => UpdateRecovery.ReleaseOverride?.Invoke(version, token) ?? UpdateService.GetReleaseAsync(version, token, exactTag);
 
     private static async Task RunAsync(UpdateInfo info, string? previousId, string mode, Action<double> progress, CancellationToken token, Action<string>? stage)
     {
@@ -89,9 +91,11 @@ internal static class UpdateInstaller
                 using var parent = Process.GetCurrentProcess();
                 var id = Guid.NewGuid().ToString("N");
                 unpublishedId = id;
-                var directory = Path.GetFullPath(UpdateRecovery.InstallDirectoryOverride
-                    ?? Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory);
+                var directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(UpdateRecovery.InstallDirectoryOverride
+                    ?? Path.GetDirectoryName(Environment.ProcessPath) ?? AppContext.BaseDirectory));
                 if (directory.Contains('"')) throw new InvalidDataException(Str.T("Str.UpdateUrlInvalid"));
+                if (mode == "rollback" && !UpdateRecovery.CanReplaceInstall(directory, package.DirectoryInstaller))
+                    throw new InvalidOperationException(Str.T("Str.UpdateRollbackUnavailable"));
                 var snapshotHash = UpdateRecovery.Snapshot(id);
                 token.ThrowIfCancellationRequested();
                 attempt = new(id, UpdateRecovery.CurrentVersion, info, previousId, package.Id, directory, parent.Id,
@@ -99,7 +103,7 @@ internal static class UpdateInstaller
                 UpdateRecovery.SaveAttempt(attempt);
                 unpublishedId = null;
                 // 安装前记下这版的 Release 说明：装好重启后用它弹「更新了什么」，失败则不匹配当前版本、不会弹。
-                if (mode == "upgrade") WhatsNewService.Record(info.Version, info.Notes);
+                if (mode == "upgrade") WhatsNewService.Record(info.ReleaseTag!, info.Notes);
                 if (UpdateRecovery.WorkerOverride is not null) UpdateRecovery.WorkerOverride(attempt, token).GetAwaiter().GetResult();
                 else UpdateWorker.Start(attempt, token);
             }, token);

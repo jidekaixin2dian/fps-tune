@@ -67,7 +67,7 @@ internal static class WhatsNewService
         TryDelete();
     }
 
-    private static string Normalize(string version) => version.Trim().TrimStart('v', 'V');
+    private static string Normalize(string version) => version.Trim().TrimStart('v', 'V').Split('+', 2)[0];
 
     private static void TryDelete()
     {

@@ -101,12 +101,12 @@ public static class CliHost
         var errors = new List<string>();
         try
         {
-            if (FullscreenPresetWatcher.RestoreOnStartup()) restored.Add("fullscreen");
+            if (FullscreenPresetWatcher.RestoreOnStartup(throwOnFailure: true, skipLiveOwner: true)) restored.Add("fullscreen");
         }
         catch (Exception ex) { errors.Add(PrivacyScrub.Sanitize(ex.Message)); }
         try
         {
-            if (PerAppFilterExecution.RestoreOnStartup()) restored.Add("perapp");
+            if (PerAppFilterExecution.RestoreOnStartup(skipLiveOwner: true)) restored.Add("perapp");
         }
         catch (Exception ex) { errors.Add(PrivacyScrub.Sanitize(ex.Message)); }
 

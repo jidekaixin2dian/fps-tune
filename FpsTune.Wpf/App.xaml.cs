@@ -26,6 +26,7 @@ public partial class App : Application
     internal static CrosshairOverlayWindow? CrosshairOverlay => _crosshair;
     private static PerformanceHudService? _hud;
     internal static PerformanceHudService Hud => _hud ??= new();
+    internal static bool HasVisibleHud => _hud?.IsVisible == true;
     internal static void CloseHud() => _hud?.Close();
 
     /// <summary>外置准星：按设置创建/显示/更新/关闭（幂等）。</summary>
@@ -34,6 +35,7 @@ public partial class App : Application
         var config = CrosshairConfig.FromSettings();
         if (config.Enabled)
         {
+            (Current?.MainWindow as MainWindow)?.CancelPendingTrayTrim();
             if (_crosshair is null)
             {
                 _crosshair = new CrosshairOverlayWindow();
@@ -49,6 +51,7 @@ public partial class App : Application
         }
     }
     private static MetricsSampler? _liveMetrics;
+    private static volatile bool _previewWindowVisible;
     public static MetricsSampler LiveMetrics => _liveMetrics ??= new(
         TimeSpan.FromSeconds(UiPerformance.LowSpec ? 3 : 1), 120);
 
@@ -60,18 +63,26 @@ public partial class App : Application
         SessionService.StateChanged += UpdateLiveMetrics;
         SessionService.Sampled += sample =>
         {
-            if (_liveMetrics?.HasSubscribers == true && PreviewWindowVisible)
+            if (_liveMetrics?.HasSubscribers == true && _previewWindowVisible)
                 _liveMetrics.PublishExternal(sample, SessionService.CurrentUnavailableReasons);
         };
     }
 
-    private static bool PreviewWindowVisible => _hud?.IsVisible == true || Current?.MainWindow is { IsVisible: true } window
+    private static bool PreviewWindowVisible => HasVisibleHud || Current?.MainWindow is { IsVisible: true } window
         && window.WindowState != WindowState.Minimized;
 
     internal static void UpdateLiveMetrics()
     {
+        if (Current is not { } app) return;
+        if (!app.Dispatcher.CheckAccess())
+        {
+            if (!app.Dispatcher.HasShutdownStarted) _ = app.Dispatcher.InvokeAsync(UpdateLiveMetrics);
+            return;
+        }
+        _previewWindowVisible = PreviewWindowVisible;
+        if (HasVisibleHud || SessionService.IsRunning) (app.MainWindow as MainWindow)?.CancelPendingTrayTrim();
         if (_liveMetrics is null) return;
-        if (PreviewWindowVisible && _liveMetrics.HasSubscribers && !SessionService.IsRunning)
+        if (_previewWindowVisible && _liveMetrics.HasSubscribers && !SessionService.IsRunning)
             _liveMetrics.Start();
         else
             _liveMetrics.Stop();
@@ -79,6 +90,12 @@ public partial class App : Application
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (e.Args is ["-DpcLatencyWorker", var seconds, var reportPath, var parentPid, var parentStarted])
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Shutdown(DpcLatencyService.RunElevatedWorker(seconds, reportPath, parentPid, parentStarted));
+            return;
+        }
         if (e.Args is ["-ResolutionGuard", var token])
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -152,6 +169,7 @@ public partial class App : Application
             GameContextService.RestoreSavedSelection();
             var mainWindow = new MainWindow();
             MainWindow = mainWindow;
+            mainWindow.BeginStartupUpdateRecovery();
             mainWindow.IsVisibleChanged += (_, _) =>
             {
                 UpdateLiveMetrics();
@@ -172,30 +190,23 @@ public partial class App : Application
                     mainWindow.Activate();
                 }
                 catch { /* 显形失败按原样显示，不阻塞启动 */ }
-                // 更新装好并重启后，把「这个版本改了什么」告诉用户；必须在主界面显形之后，
-                // 否则会弹在加载窗上。没有未读说明就什么都不做。
-                mainWindow.Dispatcher.BeginInvoke(new Action(() =>
+                void QueueStartupIntro()
                 {
-                    try { Views.WhatsNewWindow.ShowIfPending(mainWindow); }
-                    catch { /* 弹窗失败不影响主界面，下次启动还会再试。 */ }
-                }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                // 安装信息被外部工具清掉时（卸载项没了、快捷方式没了），程序本体还能跑，
-                // 但开始菜单和应用列表里都找不到它。开机就问一次，修不修由用户决定。
-                mainWindow.Dispatcher.BeginInvoke(new Action(() =>
-                {
-                    try { PromptInstallRepair(); }
-                    catch { /* 询问失败不影响启动 */ }
-                }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                if (!string.IsNullOrWhiteSpace(settingsWarning))
-                {
-                    mainWindow.Dispatcher.BeginInvoke(new Action(() =>
+                    _ = mainWindow.Dispatcher.InvokeAsync(() => mainWindow.ShowStartupVersionIntro(() =>
                     {
-                        var body = SettingsService.SettingsFileCorrupt
-                            ? Str.T("Str.SettingsCorruptBody", settingsWarning!, Path.Combine(UserDataPaths.Root, "settings.json"))
-                            : Str.T("Str.SettingsLoadFailedBody", settingsWarning!, Path.Combine(UserDataPaths.Root, "settings.json"));
-                        DialogService.Warning(Str.T("Str.SettingsLoadFailedTitle"), body);
-                    }), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                        try { PromptInstallRepair(); }
+                        catch { /* 询问失败不影响启动 */ }
+                        if (mainWindow.IsVisible && !string.IsNullOrWhiteSpace(settingsWarning))
+                        {
+                            var body = SettingsService.SettingsFileCorrupt
+                                ? Str.T("Str.SettingsCorruptBody", settingsWarning, Path.Combine(UserDataPaths.Root, "settings.json"))
+                                : Str.T("Str.SettingsLoadFailedBody", settingsWarning, Path.Combine(UserDataPaths.Root, "settings.json"));
+                            DialogService.Warning(Str.T("Str.SettingsLoadFailedTitle"), body);
+                        }
+                    }), DispatcherPriority.ApplicationIdle);
                 }
+                if (splash.IsVisible) splash.Closed += (_, _) => QueueStartupIntro();
+                else QueueStartupIntro();
             }
             // 首帧渲染 ≠ 首页数据就绪（控制台概览首启要跑后台检测、经典概览要等 WMI）。
             // splash 等到「首帧 + 首页数据就绪信号」双条件齐备才放行，超时兜底防启动卡死。

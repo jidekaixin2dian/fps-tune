@@ -36,7 +36,7 @@ public static class DigitalVibranceService
     private static INvibranceApi CreateApi() => ApiOverride?.Invoke() ?? new NvDvcApi();
 
     private static string BackupDir()
-        => BackupDirOverride ?? Path.Combine(UserDataPaths.Root, "display-quality");
+        => PerAppFilterExecution.BackupDirectory(BackupDirOverride ?? Path.Combine(UserDataPaths.Root, "display-quality"));
 
     private static string BackupPath(string? identity = null) => DisplayBackupFiles.PathFor(BackupDir(), "vibrance", identity);
 

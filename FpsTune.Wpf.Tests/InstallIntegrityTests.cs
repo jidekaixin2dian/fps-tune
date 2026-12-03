@@ -85,6 +85,40 @@ public sealed class InstallIntegrityTests : IDisposable
     }
 
     [Fact]
+    public void Unselected_desktop_shortcut_does_not_make_the_default_setup_incomplete()
+    {
+        MarkInstalled();
+        MarkRegistered();
+        _shortcuts.Remove(InstallIntegrity.DesktopShortcut);
+        _registry["Inno Setup: Deselected Tasks"] = "desktopicon";
+        Assert.True(InstallIntegrity.Inspect()!.IsComplete);
+
+        _registry["Inno Setup: Selected Tasks"] = "desktopicon";
+        Assert.Contains(InstallGap.DesktopShortcut, InstallIntegrity.Inspect()!.Gaps);
+    }
+
+    [Fact]
+    public void Directory_payload_manifest_exempts_only_the_listed_files_after_a_single_exe_upgrade()
+    {
+        MarkInstalled();
+        MarkRegistered();
+        var installed = new[] { "FpsTune.exe", "FpsTune.dll", "FpsTune.deps.json", "FpsTune.runtimeconfig.json",
+            "runtimes/win/native/runtime.dll", "zh-Hans/PresentationFramework.resources.dll" };
+        foreach (var name in installed)
+        {
+            var file = Path.Combine(_installDir, name);
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, "directory layout");
+        }
+        File.WriteAllLines(Path.Combine(_installDir, InstallIntegrity.PayloadManifestName), installed.Select(name => new string('a', 64) + "  " + name));
+
+        Assert.True(InstallIntegrity.Inspect()!.IsComplete);
+        File.WriteAllText(Path.Combine(_installDir, "runtimes", "win", "native", "old.dll"), "stale library");
+        File.WriteAllText(Path.Combine(_installDir, "FpsTune.pdb"), "development file");
+        Assert.Equal(2, InstallIntegrity.Inspect()!.Details.Single(d => d.Gap == InstallGap.StrayFiles).StrayCount);
+    }
+
+    [Fact]
     public void Missing_uninstall_entry_and_shortcuts_are_all_reported()
     {
         MarkInstalled();
@@ -207,6 +241,38 @@ public sealed class InstallIntegrityTests : IDisposable
         Assert.True(InstallIntegrity.Repair(state).Ok);
         Assert.True(File.Exists(Path.Combine(_installDir, "FpsTune.pdb")));
         Assert.True(File.Exists(Path.Combine(_installDir, "FpsTune.dll")));
+    }
+
+    [Fact]
+    public void Directory_install_with_deps_manifest_and_locale_satellites_has_no_strays()
+    {
+        MarkInstalled("FpsTune.dll", "FpsTune.runtimeconfig.json", "catalog.json", "System.Management.dll", "coreclr.dll");
+        File.WriteAllText(Path.Combine(_installDir, "FpsTune.deps.json"), """
+        {
+          "targets": {
+            ".NETCoreApp,Version=v10.0/win-x64": {
+              "FpsTune/0.9.0": { "runtime": { "FpsTune.dll": {} } },
+              "System.Management/10.0.12": { "runtimeTargets": { "runtimes/win/lib/net10.0/System.Management.dll": {} } },
+              "runtimepack": { "native": { "coreclr.dll": {} } }
+            }
+          }
+        }
+        """);
+        var zhHans = Directory.CreateDirectory(Path.Combine(_installDir, "zh-Hans"));
+        File.WriteAllText(Path.Combine(zhHans.FullName, "PresentationFramework.resources.dll"), "stub");
+        var runtimes = Directory.CreateDirectory(Path.Combine(_installDir, "runtimes", "win"));
+        File.WriteAllText(Path.Combine(runtimes.FullName, "stub.dll"), "stub");
+        MarkRegistered();
+
+        var state = InstallIntegrity.Inspect()!;
+        Assert.True(state.IsComplete);
+        Assert.Empty(state.Details);
+
+        // 真正多出来的第三方/旧版文件仍会被计数。
+        File.WriteAllText(Path.Combine(_installDir, "legacy.txt"), "stray");
+        var withStray = InstallIntegrity.Inspect()!;
+        var stray = withStray.Details.Single(d => d.Gap == InstallGap.StrayFiles);
+        Assert.Equal(1, stray.StrayCount);
     }
 
     [Fact]

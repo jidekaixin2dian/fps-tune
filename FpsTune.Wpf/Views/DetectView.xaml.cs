@@ -84,7 +84,7 @@ public partial class DetectView : UserControl
         var vramRatio = BuildVramSeries();
 
         if (cpu is not null) MiniChart.Draw(CpuChart, cpu, "AccentBrush");
-        if (mem is not null) MiniChart.Draw(MemChart, mem, "PrimaryBrush");
+        if (mem is not null) MiniChart.Draw(MemChart, mem, "ChartSecondaryBrush");
         if (gpu is not null) MiniChart.Draw(GpuChart, gpu, "OkBrush");
         if (vramRatio is not null) MiniChart.Draw(VramChart, vramRatio, "WarningBrush");
 

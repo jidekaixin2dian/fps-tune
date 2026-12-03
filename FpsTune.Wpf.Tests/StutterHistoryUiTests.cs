@@ -59,7 +59,7 @@ public sealed class StutterHistoryUiTests
                     DlssFeedbackTests.PumpUntil(() => list.Items.Count > 0);
                     Assert.Single(list.Items);
                     Assert.NotNull(list.SelectedItem);
-                    RenderMinimum(dialog, "dark", "#0C1015");
+                    RenderMinimum(dialog, "dark", "#0E131D");
                 });
             }
             finally { main.Close(); }

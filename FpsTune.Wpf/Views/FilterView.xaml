@@ -4,22 +4,24 @@
     xmlns:views="clr-namespace:FpsTune.Wpf.Views"
     xmlns:controls="clr-namespace:FpsTune.Wpf.Views.Controls"
     Background="{DynamicResource AppBackgroundBrush}" FontFamily="{StaticResource FontBody}">
-    <Grid Margin="32,26,32,28">
+    <Grid Margin="28,16,28,20">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
 
-        <Grid Margin="0,0,0,18">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <StackPanel>
-                <TextBlock Text="{DynamicResource Str.NavFilters}" Style="{StaticResource PageTitleStyle}"/>
-                <TextBlock Text="{DynamicResource Str.FilterPageIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-            </StackPanel>
-            <WrapPanel Grid.Column="1" VerticalAlignment="Center" Margin="20,0,0,0">
-                <RadioButton x:Name="ModeScreen" GroupName="filterWorkspaceMode" Style="{StaticResource ChoiceTabStyle}"
-                             Content="{DynamicResource Str.FilterModeScreen}" IsChecked="True" Checked="Mode_Changed" Margin="0,0,8,0"/>
-                <RadioButton x:Name="ModePerApp" GroupName="filterWorkspaceMode" Style="{StaticResource ChoiceTabStyle}"
-                             Content="{DynamicResource Str.FilterModePerApp}" Checked="Mode_Changed"/>
-            </WrapPanel>
-        </Grid>
+        <Border Style="{StaticResource PageHeaderBarStyle}">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="{DynamicResource Str.NavFilters}" Style="{StaticResource PageTitleStyle}"/>
+                    <TextBlock Text="{DynamicResource Str.FilterPageIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                </StackPanel>
+                <WrapPanel Grid.Column="1" VerticalAlignment="Center" Margin="20,0,0,0">
+                    <RadioButton x:Name="ModeScreen" GroupName="filterWorkspaceMode" Style="{StaticResource ChoiceTabStyle}"
+                                 Content="{DynamicResource Str.FilterModeScreen}" IsChecked="True" Checked="Mode_Changed" Margin="0,0,8,0"/>
+                    <RadioButton x:Name="ModePerApp" GroupName="filterWorkspaceMode" Style="{StaticResource ChoiceTabStyle}"
+                                 Content="{DynamicResource Str.FilterModePerApp}" Checked="Mode_Changed"/>
+                </WrapPanel>
+            </Grid>
+        </Border>
 
         <!-- 目标显示器与当前游戏是整页上下文；切换应用范围不丢失它。 -->
         <Border x:Name="CardDisplayTarget" Grid.Row="1" Style="{StaticResource CardStyle}" Padding="24,20" Margin="0,0,0,20">

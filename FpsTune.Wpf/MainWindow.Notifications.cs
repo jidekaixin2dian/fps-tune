@@ -20,6 +20,7 @@ public partial class MainWindow
     private GuideCard? _guideCard;
     private Window? _productDialog;
     private UpdateInfo? _pendingUpdate;
+    private Task<UpdateAttempt?>? _startupUpdateRecovery;
     internal CommunityPreferences CommunityPreferenceStore { get; set; } = new();
 
     internal void ShowUpdateCard(UpdateInfo info)
@@ -46,6 +47,7 @@ public partial class MainWindow
             _pendingUpdate = null;
             Dispatcher.BeginInvoke(new Action(() => { if (IsVisible) ShowUpdateCard(pending); }));
         }
+        ResumeStartupVersionIntro();
     }
 
     internal void ShowUpdateRecovery(UpdateAttempt attempt)
@@ -104,16 +106,23 @@ public partial class MainWindow
     /// 最后才轮到社区提醒（每次启动最多一次自动提示）。全部走 <see cref="_updateLifetime"/>，
     /// 窗口关闭即取消，避免关机时弹出半截对话框。
     /// </summary>
+    internal void BeginStartupUpdateRecovery()
+    {
+        if (UserDataPaths.RootOverride is not null) return;
+        _startupUpdateRecovery ??= Task.Run(() =>
+        {
+            try { return UpdateRecovery.ResolveStartup(UpdateService.DisplayVersion, Environment.ProcessPath!); }
+            catch { return null; }
+        }, _updateLifetime.Token);
+    }
+
     private async Task CheckStartupUpdateAsync()
     {
         try
         {
             await Task.Delay(2500, _updateLifetime.Token);
-            while (Application.Current.Windows.OfType<SplashWindow>().Any(w => w.IsVisible))
-                await Task.Delay(200, _updateLifetime.Token);
-            UpdateAttempt? recovery = null;
-            try { recovery = await Task.Run(() => UpdateRecovery.ResolveStartup(UpdateService.DisplayVersion, Environment.ProcessPath!), _updateLifetime.Token); }
-            catch { /* Recovery metadata must never block app startup. */ }
+            var recovery = _startupUpdateRecovery is { } pending ? await pending : null;
+            if (_updateLifetime.IsCancellationRequested) return;
             if (recovery is not null && recovery.Status != "succeeded") { ShowUpdateRecovery(recovery); return; }
             if (SettingsService.Current.CheckUpdatesOnStartup)
             {
@@ -132,6 +141,6 @@ public partial class MainWindow
         catch (OperationCanceledException) { }
     }
 
-    private void Guide_Click(object sender, RoutedEventArgs e) => ShowGuideCard();
+    private void Guide_Click(object sender, RoutedEventArgs e) => StartOnboardingTour(markSeenOnFinish: true);
     private void Feedback_Click(object sender, RoutedEventArgs e) => ShowCommunityPrompt();
 }

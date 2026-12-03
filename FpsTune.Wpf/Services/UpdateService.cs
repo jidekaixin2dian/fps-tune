@@ -11,13 +11,17 @@ public sealed record UpdateInfo(
     string Notes,
     string? InstallerUrl = null,
     string? ChecksumUrl = null,
-    string? ReleaseTag = null);
+    string? ReleaseTag = null)
+{
+    public string? LiteInstallerUrl { get; init; }
+}
 
 public static class UpdateService
 {
     // 列表端点同时覆盖正式与测试版本；不依赖 GitHub Latest 标记或创建顺序。
     private const string ReleasesApi =
         "https://api.github.com/repos/jidekaixin2dian/fps-tune/releases?per_page=10";
+    internal const string ReleaseUrlPrefix = "https://github.com/jidekaixin2dian/fps-tune/releases/";
 
     /// <summary>数字版本（三段），供机器协议、更新比较使用。</summary>
     public static string CurrentVersion =>
@@ -71,32 +75,36 @@ public static class UpdateService
                 (entry.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True)) continue;
             var tag = entry.TryGetProperty("tag_name", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
             var page = entry.TryGetProperty("html_url", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
-            if (!TryNormalizeVersion(tag, out var version) || !IsOfficialUrl(page)) continue;
-            // 1.x is the frozen .NET 8 product line, not an upgrade from the .NET 10 Beta line.
-            // Those version numbers remain reserved; a future maintained major must use a new number.
-            if (Version.Parse(version).Major == 1) continue;
-            var installer = FindAssetUrl(entry, InstallerAssetName(version));
-            var checksum = FindAssetUrl(entry, ChecksumAssetName(version));
-            if (!IsOfficialUrl(installer) || !IsOfficialUrl(checksum)) continue;
+            if (tag is null || !TryNormalizeVersion(tag, out var version) || page != ReleaseUrlPrefix + "tag/" + tag) continue;
+            var installer = FindAssetUrl(entry, tag, InstallerAssetName(version));
+            var checksum = FindAssetUrl(entry, tag, ChecksumAssetName(version));
+            var lite = FindAssetUrl(entry, tag, LiteInstallerAssetName(version));
+            if (installer is null || checksum is null || (RequiresDirectoryRelease(version) && lite is null)) continue;
             var notes = entry.TryGetProperty("body", out var b) && b.ValueKind == JsonValueKind.String ? b.GetString() : "";
-            var candidate = new UpdateInfo(version, page!, notes ?? "", installer, checksum, tag);
-            if (best is null || IsNewer(tag!, best.ReleaseTag ?? best.Version)) best = candidate;
+            var candidate = new UpdateInfo(version, page, notes ?? "", installer, checksum, tag) { LiteInstallerUrl = lite };
+            if (best is null || IsNewer(tag, best.ReleaseTag ?? best.Version)) best = candidate;
         }
         return best;
     }
 
-    internal static async Task<UpdateInfo?> GetReleaseAsync(string version, CancellationToken token)
+    internal static async Task<UpdateInfo?> GetReleaseAsync(string version, CancellationToken token, bool exactTag = false)
     {
         if (!TryNormalizeVersion(version, out _)) return null;
-        var tag = version.StartsWith('v') ? version : "v" + version;
+        var tag = exactTag || version.StartsWith('v') || version.StartsWith('V') ? version : "v" + version;
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(15) };
         client.DefaultRequestHeaders.UserAgent.ParseAdd("FpsTune/1.0");
-        using var response = await client.GetAsync("https://api.github.com/repos/jidekaixin2dian/fps-tune/releases/tags/" + Uri.EscapeDataString(tag), token);
-        if (!response.IsSuccessStatusCode) return null;
-        var json = await response.Content.ReadAsStringAsync(token);
-        using var doc = JsonDocument.Parse("[" + json + "]");
-        var release = SelectRelease(doc.RootElement);
-        return release?.ReleaseTag == tag ? release : null;
+        var release = await ReadAsync(tag);
+        return release ?? (tag == version ? null : await ReadAsync(version));
+
+        async Task<UpdateInfo?> ReadAsync(string requestedTag)
+        {
+            using var response = await client.GetAsync("https://api.github.com/repos/jidekaixin2dian/fps-tune/releases/tags/" + Uri.EscapeDataString(requestedTag), token);
+            if (!response.IsSuccessStatusCode) return null;
+            var json = await response.Content.ReadAsStringAsync(token);
+            using var doc = JsonDocument.Parse("[" + json + "]");
+            var info = SelectRelease(doc.RootElement);
+            return info?.ReleaseTag == requestedTag ? info : null;
+        }
     }
 
     internal static bool IsOfficialUrl(string? url) => Uri.TryCreate(url, UriKind.Absolute, out var uri)
@@ -152,7 +160,17 @@ public static class UpdateService
 
     internal static string InstallerAssetName(string version) => $"FpsTune-Setup-{version}.exe";
 
+    internal static string LiteInstallerAssetName(string version) => $"FpsTune-Setup-Lite-{version}.exe";
+
     internal static string ChecksumAssetName(string version) => $"SHA256SUMS-v{version}.txt";
+
+    internal static string ReleaseAssetUrl(string tag, string fileName) => $"{ReleaseUrlPrefix}download/{tag}/{fileName}";
+
+    // The maintained directory build publishes both Setup flavors. Historical .NET 8 tags never did.
+    internal static bool RequiresDirectoryRelease(string version) => Version.Parse(version).Major == 1;
+
+    internal static bool HasDirectoryInstaller(UpdateInfo info) => info.ReleaseTag is { } tag
+        && info.LiteInstallerUrl == ReleaseAssetUrl(tag, LiteInstallerAssetName(info.Version));
 
     internal static bool TryNormalizeVersion(string? raw, out string version)
     {
@@ -245,21 +263,19 @@ public static class UpdateService
         }
     }
 
-    private static string? FindAssetUrl(JsonElement root, string expectedName)
+    private static string? FindAssetUrl(JsonElement root, string tag, string expectedName)
     {
         if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
             return null;
 
+        var expectedUrl = ReleaseAssetUrl(tag, expectedName);
         foreach (var asset in assets.EnumerateArray())
         {
-            var name = asset.TryGetProperty("name", out var nameEl) ? nameEl.GetString() : null;
-            if (!string.Equals(name, expectedName, StringComparison.Ordinal) ||
-                !asset.TryGetProperty("browser_download_url", out var urlEl))
-                continue;
-
-            var url = urlEl.GetString();
-            if (!string.IsNullOrWhiteSpace(url))
-                return url.Trim();
+            if (asset.ValueKind == JsonValueKind.Object && asset.TryGetProperty("name", out var name)
+                && name.ValueKind == JsonValueKind.String && name.GetString() == expectedName
+                && asset.TryGetProperty("browser_download_url", out var url) && url.ValueKind == JsonValueKind.String
+                && url.GetString() == expectedUrl)
+                return expectedUrl;
         }
 
         return null;

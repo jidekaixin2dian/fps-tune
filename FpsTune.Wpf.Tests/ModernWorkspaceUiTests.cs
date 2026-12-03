@@ -849,22 +849,26 @@ public sealed class ModernWorkspaceUiTests
                 var schemeCombo = (ComboBox)panel.FindName("SchemeCombo");
                 Assert.Single(schemeCombo.Items);
 
-                // 应用到规则：写进规则（自动规则＝改全自动模板），不写屏幕。
+                // 应用到具体程序时，这条自动规则改为手动，其他目标不跟着变。
                 var before = IccAppRuleStore.Rules.Single();
-                ((Button)panel.FindName("ColorApplyButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                DlssFeedbackTests.PumpUntil(() => FilterSchemeStore.AutoTemplate is not null);
-                var template = FilterSchemeStore.AutoTemplate!;
-                Assert.Equal(GameFilterLibrary.GeneratedPrefix + nameof(IccFilterPreset.Vivid), template.PresetFileName);
-                Assert.True(IccAppRuleStore.Rules.Single().Auto);
-                Assert.Equal(before.Key, IccAppRuleStore.Rules.Single().Key);
+                var apply = (Button)panel.FindName("ColorApplyButton");
+                apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var manual = IccAppRuleStore.Rules.Single();
+                Assert.False(manual.Auto);
+                Assert.Equal(before.Key, manual.Key);
+                Assert.Equal(GameFilterLibrary.GeneratedPrefix + nameof(IccFilterPreset.Vivid), manual.PresetFileName);
+                Assert.Null(FilterSchemeStore.AutoTemplate);
 
-                // 手动规则：应用时只改这一条，模板不动。
-                IccAppRuleStore.Save([IccAppRuleStore.Rules.Single() with { Auto = false }]);
-                panel.RefreshApplyTargets();
-                ((Button)panel.FindName("ColorApplyButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                DlssFeedbackTests.PumpUntil(() => IccAppRuleStore.Rules.Single().PresetFileName
-                    == GameFilterLibrary.GeneratedPrefix + nameof(IccFilterPreset.Vivid));
-                Assert.False(IccAppRuleStore.Rules.Single().Auto);
+                // 「全部游戏」单独保存模板，刚才的手动规则继续保留自己的滤镜。
+                SettingsService.Current.FilterWatcherEnabled = false;
+                targets.SelectedIndex = 1;
+                panel.SelectGeneratedPreset(IccFilterPreset.Cool);
+                apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                var template = Assert.IsType<FilterAutoTemplate>(FilterSchemeStore.AutoTemplate);
+                Assert.Equal(GameFilterLibrary.GeneratedPrefix + nameof(IccFilterPreset.Cool), template.PresetFileName);
+                Assert.Equal(IccProfileGenerator.VibranceFor(IccFilterPreset.Cool), template.Vibrance);
+                Assert.True(SettingsService.Current.FilterWatcherEnabled);
+                Assert.Equal(manual, IccAppRuleStore.Rules.Single());
 
                 // 内置 .icc 名字的规则（老规则就是这么存的）：编辑调色后存方案，存进去的必须是原名，
                 // 不是物化用的临时路径（那条路径重启就没了）。

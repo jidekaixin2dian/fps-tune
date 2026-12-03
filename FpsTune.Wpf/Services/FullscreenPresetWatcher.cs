@@ -1,4 +1,3 @@
-using System.IO;
 using System.Threading;
 using FpsTune.Wpf.Core;
 
@@ -22,6 +21,8 @@ internal sealed class FullscreenPresetWatcher : IDisposable
 {
     internal const string ChannelGamma = "gamma";
     internal const string ChannelIcc = "icc";
+
+    [ThreadStatic] private static bool _useFullscreenIccBackups;
 
     /// <summary>采样间隔。判定靠去抖兜，不靠拉长间隔。</summary>
     internal static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
@@ -107,6 +108,8 @@ internal sealed class FullscreenPresetWatcher : IDisposable
             {
                 _debouncer.Reset();
                 Disengage(Str.T("Str.FullscreenReasonOff"));
+                if (DateTime.UtcNow >= _nextEngageAt && FullscreenPendingStore.HasPending() && !RestoreOnStartup())
+                    _nextEngageAt = DateTime.UtcNow.Add(RetryBackoff);
                 return;
             }
 
@@ -165,6 +168,8 @@ internal sealed class FullscreenPresetWatcher : IDisposable
             if (_applied && _appliedIdentity == target && _appliedPreset == preset && _appliedChannel == channel)
                 return;
         }
+        using var gate = SystemMutationGate.Acquire();
+        if (!SettingsService.Current.FullscreenPresetEnabled || Volatile.Read(ref _disposed) != 0) return;
         // 换屏 / 换方案 / 换通道：先把上一次的改动还原干净再重来。
         Disengage(Str.T("Str.FullscreenReasonRetarget"));
 
@@ -172,13 +177,13 @@ internal sealed class FullscreenPresetWatcher : IDisposable
         // 否则下面的 Apply 会把含真正原始 ramp 的凭证覆盖掉，用户桌面回不去。
         if (!_applied && FullscreenPendingStore.Load() is { } orphan)
         {
-            _ = orphan.Channel == ChannelGamma
-                ? TransientGamma.Restore(orphan)
-                : IccFilterService.Restore(orphan.Identity);
+            RestoreChannel(orphan);
             FullscreenPendingStore.Delete();
             Record(AutoProfileActivityStore.KindInfo, Str.T("Str.FullscreenRestored", Str.T("Str.FullscreenReasonRetarget")));
         }
 
+        // 等独立程序滤镜还原桌面基线，再抓取全屏方案自己的快照。
+        PerAppFilterExecution.RestoreOnStartup();
         FullscreenPending pending;
         if (channel == ChannelGamma)
         {
@@ -186,14 +191,12 @@ internal sealed class FullscreenPresetWatcher : IDisposable
         }
         else
         {
-            var path = MaterializePreset(preset);
-            try { IccFilterService.ApplyFromFile(path, target, startNewBaselineOnDrift: false); }
-            finally { TryDelete(path); }
-            pending = new FullscreenPending(FullscreenPendingStore.CurrentVersion, target, ChannelIcc, preset.ToString(), DateTime.Now);
+            pending = new FullscreenPending(FullscreenPendingStore.CurrentVersion, target, ChannelIcc, preset.ToString(),
+                DateTime.Now, Owner: FilterRecoveryOwner.Current);
+            FullscreenPendingStore.Save(pending);
+            WithIccBackup(pending, () => IccFilterService.Apply(preset, target));
         }
 
-        // 先落盘再对外宣称已生效：崩溃时留下的凭证就是还原依据。
-        FullscreenPendingStore.Save(pending);
         lock (_gate)
         {
             _applied = true;
@@ -212,28 +215,24 @@ internal sealed class FullscreenPresetWatcher : IDisposable
 
     private void Disengage(string reason)
     {
-        FullscreenPending? pending;
-        lock (_gate)
-        {
-            if (!_applied) return;
-            pending = _pending;
-            _applied = false;
-            _pending = null;
-            _appliedIdentity = null;
-            _appliedPreset = null;
-            _appliedChannel = null;
-        }
-        if (pending is null)
-        {
-            FullscreenPendingStore.Delete();
-            return;
-        }
-
+        lock (_gate) { if (!_applied) return; }
         try
         {
-            var restored = pending.Channel == ChannelGamma
-                ? TransientGamma.Restore(pending)
-                : IccFilterService.Restore(pending.Identity);
+            using var gate = SystemMutationGate.Acquire();
+            FullscreenPending? pending;
+            lock (_gate)
+            {
+                if (!_applied) return;
+                pending = _pending;
+                _applied = false;
+                _pending = null;
+                _appliedIdentity = null;
+                _appliedPreset = null;
+                _appliedChannel = null;
+            }
+            if (pending is null) return;
+
+            var restored = RestoreChannel(pending);
             // 调用没抛异常 = 已还原或本来就没有可还原的改动，凭证可以清掉；
             // 抛异常（漂移/显示器变化/HDR）时保留凭证，交给下次启动或用户手动处理。
             FullscreenPendingStore.Delete();
@@ -243,20 +242,23 @@ internal sealed class FullscreenPresetWatcher : IDisposable
         }
         catch (Exception ex)
         {
+            _nextEngageAt = DateTime.UtcNow.Add(RetryBackoff);
             Record(AutoProfileActivityStore.KindFailed,
                 Str.T("Str.FullscreenRestoreFailed", reason + " " + PrivacyScrub.Sanitize(ex.Message)));
         }
     }
 
     /// <summary>启动兜底：凭证存在就说明上次没还原干净。</summary>
-    internal static bool RestoreOnStartup()
+    internal static bool RestoreOnStartup(bool throwOnFailure = false, bool skipLiveOwner = false)
     {
-        var pending = FullscreenPendingStore.Load();
-        if (pending is null) return false;
         try
         {
-            if (pending.Channel == ChannelGamma) _ = TransientGamma.Restore(pending);
-            else _ = IccFilterService.Restore(pending.Identity);
+            if (!FullscreenPendingStore.HasPending()) return false;
+            using var gate = SystemMutationGate.Acquire();
+            var pending = FullscreenPendingStore.Load();
+            if (pending is null) return false;
+            if (skipLiveOwner && pending.Owner?.IsAlive() == true) return false;
+            RestoreChannel(pending);
             FullscreenPendingStore.Delete();
             Record(AutoProfileActivityStore.KindInfo, Str.T("Str.FullscreenStartupRestored"));
             return true;
@@ -265,6 +267,7 @@ internal sealed class FullscreenPresetWatcher : IDisposable
         {
             Record(AutoProfileActivityStore.KindFailed,
                 Str.T("Str.FullscreenStartupRestoreFailed", PrivacyScrub.Sanitize(ex.Message)));
+            if (throwOnFailure) throw;
             return false;
         }
     }
@@ -276,6 +279,22 @@ internal sealed class FullscreenPresetWatcher : IDisposable
         => Enum.TryParse<IccFilterPreset>(name ?? string.Empty, ignoreCase: false, out var preset) ? preset : null;
 
     internal static string PresetLabel(IccFilterPreset preset) => ScreenColorSettings.TitleFor(preset);
+
+    internal static string IccBackupDirectory(string directory)
+        => _useFullscreenIccBackups ? System.IO.Path.Combine(directory, "fullscreen") : directory;
+    internal static bool UsesScopedIccBackups => _useFullscreenIccBackups;
+
+    private static T WithIccBackup<T>(FullscreenPending pending, Func<T> action)
+    {
+        var previous = _useFullscreenIccBackups;
+        _useFullscreenIccBackups = pending.Version == FullscreenPendingStore.CurrentVersion;
+        try { return action(); }
+        finally { _useFullscreenIccBackups = previous; }
+    }
+
+    private static bool RestoreChannel(FullscreenPending pending)
+        => pending.Channel == ChannelGamma ? TransientGamma.Restore(pending)
+            : WithIccBackup(pending, () => IccFilterService.Restore(pending.Identity));
 
     private static string DisplayLabel(string identity)
     {
@@ -289,28 +308,6 @@ internal sealed class FullscreenPresetWatcher : IDisposable
             // 显示友好名读不到时退回设备标识，不影响后续切换；留一条记录便于对账。
             FailureLog.Record("fullscreen.display-name", ex);
             return identity;
-        }
-    }
-
-    /// <summary>内置方案即时生成 .icc（IccFilterService 从文件安装）。</summary>
-    private static string MaterializePreset(IccFilterPreset preset)
-    {
-        var bytes = GameFilterLibrary.ReadPreset(GameFilterLibrary.GeneratedPrefix + preset);
-        var path = Path.Combine(Path.GetTempPath(), "FpsTune-fullscreen-" + Guid.NewGuid().ToString("N") + ".icc");
-        File.WriteAllBytes(path, bytes);
-        return path;
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path)) File.Delete(path);
-        }
-        catch (Exception ex)
-        {
-            // 临时 .icc 删不掉只会在临时目录留个文件，记一条即可。
-            FailureLog.Record("fullscreen.temp-cleanup", ex);
         }
     }
 

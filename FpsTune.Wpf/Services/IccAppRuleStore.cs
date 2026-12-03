@@ -3,7 +3,7 @@ using System.Text.Json;
 
 namespace FpsTune.Wpf.Services;
 
-/// <summary>规则匹配依据。Path 精确匹配完整 exe；ProcessName 匹配主程序名（含启动器），可附加标题。</summary>
+/// <summary>规则匹配依据。Path 优先匹配完整 exe；ProcessName 匹配主程序名（含启动器），可附加标题。</summary>
 public enum FilterAppMatchKind { ProcessName, Path }
 
 /// <summary>
@@ -68,19 +68,25 @@ public static class FilterAppRuleMatcher
         var process = IccAppRuleStore.NormalizeProcess(app.ProcessName);
         var path = IccAppRuleStore.NormalizePath(app.ExePath);
         var title = app.WindowTitle.Trim();
-        // 完整路径更具体，因此同名启动器与游戏本体可走不同方案。
-        return rules.Where(r => r.Enabled).Select(r => (Rule: r, Kind: r.MatchKind))
-            .OrderByDescending(x => x.Kind == FilterAppMatchKind.Path)
-            .ThenByDescending(x => x.Rule.TitleContains.Trim().Length > 0)
-            .Select(x => x.Rule)
-            .FirstOrDefault(rule =>
-            {
-                if (rule.TitleContains.Trim() is { Length: > 0 } needle
-                    && !title.Contains(needle, StringComparison.CurrentCultureIgnoreCase)) return false;
-                return rule.MatchKind == FilterAppMatchKind.Path
-                    ? path.Length > 0 && path == rule.NormalizedTarget
-                    : process.Length > 0 && process == rule.NormalizedTarget;
-            });
+        var eligible = rules.Where(r => r.Enabled)
+            .Where(r => r.TitleContains.Trim() is not { Length: > 0 } needle
+                || title.Contains(needle, StringComparison.CurrentCultureIgnoreCase))
+            .OrderByDescending(r => !string.IsNullOrWhiteSpace(r.TitleContains))
+            .ToArray();
+
+        var exact = path.Length > 0
+            ? eligible.FirstOrDefault(r => r.MatchKind == FilterAppMatchKind.Path && path == r.NormalizedTarget)
+            : null;
+        if (exact is not null || process.Length == 0) return exact;
+
+        var named = eligible.FirstOrDefault(r => r.MatchKind == FilterAppMatchKind.ProcessName && process == r.NormalizedTarget);
+        if (named is not null || !string.IsNullOrWhiteSpace(app.ExePath)) return named;
+
+        // 路径读不出来且同名程序只有一个候选路径时，才能按进程名认领这条路径规则。
+        var fallback = eligible.Where(r => r.MatchKind == FilterAppMatchKind.Path
+                && process == IccAppRuleStore.NormalizeProcess(r.ProcessName) && r.NormalizedTarget.Length > 0)
+            .DistinctBy(r => r.NormalizedTarget).Take(2).ToArray();
+        return fallback.Length == 1 ? fallback[0] : null;
     }
 }
 

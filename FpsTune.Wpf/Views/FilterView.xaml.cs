@@ -18,6 +18,8 @@ public partial class FilterView : UserControl
     private bool _vibSyncing;
     private int _refreshGen;
     private bool _fullscreenSyncing;
+    private int _filterChoiceGeneration;
+    private VibranceState? _displayVibrance;
 
     /// <summary>全屏方案的方案下拉条目（文案来自 ScreenColorSettings.TitleFor，与 ICC 预设共用同一套标题）。</summary>
     private sealed record FullscreenChoice(IccFilterPreset Preset, string Label)
@@ -69,12 +71,20 @@ public partial class FilterView : UserControl
             ColorPanel.SetApplyTarget(ruleKey);
             ColorPanel.FocusWorkspace();
         };
-        ColorPanel.VibranceSuggested += suggestion => SuggestVibrance(suggestion);
+        ColorPanel.VibranceSuggested += suggestion =>
+        {
+            if (suggestion is { } percent) SuggestVibrance(percent);
+            else if (_displayVibrance is { Supported: true } state)
+            {
+                _vibStatus = null;
+                ShowVibranceState(state);
+            }
+        };
         // 滤镜选择已统一到上面的滤镜列表，色彩面板不再重复一套筛选入口。
         ColorPanel.SetFilterPickerVisible(false);
         ColorPanel.BusyChanged += busy => { _busy = busy; ++_refreshGen; SetDisplayInputEnabled(!busy); if (!busy) Refresh(); };
         FilterCenter.ChoiceChanged += OnFilterChoiceChanged;
-        ColorPanel.IccSelectionCleared += FilterCenter.ClearSelection;
+        ColorPanel.IccSelectionCleared += () => { ++_filterChoiceGeneration; FilterCenter.ClearSelection(); };
         var choices = Enum.GetValues<IccFilterPreset>().Select(preset =>
         {
             var keys = IccProfileGenerator.ResourceKeysFor(preset);
@@ -97,29 +107,27 @@ public partial class FilterView : UserControl
     /// <summary>滤镜列表选中后，把这条滤镜填进色彩面板：生成式给枚举，.icc 先物化成临时文件。</summary>
     private async void OnFilterChoiceChanged(FilterChoice choice)
     {
+        var generation = ++_filterChoiceGeneration;
         try
         {
             if (choice.Generated is { } preset)
             {
-                ColorPanel.SelectGeneratedPreset(preset);
-                SuggestVibrance(choice.Vibrance ?? IccProfileGenerator.VibranceFor(preset));
+                ColorPanel.SelectGeneratedPreset(preset, choice.Vibrance);
                 return;
             }
-            if (await FilterCenter.MaterializeAsync(choice) is { } path)
+            if (await FilterCenter.MaterializeAsync(choice) is { } path && generation == _filterChoiceGeneration)
             {
-                ColorPanel.SelectIccFile(path);
+                ColorPanel.SelectIccFile(path, choice.FileName);
                 SuggestVibrance(choice.Vibrance);
             }
         }
-        catch (Exception ex) { FilterCenter.ReportStatus(PrivacyScrub.Sanitize(ex.Message)); }
+        catch (Exception ex) { if (generation == _filterChoiceGeneration) FilterCenter.ReportStatus(PrivacyScrub.Sanitize(ex.Message)); }
     }
 
     /// <summary>
     /// 预设自带数字振动档（参考实现同款数据）：只把滑块与百分比预填成草稿，不写系统，
     /// 仍要点「应用」；该屏没有 DVC 通道时什么都不动。
     /// </summary>
-    private void SuggestVibrance(IccFilterPreset preset) => SuggestVibrance(IccProfileGenerator.VibranceFor(preset));
-
     /// <summary>
     /// 预设自带数字振动档（参考实现同款数据）：只把滑块与百分比预填成草稿，不写系统，
     /// 仍要点「应用」；该屏没有 DVC 通道时什么都不动。
@@ -344,6 +352,7 @@ public partial class FilterView : UserControl
 
     private void ApplyVibState(ColorSnapshot s)
     {
+        _displayVibrance = s.VibError is null ? s.Vib : null;
         if (s.VibError is not null)
         {
             ColorPanel.SetVibrance(null);
@@ -362,25 +371,27 @@ public partial class FilterView : UserControl
             VibUnsupportedText.Text = state.UnsupportedReason ?? Str.T("Str.VibranceUnavailable");
             return;
         }
+        ShowVibranceState(state);
+    }
 
+    private void ShowVibranceState(VibranceState state)
+    {
         VibSupportedPanel.Visibility = Visibility.Visible;
         VibUnsupportedText.Visibility = Visibility.Collapsed;
-
-        var percent = state.Max > state.Min
-            ? (int)Math.Round((state.Current - state.Min) * 100.0 / (state.Max - state.Min))
-            : 0;
+        var percent = PercentOf(state.Current, state);
+        var draft = ColorPanel.TargetVibranceDraft;
         _vibSyncing = true;
-        VibSlider.Value = percent;
-        VibPercentText.Text = percent + "%";
+        VibSlider.Value = draft ?? percent;
+        VibPercentText.Text = (draft ?? percent) + "%";
         _vibSyncing = false;
 
         VibApplyButton.IsEnabled = true;
         ColorPanel.SetVibrance(percent, state.Restorable);
         VibRestoreButton.IsEnabled = state.Restorable;
-        VibStateText.Text = _vibStatus ?? (state.Restorable
+        VibStateText.Text = draft is { } value ? Str.T("Str.FilterVibranceSuggested", value) : _vibStatus ?? (state.Restorable
             ? Str.T("Str.VibStateCurrentRestorable", percent, PercentOf(state.Default, state))
             : Str.T("Str.VibStateCurrent", percent, PercentOf(state.Default, state)));
-        if (_vibStatus is null && state.BackupNotice is not null) VibStateText.Text += "\n" + state.BackupNotice;
+        if (draft is null && _vibStatus is null && state.BackupNotice is not null) VibStateText.Text += "\n" + state.BackupNotice;
     }
 
     private static int PercentOf(int level, VibranceState state)

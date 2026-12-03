@@ -124,7 +124,7 @@ public sealed class CrosshairUiTests
             {
                 ThemeManager.SetMode(theme);
                 DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)Application.Current.FindResource("AppBackdropBrush")).Color
-                    == (Color)ColorConverter.ConvertFromString(theme == "light" ? "#F7F9FC" : "#0C1015")!);
+                    == (Color)ColorConverter.ConvertFromString(theme == "light" ? "#F7F9FC" : "#0E131D")!);
                 foreach (var mode in new[] { "always", "fire", "ads" })
                 {
                     // 每张图都新造一页：状态从设置里读，和用户重开页面看到的一致。

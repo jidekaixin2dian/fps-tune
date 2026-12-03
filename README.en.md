@@ -1,11 +1,11 @@
 # FPS Tune · fps-tune
 
-[简体中文](README.md) · [English](README.en.md) · [Official downloads](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.6.1)
+[简体中文](README.md) · [English](README.en.md) · [Official downloads](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.0)
 
 Windows system tuning and performance measurement: detect → review → apply → measure → restore.
 Available through a desktop interface and command-line tools.
 
-[![release](https://img.shields.io/github/v/release/jidekaixin2dian/fps-tune?style=flat)](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.6.1)
+[![release](https://img.shields.io/github/v/release/jidekaixin2dian/fps-tune?style=flat)](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.0)
 ![platform](https://img.shields.io/badge/Windows-10%2F11%20x64-blue?style=flat)
 [![license](https://img.shields.io/github/license/jidekaixin2dian/fps-tune?style=flat)](LICENSE)
 [![build](https://img.shields.io/github/actions/workflow/status/jidekaixin2dian/fps-tune/build.yml?branch=main&label=build&style=flat)](https://github.com/jidekaixin2dian/fps-tune/actions/workflows/build.yml)
@@ -13,20 +13,14 @@ Available through a desktop interface and command-line tools.
 
 ## Versions and downloads
 
-Current version: **[v0.6.1](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.6.1)**. The 1.x line is unmaintained.
-
-Download from this repository's [Releases](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.6.1).
-The application targets Windows 10/11 x64; your OS version must satisfy .NET 10 requirements.
-
-**Download the [EXE installer, FpsTune-Setup-0.6.1.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.6.1/FpsTune-Setup-0.6.1.exe), first.** It includes the .NET runtime and guides you through installation. The portable ZIP is for users who already have the required runtime and want to run without installation.
+**[v0.9.0](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.0)** runs on Windows 10/11 x64 versions that support .NET 10. Use the full offline installer for a first install. In-app updates use the same installer.
 
 | File | Purpose |
 |---|---|
-| `FpsTune-Setup-<version>.exe` | **Recommended download**; installer including the .NET runtime |
-| `FpsTune-Portable-<version>.zip` | Portable application requiring [.NET 10 Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) |
-| `SHA256SUMS-v<version>.txt` | Compare with `Get-FileHash -Algorithm SHA256 <file>` |
-
-Checksum manifest for this release: [SHA256SUMS-v0.6.1.txt](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.6.1/SHA256SUMS-v0.6.1.txt).
+| [FpsTune-Setup-0.9.0.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.0/FpsTune-Setup-0.9.0.exe) | **Full offline installer** with the .NET runtime included. |
+| [FpsTune-Setup-Lite-0.9.0.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.0/FpsTune-Setup-Lite-0.9.0.exe) | **Lite online installer** that downloads the runtime from Microsoft if needed. |
+| [FpsTune-Portable-0.9.0.zip](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.0/FpsTune-Portable-0.9.0.zip) | **Portable ZIP**. Extract and run with the [.NET 10 Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed (x64, 10.0.12 or a later .NET 10 patch). |
+| [SHA256SUMS-v0.9.0.txt](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.0/SHA256SUMS-v0.9.0.txt) | Check each download with `Get-FileHash -Algorithm SHA256 <file>`. |
 
 The application is currently unsigned, so Windows may show an unknown publisher. Verify the source and checksum before running. A checksum verifies matching content; it does not replace a publisher signature.
 Portable and installer packages include complete LICENSE and third-party notices. Full texts are also available under Settings → About → Open-source licenses and CLI `-License`.
@@ -68,7 +62,7 @@ Compact, card and strip HUDs (interface examples with demonstration values):
 ## Current features
 
 - **Studio and compact console layouts**, dark/light themes, subtle single outlines, concentric corners and filled controls. Dark themes use lighter emphasis weights, truncated filenames retain their extensions and metrics use tabular digits. Disclosure motion reverses smoothly, save actions have a short spring, and local images can be used as wallpaper. Low-spec mode or disabled Windows animations makes transitions immediate.
-- **Detection and system tuning**: 49 available items with current state, privileges, restart requirements and side effects. Six built-in presets cover safe-only (3 items), balanced (4), competitive (17), visual (8), laptop (10) and streaming (11), and Custom lets you choose. Applying, one-click optimization and restoring automatically run detection again to update item status and home recommendations.
+- **Detection and system tuning**: 51 catalog items with current state, privileges, restart requirements and side effects. Six built-in presets cover safe-only (3 items), balanced (4), competitive (17), visual (8), laptop (10) and streaming (11), and Custom lets you choose. Applying, one-click optimization and restoring automatically run detection again to update item status and home recommendations.
 - **Pre-game preparation**: save a per-game routine or use a shared default, combining memory cleanup, SDR filters, vibrance and display choices. Optional full cleanup combines protected background working sets and all standby priorities, with progress, individual results and a stop action. Existing routines keep their previous scope.
 - **Frame caps**: set NVIDIA foreground and background frame limits per game and restore those settings separately.
 - **Game library**: a dedicated page to scan, add, search, rename, remove and undo removal, with shortcuts to detection, preparation, display and performance sessions for the selected game. Recognizes Delta Force, CS2, VALORANT, APEX, PUBG, Call of Duty, Fortnite, Warframe and other listed clients; scans shared libraries and accepts a manually chosen EXE. Path detection does not establish performance or anti-cheat compatibility for every title.
@@ -116,7 +110,7 @@ For daily use, select a game in Game library, save a per-game or shared routine 
 .\FpsTune.exe -License
 ```
 
-The catalog marks 28 items for administrator privileges and 16 for restart.
+The catalog marks 36 items for administrator privileges and 20 for restart.
 CLI Apply / Restore begins work immediately and should be used within the agreed scope.
 The AI-assistant procedure is in [SKILL.md](SKILL.md).
 

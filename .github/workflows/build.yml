@@ -18,6 +18,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-tags: true
 
       - name: Reject tracked development documents
         shell: pwsh
@@ -43,18 +45,13 @@ jobs:
       - name: Test
         run: dotnet test FpsTune.Wpf.Tests/FpsTune.Wpf.Tests.csproj -c Release --no-restore
 
-      - name: Publish single-file
-        run: dotnet publish FpsTune.Wpf\FpsTune.Wpf.csproj -c Release -r win-x64 --self-contained true /p:RestoreLockedMode=true /p:PublishSingleFile=true /p:EnableCompressionInSingleFile=true /p:IncludeNativeLibrariesForSelfExtract=true /p:IncludeAllContentForSelfExtract=true /p:DebugType=none /p:OutDir=publish-tmp -o dist/ci
-
-      - name: Preserve licenses in CI artifacts
+      - name: Publish offline and portable payloads
         shell: pwsh
-        run: |
-          Copy-Item -LiteralPath LICENSE, THIRD-PARTY-NOTICES.txt -Destination dist/ci
-          $exe = 'dist/ci/FpsTune.exe'
-          $text = (./tools/invoke-cli-check.ps1 -Executable $exe -CliArguments @('-License') | Out-String).Replace("`r`n", "`n")
-          foreach ($file in @('LICENSE', 'THIRD-PARTY-NOTICES.txt')) {
-            if (-not $text.Contains([IO.File]::ReadAllText((Join-Path $PWD $file)).Replace("`r`n", "`n").Trim())) { throw "Missing complete text: $file" }
-          }
+        run: ./publish-release.ps1
+
+      - name: Compile both Inno installers
+        shell: pwsh
+        run: ./build-installer.ps1
 
       - name: Upload artifact
         # 公开仓库的 PR 构建产物可被任何人下载；未签名的 PR exe 会被冒充为官方版本，
@@ -63,4 +60,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: FpsTune-windows-x64
-          path: dist/ci
+          if-no-files-found: error
+          path: |
+            dist/installer/FpsTune-Setup-*.exe
+            dist/FpsTune-Portable-*.zip
+            dist/SHA256SUMS-v*.txt

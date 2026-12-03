@@ -9,7 +9,10 @@ using FpsTune.Wpf.Core;
 namespace FpsTune.Wpf.Services;
 
 internal sealed record MemoryProcessTarget(int Pid, long Started, string Name, string Path, long WorkingSet);
-internal sealed record MemoryProcessResult(string Name, long Before, long? After, string? Error);
+internal sealed record MemoryProcessResult(string Name, long Before, long? After, string? Error)
+{
+    internal bool Trimmed { get; init; } = Error is null;
+}
 internal interface IBackgroundMemoryApi
 {
     IReadOnlyList<MemoryProcessTarget> Read();
@@ -28,12 +31,13 @@ internal static class StreamingAppDetector
         => ProcessNames.Contains(Path.GetFileNameWithoutExtension(path).ToLowerInvariant());
 }
 
-internal sealed class BackgroundMemoryService(IBackgroundMemoryApi? api = null, Func<bool>? isBusy = null)
+internal sealed class BackgroundMemoryService(IBackgroundMemoryApi? api = null, Func<bool>? isBusy = null,
+    Func<int>? foregroundProcess = null)
 {
     private readonly IBackgroundMemoryApi _api = api ?? new WindowsBackgroundMemoryApi();
     internal IReadOnlyList<MemoryProcessTarget> Read() => _api.Read();
     internal IReadOnlyList<MemoryProcessResult> Trim(IEnumerable<MemoryProcessTarget> targets,
-        Action<MemoryCleanupProgress>? progress = null, CancellationToken cancellation = default)
+        Action<MemoryCleanupProgress>? progress = null, CancellationToken cancellation = default, bool protectActiveApps = false)
     {
         using var gate = SystemMutationGate.Acquire(TimeSpan.Zero);
         var busy = isBusy ?? (() => App.SessionService.IsRunning || GamePreparationService.BlocksMemoryCleanup);
@@ -44,6 +48,11 @@ internal sealed class BackgroundMemoryService(IBackgroundMemoryApi? api = null, 
         foreach (var target in selected)
         {
             if (cancellation.IsCancellationRequested || busy()) break;
+            if (protectActiveApps)
+            {
+                var active = (foregroundProcess ?? Win32ForegroundProbe.ForegroundProcessId).Invoke();
+                if (active == 0 || target.Pid == active || StreamingAppDetector.IsStreamingProcess(target.Path)) continue;
+            }
             progress?.Invoke(new("apps", results.Count, selected.Length, target.Name));
             try { results.Add(_api.Trim(target)); }
             catch (Exception ex) { results.Add(new(target.Name, target.WorkingSet, null, ex.Message)); }
@@ -123,7 +132,7 @@ internal sealed class WindowsBackgroundMemoryApi : IBackgroundMemoryApi
         process.Refresh(); var before = process.WorkingSet64;
         if (!EmptyWorkingSet(handle)) throw new Win32Exception(Marshal.GetLastWin32Error());
         try { process.Refresh(); return new(target.Name, before, process.WorkingSet64, null); }
-        catch (Exception ex) { return new(target.Name, before, null, Str.T("Str.MemoryProcessReadFailed", ex.Message)); }
+        catch (Exception ex) { return new(target.Name, before, null, Str.T("Str.MemoryProcessReadFailed", ex.Message)) { Trimmed = true }; }
     }
     [DllImport("kernel32.dll", SetLastError = true)] private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll", SetLastError = true)] [return: MarshalAs(UnmanagedType.Bool)]

@@ -40,10 +40,10 @@ public sealed class DesignSystemUiTests
                 {
                     ThemeManager.Apply(mode); var surface = ((SolidColorBrush)app.FindResource("SurfaceBrush")).Color;
                     var edge = ((SolidColorBrush)app.FindResource("BorderBrush")).Color;
-                    Assert.All(new[] { Math.Abs(surface.R-edge.R), Math.Abs(surface.G-edge.G), Math.Abs(surface.B-edge.B) }, delta => Assert.InRange(delta, 2, 8));
+                    Assert.All(new[] { Math.Abs(surface.R-edge.R), Math.Abs(surface.G-edge.G), Math.Abs(surface.B-edge.B) }, delta => Assert.InRange(delta, 8, 36));
                     var action = new Button { Style = (Style)app.FindResource("SecondaryButtonStyle"), Content = "Action" };
                     inner.Child = action; window.UpdateLayout(); action.ApplyTemplate();
-                    Assert.Equal(new Thickness(0), ((Border)action.Template.FindName("Root", action)).BorderThickness);
+                    Assert.Equal(new Thickness(1), ((Border)action.Template.FindName("Root", action)).BorderThickness);
                 }
             }
             finally { window.Close(); }

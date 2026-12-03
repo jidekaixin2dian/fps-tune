@@ -290,7 +290,7 @@ public sealed class DisplayReceiptUiTests
     {
         if (name.EndsWith("-light") || name.EndsWith("-dark"))
         {
-            var expected = (Color)ColorConverter.ConvertFromString(name.EndsWith("-light") ? "#F7F9FC" : "#0C1015")!;
+            var expected = (Color)ColorConverter.ConvertFromString(name.EndsWith("-light") ? "#F7F9FC" : "#0E131D")!;
             DlssFeedbackTests.PumpUntil(() =>
                 ((SolidColorBrush)Application.Current.FindResource("AppBackdropBrush")).Color == expected);
         }

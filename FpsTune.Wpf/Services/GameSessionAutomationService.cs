@@ -326,8 +326,9 @@ internal sealed class GameSessionAutomationService : IDisposable
                 if (original is not { } before) continue; // 受保护/已退出：如实跳过
                 var affinityWritten = false;
                 var priorityWritten = false;
-                if (backgroundMask != 0 && before.Affinity != backgroundMask)
-                    affinityWritten = NativeProcessScheduling.WriteAffinity(pid, backgroundMask);
+                var allowedBackground = backgroundMask & before.Affinity;
+                if (allowedBackground != 0 && before.Affinity != allowedBackground)
+                    affinityWritten = NativeProcessScheduling.WriteAffinity(pid, allowedBackground);
                 // 只把"常规或更高"优先级往下一档；已是低优先级的不动。
                 if (before.Priority is 0x20 or 0x8000 or 0x80)
                     priorityWritten = NativeProcessScheduling.WritePriority(pid, NativeProcessScheduling.PriorityBelowNormal);

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using FpsTune.Wpf.Services;
 using Xunit;
 
@@ -408,6 +409,7 @@ public sealed class FullscreenDetectorTests : IDisposable
     {
         internal ushort[] Ramp = LinearRamp();
         internal int Writes;
+        internal bool FailAfterWrite;
 
         public bool IsHdr(IccDisplayInfo display) => false;
         public ushort[] Read(IccDisplayInfo display) => (ushort[])Ramp.Clone();
@@ -415,6 +417,65 @@ public sealed class FullscreenDetectorTests : IDisposable
         {
             Ramp = (ushort[])ramp.Clone();
             Writes++;
+            if (FailAfterWrite) throw new InvalidOperationException("display write failed");
+        }
+    }
+
+    [Fact]
+    public void Fullscreen_and_program_watchers_restore_each_others_ramps_before_applying()
+    {
+        EnableFullscreen(onlyForGames: false, enabled: false, preset: nameof(IccFilterPreset.Vivid), channel: "gamma");
+        var settings = SettingsService.Current;
+        settings.FilterWatcherEnabled = true;
+        settings.FilterApplyNotify = false;
+        DisplayTopology.Override = () => DisplayTopology.MarkIndependent([
+            new IccDisplayInfo(@"\\.\DISPLAY1", 123, 0, 0, "0001", true, DisplayId, "Screen A", true),
+        ]);
+        var baseline = LinearRamp();
+        var gamma = new FakeGamma { Ramp = baseline.ToArray() };
+        TransientGamma.ApiOverride = gamma;
+        ScreenColorService.ApiOverride = gamma;
+        ForegroundFilterWatcher.ForegroundProcessOverride = () => new("cs2.exe");
+        ForegroundFilterWatcher.DisplayOverride = () => DisplayId;
+        IccAppRuleStore.Invalidate();
+        IccAppRuleStore.Save([new("cs2.exe", "", IncludeScreen: true, Screen: new(Brightness: 4))]);
+
+        try
+        {
+            using var program = new ForegroundFilterWatcher();
+            using var fullscreen = new FullscreenPresetWatcher(new FakeProbe(), new FullscreenDebouncer(cooldown: TimeSpan.Zero));
+            program.Poll(); program.Poll();
+            var programRamp = ScreenColorService.BuildRamp(new ScreenColorSettings(Brightness: 4), baseline);
+            Assert.Equal(programRamp, gamma.Ramp);
+
+            settings.FullscreenPresetEnabled = true;
+            // 全屏轮询先执行，验证不需要等独立程序守护先处理开关。
+            for (var i = 0; i < 4; i++) fullscreen.Poll();
+            var fullscreenRamp = ScreenColorService.BuildRamp(ScreenColorSettings.ForPreset(IccFilterPreset.Vivid), baseline);
+            Assert.Equal(fullscreenRamp, gamma.Ramp);
+            program.Poll();
+
+            settings.FullscreenPresetEnabled = false;
+            program.Poll(); program.Poll();
+            Assert.Equal(fullscreenRamp, gamma.Ramp);
+            fullscreen.Poll();
+            Assert.Equal(baseline, gamma.Ramp);
+            program.Poll(); program.Poll();
+            Assert.Equal(programRamp, gamma.Ramp);
+
+            program.Dispose();
+            Assert.Equal(baseline, gamma.Ramp);
+            Assert.False(PerAppFilterExecution.RestoreOnStartup());
+            Assert.False(FullscreenPendingStore.HasPending());
+        }
+        finally
+        {
+            settings.FilterWatcherEnabled = false;
+            settings.FullscreenPresetEnabled = false;
+            ScreenColorService.ApiOverride = null;
+            ForegroundFilterWatcher.ForegroundProcessOverride = null;
+            ForegroundFilterWatcher.DisplayOverride = null;
+            IccAppRuleStore.Invalidate();
         }
     }
 
@@ -484,6 +545,89 @@ public sealed class FullscreenDetectorTests : IDisposable
             Assert.Contains("FullscreenGammaRollback", logged[0]);
         }
         finally { ErrorLog.WriteOverride = null; }
+    }
+
+    [Fact]
+    public void A_write_error_that_changed_the_ramp_keeps_a_receipt_the_restore_command_can_use()
+    {
+        DisplayTopology.Override = () => DisplayTopology.MarkIndependent([
+            new IccDisplayInfo(@"\\.\DISPLAY1", 123, 0, 0, "0001", true, DisplayId, "Screen A", true),
+        ]);
+        var baseline = LinearRamp();
+        var gamma = new FakeGamma { Ramp = baseline.ToArray(), FailAfterWrite = true };
+        TransientGamma.ApiOverride = gamma;
+
+        Assert.Throws<InvalidOperationException>(() => TransientGamma.Apply(DisplayId, IccFilterPreset.Vivid));
+        Assert.False(baseline.SequenceEqual(gamma.Ramp));
+        Assert.True(FullscreenPendingStore.HasPending());
+
+        var pending = Assert.IsType<FullscreenPending>(FullscreenPendingStore.Load());
+        Assert.Equal(FullscreenPendingStore.LegacyVersion, pending.Version);
+        var owner = Assert.IsType<FilterRecoveryOwner>(pending.Owner);
+        using var live = new StringWriter();
+        Assert.Equal(0, CliHost.Run(["-FilterRestore", "-Json"], live));
+        Assert.Equal(1, gamma.Writes);
+        Assert.True(FullscreenPendingStore.HasPending());
+
+        // PID exists but belongs to a different process lifetime, so logon recovery can proceed.
+        FullscreenPendingStore.Save(pending with { Owner = owner with { StartedUtcTicks = owner.StartedUtcTicks - 1 } });
+        using var failed = new StringWriter();
+        Assert.Equal(1, CliHost.Run(["-FilterRestore", "-Json"], failed));
+        using var failure = JsonDocument.Parse(failed.ToString());
+        Assert.Equal(1, failure.RootElement.GetProperty("errors").GetArrayLength());
+        Assert.True(FullscreenPendingStore.HasPending());
+
+        gamma.FailAfterWrite = false;
+        using var succeeded = new StringWriter();
+        Assert.Equal(0, CliHost.Run(["-FilterRestore", "-Json"], succeeded));
+        Assert.Equal(baseline, gamma.Ramp);
+        Assert.False(FullscreenPendingStore.HasPending());
+    }
+
+    [Fact]
+    public void Fullscreen_icc_keeps_the_desktop_association_and_manual_backup_across_a_failed_restore()
+    {
+        using var display = new MultiDisplayColorTests();
+        FullscreenDetector.DisplayIdentityOverride = _ => "A";
+        EnableFullscreen(onlyForGames: false, channel: FullscreenPresetWatcher.ChannelIcc);
+        IccFilterService.Apply(IccFilterPreset.Warm, "A");
+        var desktop = display.Profiles["A"].ToArray();
+        var hadReceiptAtWrite = false;
+        display.BeforeIccWrite = () => hadReceiptAtWrite = FullscreenPendingStore.HasPending();
+
+        using var watcher = new FullscreenPresetWatcher(new FakeProbe(), new FullscreenDebouncer(cooldown: TimeSpan.Zero));
+        for (var i = 0; i < 4; i++) watcher.Poll();
+        Assert.NotNull(watcher.Status.ActivePreset);
+        Assert.True(hadReceiptAtWrite);
+        Assert.Equal("FpsTune-Vivid-v4.icc", display.Profiles["A"].Last());
+        display.BeforeIccWrite = null;
+
+        display.IgnoreIccRestore = true;
+        SettingsService.Current.FullscreenPresetEnabled = false;
+        watcher.Poll();
+        Assert.True(FullscreenPendingStore.HasPending());
+        Assert.True(IccFilterService.HasRestorableBackup("A"));
+
+        display.IgnoreIccRestore = false;
+        Assert.True(FullscreenPresetWatcher.RestoreOnStartup());
+        Assert.False(FullscreenPendingStore.HasPending());
+        Assert.Equal(desktop, display.Profiles["A"]);
+        Assert.True(IccFilterService.Restore("A"));
+        Assert.Equal(new[] { "a.icm" }, display.Profiles["A"]);
+    }
+
+    [Fact]
+    public void Fullscreen_icc_still_restores_receipts_from_the_legacy_backup_directory()
+    {
+        using var display = new MultiDisplayColorTests();
+        IccFilterService.Apply(IccFilterPreset.Vivid, "A");
+        FullscreenPendingStore.Save(new FullscreenPending(FullscreenPendingStore.LegacyVersion, "A",
+            FullscreenPresetWatcher.ChannelIcc, nameof(IccFilterPreset.Vivid), DateTime.Now));
+
+        Assert.True(FullscreenPresetWatcher.RestoreOnStartup());
+        Assert.False(FullscreenPendingStore.HasPending());
+        Assert.Equal(new[] { "a.icm" }, display.Profiles["A"]);
+        Assert.False(IccFilterService.HasRestorableBackup("A"));
     }
 
     [Fact]

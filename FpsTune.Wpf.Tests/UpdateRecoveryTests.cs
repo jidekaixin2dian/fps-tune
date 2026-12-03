@@ -41,18 +41,20 @@ public sealed class UpdateRecoveryTests : IDisposable
         DiagnosticReportExporter.BaseDirOverride = null;
         Directory.Delete(_root, true);
     }
-    internal static UpdateInfo Info(string tag = "v0.2.8-beta")
+    internal static UpdateInfo Info(string tag = "v0.2.8-beta", bool directoryInstaller = false)
     {
         tag = tag.StartsWith('v') ? tag : "v" + tag;
         Assert.True(UpdateService.TryNormalizeVersion(tag, out var version));
         const string prefix = "https://github.com/jidekaixin2dian/fps-tune/releases/";
         return new(version, prefix + "tag/" + tag, "notes", prefix + "download/" + tag + "/" + UpdateService.InstallerAssetName(version),
-            prefix + "download/" + tag + "/" + UpdateService.ChecksumAssetName(version), tag);
+            prefix + "download/" + tag + "/" + UpdateService.ChecksumAssetName(version), tag)
+        { LiteInstallerUrl = directoryInstaller ? UpdateService.ReleaseAssetUrl(tag, UpdateService.LiteInstallerAssetName(version)) : null };
     }
     private CachedUpdatePackage Package(UpdateInfo info, byte[]? content = null)
     {
         var package = new CachedUpdatePackage(Guid.NewGuid().ToString("N"), info.Version, info.ReleaseTag!,
-            Convert.ToHexString(SHA256.HashData(content ?? [1, 2, 3, 4])));
+            Convert.ToHexString(SHA256.HashData(content ?? [1, 2, 3, 4])))
+        { DirectoryInstaller = UpdateService.HasDirectoryInstaller(info) };
         var path = UpdateRecovery.PackagePath(package);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, content ?? [1, 2, 3, 4]);
@@ -142,6 +144,41 @@ public sealed class UpdateRecoveryTests : IDisposable
         Assert.DoesNotContain(zip.Entries, e => e.FullName.StartsWith("updates/"));
         Assert.Equal("original settings", File.ReadAllText(Path.Combine(_root, "settings.json")));
         Assert.Equal("original restore receipt", File.ReadAllText(Path.Combine(_root, "display-quality", "original.json")));
+    }
+
+    [Fact]
+    public async Task Legacy_update_receipt_is_read_by_the_new_directory_build_and_unsafe_rollback_is_blocked()
+    {
+        UpdateRecovery.CurrentVersionOverride = "0.8.0";
+        // 0.8.0 only recorded the full installer and checksum, even when the release included a Lite asset.
+        await UpdateInstaller.InstallAsync(Info("0.9.0"), _ => { }, default);
+        var attempt = UpdateRecovery.Recent()!;
+        Assert.Equal("v0.9.0", attempt.Target.ReleaseTag);
+        Assert.Null(attempt.Target.LiteInstallerUrl);
+        Assert.True(UpdateRecovery.CanRollback(attempt));
+
+        File.WriteAllText(Path.Combine(attempt.InstallDirectory, "FpsTune.deps.json"), "{}");
+        Assert.False(UpdateRecovery.CanRollback(attempt));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => UpdateInstaller.RollbackAsync(attempt, _ => { }, default));
+        UpdateRecovery.SaveOutcome(new(attempt.Id, "awaiting-startup", "installer-exit", 0));
+        Assert.Equal("succeeded", UpdateRecovery.ResolveStartup("0.9.0", Path.Combine(attempt.InstallDirectory, "FpsTune.exe"))!.Status);
+        Assert.Equal(attempt.Id, UpdateRecovery.Recent()!.Id);
+        Assert.NotNull(UpdateRecovery.ProtectedCopy(attempt));
+    }
+
+    [Fact]
+    public async Task Future_dual_setup_is_verified_and_can_roll_back_to_the_0_9_directory_layout()
+    {
+        UpdateRecovery.CurrentVersionOverride = "0.9.0";
+        UpdateRecovery.ReleaseOverride = (tag, _) => Task.FromResult<UpdateInfo?>(Info(tag, directoryInstaller: true));
+        File.WriteAllText(Path.Combine(UpdateRecovery.InstallDirectoryOverride!, "FpsTune.deps.json"), "{}");
+        await UpdateInstaller.InstallAsync(Info("1.0.0", directoryInstaller: true), _ => { }, default);
+        var attempt = UpdateRecovery.Recent()!;
+        Assert.Equal("v1.0.0", attempt.Target.ReleaseTag);
+        Assert.True(UpdateRecovery.LoadPackage(attempt.PackageId).DirectoryInstaller);
+        Assert.True(UpdateRecovery.CanRollback(attempt));
+        await UpdateInstaller.RollbackAsync(attempt, _ => { }, default);
+        Assert.Equal("v0.9.0", UpdateRecovery.Recent()!.Target.ReleaseTag);
     }
     [Fact]
     public async Task Retry_rechecks_release_and_package_keeps_old_attempt_and_never_extracts_stale_protection_copy()

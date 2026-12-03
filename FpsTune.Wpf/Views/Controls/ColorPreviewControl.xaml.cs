@@ -109,7 +109,7 @@ public partial class ColorPreviewControl : UserControl
                 image.CacheOption = BitmapCacheOption.OnLoad;
                 image.DecodePixelWidth = 1920;
                 image.UriSource = new Uri("pack://application:,,,/FpsTune;component/Assets/PreviewScenes/"
-                    + (index == 0 ? "delta-force.png" : "valorant.png"));
+                    + (index == 0 ? "delta-force.jpg" : "valorant.jpg"));
                 image.EndInit(); image.Freeze(); return image;
             });
             if (source is null || generation != _loadGeneration || !IsVisible) return;

@@ -246,6 +246,8 @@ public static partial class NativeOptimizationEngine
                 return ApplyFilterKeysOff();
             case "cpu-epp-ac":
             case "cpu-max-ac":
+            case "cpu-freq-unlock":
+            case "cpu-pcore-sched":
             case "wifi-performance-ac":
             case "disk-awake-ac":
                 var power = PowerOption.For(item.Id);

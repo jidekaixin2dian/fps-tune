@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FpsTune.Wpf.Core;
@@ -50,6 +51,33 @@ public static class GainArchiveService
         return GainArchiveEntry.Fingerprint(hardware.Gpu, hardware.Cpu, DriverVersion());
     }
 
+    private static readonly Lazy<string?> MachineKey = new(ReadMachineKey);
+    internal static string? CurrentMachineKey() => MachineKey.Value;
+
+    private static string? ReadMachineKey()
+    {
+        try
+        {
+            using var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+            using var key = root.OpenSubKey(@"SOFTWARE\Microsoft\Cryptography");
+            return Guid.TryParse(key?.GetValue("MachineGuid") as string, out var guid)
+                ? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"FpsTune.GainArchive|{guid:D}"))) : null;
+        }
+        catch { return null; }
+    }
+
+    internal static event Action? ArchiveChanged;
+
+    private static void PublishArchiveChanged()
+    {
+        if (ArchiveChanged is not { } listeners) return;
+        foreach (Action listener in listeners.GetInvocationList())
+        {
+            try { listener(); }
+            catch (Exception ex) { FailureLog.Record("gain-archive.changed", ex); }
+        }
+    }
+
     private static string DriverVersion()
     {
         try
@@ -62,22 +90,26 @@ public static class GainArchiveService
     }
 
     /// <summary>读取档案。损坏 / 未来 schema 时留档原文件并返回空档案；读取失败同样按空处理。</summary>
-    public static GainArchive Load()
+    public static GainArchive Load() => ReadArchive(preserveMalformed: true);
+
+    internal static GainArchive LoadReadOnly() => ReadArchive(preserveMalformed: false);
+
+    private static GainArchive ReadArchive(bool preserveMalformed)
     {
         try
         {
             if (!File.Exists(FilePath)) return new GainArchive(GainArchive.CurrentSchemaVersion, []);
             var json = File.ReadAllText(FilePath, Encoding.UTF8);
             var archive = JsonSerializer.Deserialize<GainArchive>(json, JsonOpts);
-            if (archive is null)
+            if (archive?.Entries is null)
             {
-                AtomicFile.PreserveCorrupt(FilePath);
+                if (preserveMalformed) AtomicFile.PreserveCorrupt(FilePath);
                 return new GainArchive(GainArchive.CurrentSchemaVersion, []);
             }
             if (archive.SchemaVersion > GainArchive.CurrentSchemaVersion)
             {
                 // 未来版本：原文件留档拒绝改写；本版本按空档案继续工作。
-                PreserveFuture(FilePath);
+                if (preserveMalformed) PreserveFuture(FilePath);
                 return new GainArchive(GainArchive.CurrentSchemaVersion, []);
             }
             return archive with { Entries = archive.Entries.TakeLast(Capacity).ToList() };
@@ -85,8 +117,11 @@ public static class GainArchiveService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                                    or System.Text.Json.JsonException or InvalidOperationException)
         {
-            try { AtomicFile.PreserveCorrupt(FilePath); } catch { /* 留档失败不阻塞读取。 */ }
-            ErrorLog.Write("gain-archive", ex);
+            if (preserveMalformed)
+            {
+                try { AtomicFile.PreserveCorrupt(FilePath); } catch { /* 留档失败不阻塞读取。 */ }
+                ErrorLog.Write("gain-archive", ex);
+            }
             return new GainArchive(GainArchive.CurrentSchemaVersion, []);
         }
     }
@@ -108,6 +143,7 @@ public static class GainArchiveService
             AtomicFile.WriteAllTextDurable(FilePath,
                 JsonSerializer.Serialize(new GainArchive(GainArchive.CurrentSchemaVersion, entries), JsonOpts),
                 new UTF8Encoding(false));
+            PublishArchiveChanged();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
@@ -168,6 +204,7 @@ public static class GainArchiveService
             AtomicFile.WriteAllTextDurable(FilePath,
                 JsonSerializer.Serialize(new GainArchive(GainArchive.CurrentSchemaVersion, entries), JsonOpts),
                 new UTF8Encoding(false));
+            PublishArchiveChanged();
             return preview;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)

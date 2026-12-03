@@ -133,13 +133,17 @@ public static class OptimizationCatalog
             var data = Parse(LoadJson());
             // 按机器能力收敛可用性：不支持的项目置灰保留在列表里而不是消失，
             // 避免备份/预设引用凭空失效。
-            if (!NativePowerOverlay.IsSupported() || !WindowsVersionHelper.IsBuildAtLeast(22621))
+            var supportsOverlay = NativePowerOverlay.IsSupported();
+            var supportsWindowedGames = WindowsVersionHelper.IsBuildAtLeast(22621);
+            var supportsHybridScheduling = CpuTopology.HasHybridCores() == true;
+            if (!supportsOverlay || !supportsWindowedGames || !supportsHybridScheduling)
                 data = new CatalogData
                 {
                     Items = data.Items.Select(i => i switch
                     {
-                        _ when i.Id == "power-overlay-perf" && !NativePowerOverlay.IsSupported() => i with { Available = false },
-                        _ when i.Id == "windowed-games-opt" && !WindowsVersionHelper.IsBuildAtLeast(22621) => i with { Available = false },
+                        _ when i.Id == "power-overlay-perf" && !supportsOverlay => i with { Available = false },
+                        _ when i.Id == "windowed-games-opt" && !supportsWindowedGames => i with { Available = false },
+                        _ when i.Id == "cpu-pcore-sched" && !supportsHybridScheduling => i with { Available = false },
                         _ => i,
                     }).ToList(),
                     Order = data.Order,

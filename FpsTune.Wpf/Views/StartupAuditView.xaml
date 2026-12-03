@@ -2,18 +2,20 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     Background="{DynamicResource AppBackgroundBrush}">
-    <Grid Margin="32,26,32,28">
+    <Grid Margin="28,16,28,20">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-        <Grid Margin="0,0,0,18">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <StackPanel>
-                <TextBlock Text="{DynamicResource Str.StartupAuditTitle}" Style="{StaticResource PageTitleStyle}"/>
-                <TextBlock Text="{DynamicResource Str.StartupIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-                <TextBlock x:Name="AuditStatus" Style="{StaticResource MutedTextStyle}" FontSize="13" TextWrapping="Wrap" Margin="0,6,0,0"/>
-            </StackPanel>
-            <Button x:Name="RefreshButton" Grid.Column="1" Content="{DynamicResource Str.StartupRefresh}" Style="{StaticResource SecondaryButtonStyle}"
-                    Click="Refresh_Click" VerticalAlignment="Top" Margin="20,0,0,0"/>
-        </Grid>
+        <Border Style="{StaticResource PageHeaderBarStyle}">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="{DynamicResource Str.StartupAuditTitle}" Style="{StaticResource PageTitleStyle}"/>
+                    <TextBlock Text="{DynamicResource Str.StartupIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                    <TextBlock x:Name="AuditStatus" Style="{StaticResource MutedTextStyle}" FontSize="13" TextWrapping="Wrap" Margin="0,5,0,0"/>
+                </StackPanel>
+                <Button x:Name="RefreshButton" Grid.Column="1" Content="{DynamicResource Str.StartupRefresh}" Style="{StaticResource SecondaryButtonStyle}"
+                        Click="Refresh_Click" VerticalAlignment="Center" Margin="20,0,0,0"/>
+            </Grid>
+        </Border>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="0,0,14,0">
                 <Border Style="{StaticResource CardStyle}">

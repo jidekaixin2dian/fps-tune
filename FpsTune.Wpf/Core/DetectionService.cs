@@ -155,6 +155,9 @@ public static class DetectionService
         var audio = GetAudioExclusiveCheck();
         checks.Add(new Check("音频独占模式", audio.Status, audio.Message));
 
+        // 第一性原理 CPU/内存/虚拟化/外部冲突体检
+        checks.AddRange(BottleneckDiagnostics.BuildChecks());
+
         // 服务检查：只报「运行状态 + 启动类型」两项事实，不判好坏——
         // SysMain / WSearch 被关可能是用户自己用优化项干的，报成异常会自相矛盾。
         checks.Add(ServiceCheck(Str.T("Str.ServiceCheckPrefetch"), "SysMain", "WSearch"));
@@ -476,7 +479,7 @@ public static class DetectionService
             "game-mode" => GetGameModeState(),
             "dvr-off" => GetDvrOffState(),
             "power-ultimate" => GetPowerUltimateState(),
-            "cpu-epp-ac" or "cpu-max-ac" or "wifi-performance-ac" or "disk-awake-ac" => GetProcessorPowerState(item.Id),
+            "cpu-epp-ac" or "cpu-max-ac" or "cpu-freq-unlock" or "cpu-pcore-sched" or "wifi-performance-ac" or "disk-awake-ac" => GetProcessorPowerState(item.Id),
             "power-tuning" => GetPowerTuningState(),
             "pcie-aspm-off" => GetPcieAspmState(),
             "nic-power-save-off" => GetNicPowerSaveState(),
@@ -549,7 +552,15 @@ public static class DetectionService
         {
             var option = PowerOption.For(id);
             var value = option.Read(NativePowerSettings.RequireActiveGuid());
-            return (value == option.Target, id == "wifi-performance-ac" ? (value == 0 ? Str.T("Str.PowerWifiPerformance") : Str.T("Str.PowerWifiLevel", value)) : id == "disk-awake-ac" ? (value == 0 ? Str.T("Str.PowerDiskAwake") : Str.T("Str.PowerDiskTimeout", value)) : value + "% (AC)");
+            var current = id switch
+            {
+                "wifi-performance-ac" => value == 0 ? Str.T("Str.PowerWifiPerformance") : Str.T("Str.PowerWifiLevel", value),
+                "disk-awake-ac" => value == 0 ? Str.T("Str.PowerDiskAwake") : Str.T("Str.PowerDiskTimeout", value),
+                "cpu-freq-unlock" => value == 0 ? Str.T("Str.PowerFreqUnlimited") : Str.T("Str.PowerFreqCapped", value),
+                "cpu-pcore-sched" => value == 2 ? Str.T("Str.PowerSchedPcore") : Str.T("Str.PowerSchedMode", value),
+                _ => value + "% (AC)"
+            };
+            return (value == option.Target, current);
         }
         catch (Exception ex) { return (false, PrivacyScrub.Sanitize(ex.Message)); }
     }

@@ -87,7 +87,7 @@ public static class ScreenColorService
     internal static IScreenGammaApi? ApiOverride;
     internal static string? BackupDirOverride;
     private static IScreenGammaApi Api => ApiOverride ?? new ScreenGammaApi();
-    private static string DirectoryPath => BackupDirOverride ?? Path.Combine(UserDataPaths.Root, "screen-color");
+    private static string DirectoryPath => PerAppFilterExecution.BackupDirectory(BackupDirOverride ?? Path.Combine(UserDataPaths.Root, "screen-color"));
     private static string ReceiptPath(string id) => DisplayBackupFiles.PathFor(DirectoryPath, "color", id);
     private sealed record Receipt(string Identity, string DisplayName, ushort[] Original, ushort[] Expected,
         ScreenColorSettings Settings, ushort[]? Previous = null);

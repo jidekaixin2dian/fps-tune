@@ -22,8 +22,8 @@ public partial class WhatsNewWindow : Window
         if (WhatsNewService.Pending() is not { } notice) return;
         var window = new WhatsNewWindow(notice) { Owner = owner };
         DialogService.PrepareWindowForTest?.Invoke(window);
-        try { window.ShowDialog(); }
-        finally { WhatsNewService.MarkSeen(notice); }
+        window.ShowDialog();
+        WhatsNewService.MarkSeen(notice);
     }
 
     private void Header_Drag(object sender, MouseButtonEventArgs e)

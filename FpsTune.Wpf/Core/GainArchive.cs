@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 
 namespace FpsTune.Wpf.Core;
 
@@ -22,12 +23,24 @@ public sealed record GainArchiveEntry(
     bool RolledBack,
     string MachineFingerprint)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? GameKey { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MachineKey { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? P1Base { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? P1Test { get; init; }
+
     /// <summary>
     /// 去重键 = 内容键（不含时间）：同一游戏、同一批项目、同一结论与数值的对照视为同一条，
     /// 重复追加（含导出导入往返）只留一份；不同内容的对照即使同一分钟也是两条独立记录。
     /// </summary>
     internal string DedupeKey => string.Create(CultureInfo.InvariantCulture,
-        $"{GameId}|{string.Join(",", Items)}|{Verdict}|{AvgBase:0.##}|{AvgTest:0.##}|{AvgDiffPct:0.##}|{AvgDiffLowerPct:0.##}|{AvgDiffUpperPct:0.##}|{P1DiffPct:0.##}|{P99DiffPct:0.##}|{SegmentsBefore}|{SegmentsAfter}|{SampleSeconds}|{RolledBack}|{MachineFingerprint}");
+        $"{GameId}|{string.Join(",", Items)}|{Verdict}|{AvgBase:0.##}|{AvgTest:0.##}|{AvgDiffPct:0.##}|{AvgDiffLowerPct:0.##}|{AvgDiffUpperPct:0.##}|{P1DiffPct:0.##}|{P99DiffPct:0.##}|{SegmentsBefore}|{SegmentsAfter}|{SampleSeconds}|{RolledBack}|{MachineFingerprint}|{GameKey}|{MachineKey}|{P1Base:0.##}|{P1Test:0.##}");
 
     internal static string Fingerprint(string gpu, string cpu, string driverVersion) =>
         string.Create(CultureInfo.InvariantCulture, $"{gpu}|{driverVersion}|{cpu}|{Environment.ProcessorCount}");

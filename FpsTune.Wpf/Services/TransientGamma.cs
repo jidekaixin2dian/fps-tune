@@ -16,12 +16,14 @@ internal sealed record FullscreenPending(
     string Preset,
     DateTime AppliedAt,
     ushort[]? Original = null,
-    ushort[]? Expected = null);
+    ushort[]? Expected = null,
+    FilterRecoveryOwner? Owner = null);
 
 /// <summary>单文件凭证（全机只有一份：同一时刻只允许一个显示器处于全屏方案状态）。</summary>
 internal static class FullscreenPendingStore
 {
-    internal const int CurrentVersion = 1;
+    internal const int LegacyVersion = 1;
+    internal const int CurrentVersion = 2;
     private const int RampLength = 768;
 
     /// <summary>测试注入：换目录等于换文件。</summary>
@@ -31,21 +33,25 @@ internal static class FullscreenPendingStore
 
     internal static string FilePath => Path.Combine(DirectoryPath, "pending.json");
 
+    internal static bool HasPending()
+    {
+        try { _ = File.GetAttributes(FilePath); return true; }
+        catch (FileNotFoundException) { return false; }
+        catch (DirectoryNotFoundException) { return false; }
+    }
+
     internal static FullscreenPending? Load()
     {
         try
         {
-            if (!File.Exists(FilePath)) return null;
-            if (new FileInfo(FilePath).Length > 256 * 1024) throw new InvalidDataException(Str.T("Str.ColorBackupLarge"));
-            return Validate(JsonSerializer.Deserialize<FullscreenPending>(File.ReadAllText(FilePath, Encoding.UTF8)));
+            using var stream = File.Open(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length > 256 * 1024) throw new InvalidDataException(Str.T("Str.ColorBackupLarge"));
+            return Validate(JsonSerializer.Deserialize<FullscreenPending>(stream))
+                ?? throw new InvalidDataException(Str.T("Str.ColorBackupInvalid"));
         }
-        catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException)
-        {
-            // 损坏的凭证不能静默当成「没有改动」，但也不能让启动崩掉：留档后清掉。
-            try { AtomicFile.PreserveCorrupt(FilePath); } catch { }
-            try { File.Delete(FilePath); } catch { }
-            return null;
-        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (JsonException ex) { throw new InvalidDataException(Str.T("Str.ColorBackupInvalid"), ex); }
     }
 
     internal static void Save(FullscreenPending pending)
@@ -55,22 +61,12 @@ internal static class FullscreenPendingStore
         AtomicFile.WriteAllTextDurable(FilePath, JsonSerializer.Serialize(pending), new UTF8Encoding(false));
     }
 
-    internal static void Delete()
-    {
-        try
-        {
-            if (File.Exists(FilePath)) File.Delete(FilePath);
-        }
-        catch
-        {
-            // 删不掉不影响还原结果；下次启动会再试一次还原（幂等）。
-        }
-    }
+    internal static void Delete() => File.Delete(FilePath);
 
     internal static FullscreenPending? Validate(FullscreenPending? pending)
     {
         if (pending is null) return null;
-        if (pending.Version != CurrentVersion) throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
+        if (pending.Version is not (LegacyVersion or CurrentVersion)) throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
         if (string.IsNullOrWhiteSpace(pending.Identity) || pending.Identity.Length > 4096)
             throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
         if (pending.Channel is not (FullscreenPresetWatcher.ChannelGamma or FullscreenPresetWatcher.ChannelIcc))
@@ -106,8 +102,8 @@ internal static class TransientGamma
 
         var snapshot = Api.Read(display);
         var expected = ScreenColorService.BuildRamp(ScreenColorSettings.ForPreset(preset), snapshot);
-        var pending = new FullscreenPending(FullscreenPendingStore.CurrentVersion, identity,
-            FullscreenPresetWatcher.ChannelGamma, preset.ToString(), DateTime.Now, snapshot, expected);
+        var pending = new FullscreenPending(FullscreenPendingStore.LegacyVersion, identity,
+            FullscreenPresetWatcher.ChannelGamma, preset.ToString(), DateTime.Now, snapshot, expected, FilterRecoveryOwner.Current);
 
         // 先落盘再改屏：这两步之间崩溃也不能丢掉还原依据。
         FullscreenPendingStore.Save(pending);
@@ -120,7 +116,12 @@ internal static class TransientGamma
             if (!ScreenColorService.Matches(Api.Read(display), expected))
             {
                 // 读回不一致说明这版 LUT 没被接受：立即把快照写回去，别把失败留在屏上。
-                try { Api.Write(display, snapshot); }
+                try
+                {
+                    Api.Write(display, snapshot);
+                    if (!ScreenColorService.Matches(Api.Read(display), snapshot))
+                        throw new InvalidOperationException(Str.T("Str.ColorRestoreFailed"));
+                }
                 catch (Exception rollbackError)
                 {
                     rollbackFailed = true;
@@ -133,7 +134,14 @@ internal static class TransientGamma
         }
         catch
         {
-            if (!rollbackFailed) FullscreenPendingStore.Delete();
+            if (!rollbackFailed)
+            {
+                try
+                {
+                    if (ScreenColorService.Matches(Api.Read(display), snapshot)) FullscreenPendingStore.Delete();
+                }
+                catch (Exception ex) { ErrorLog.Write("FullscreenGammaReceipt", ex); }
+            }
             throw;
         }
 

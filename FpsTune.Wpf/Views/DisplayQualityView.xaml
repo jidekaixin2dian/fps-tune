@@ -40,23 +40,25 @@
 
     </UserControl.Resources>
     <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="32,26,32,28">
+        <StackPanel Margin="28,16,28,20">
 
             <!-- 页头：左标题说明，右当前游戏（DLSS / 驱动 3D 共用的上下文） -->
-            <Grid Margin="0,0,0,14">
-                <StackPanel>
-                    <TextBlock Text="{DynamicResource Str.DisplayTitle}" Style="{StaticResource PageTitleStyle}"/>
-                    <TextBlock Text="{DynamicResource Str.DisplayIntro}"
-                               Style="{StaticResource MutedTextStyle}" Margin="0,6,0,0"/>
-                </StackPanel>
-                <Border x:Name="GameChip" Style="{StaticResource ChipStyle}"
-                        HorizontalAlignment="Right" VerticalAlignment="Bottom"
-                        Padding="10,4" Visibility="Collapsed">
-                    <TextBlock x:Name="GameChipText" Text=""
-                               FontSize="13"
-                               Foreground="{DynamicResource TextSecondaryBrush}"/>
-                </Border>
-            </Grid>
+            <Border Style="{StaticResource PageHeaderBarStyle}">
+                <Grid>
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Str.DisplayTitle}" Style="{StaticResource PageTitleStyle}"/>
+                        <TextBlock Text="{DynamicResource Str.DisplayIntro}"
+                                   Style="{StaticResource MutedTextStyle}" Margin="0,5,0,0"/>
+                    </StackPanel>
+                    <Border x:Name="GameChip" Style="{StaticResource ChipStyle}"
+                            HorizontalAlignment="Right" VerticalAlignment="Center"
+                            Padding="10,4" Visibility="Collapsed">
+                        <TextBlock x:Name="GameChipText" Text=""
+                                   FontSize="13"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"/>
+                    </Border>
+                </Grid>
+            </Border>
 
             <!-- 二级页签（用户反馈：数字振动与 ICC 合并一签）：一次只看一组卡片，徽标显示当前状态 -->
             <WrapPanel Margin="0,0,0,14">

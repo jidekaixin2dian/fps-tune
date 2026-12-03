@@ -39,11 +39,11 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        _navButtons = BuildNavButtons();
+        InitializeDockNavigation();
         InitializeCommandPalette();
         HookGameContextService();
 
-        PageHost.Content = GetPage("home");
+        SwitchPage("home", GetPage("home"));
         // 托盘图标随应用启动常驻(与最小化设置无关); 设置只控制最小化行为
         if (UserDataPaths.RootOverride is null) TrayService.EnsureCreated();
 
@@ -68,10 +68,10 @@ public partial class MainWindow : Window
             App.CloseHud();
             _updateLifetime.Cancel();
             _updateCard?.Cancel();
+            CancelPendingTrayTrim();
             TrayService.Dispose();
             ReleaseHotkeys();
         };
-        Loaded += (_, _) => { if (UserDataPaths.RootOverride is null) _ = CheckStartupUpdateAsync(); };
         // 全局滚轮穿透：滑块/下拉框不再吞掉滚轮，页面能一路滚到底（各页面都受益）。
         Views.Controls.WheelPassthrough.Attach(this);
     }

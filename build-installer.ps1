@@ -1,26 +1,24 @@
-﻿# Build installer with Inno Setup
+﻿# Build offline full + lite online installers with Inno Setup
 [CmdletBinding()]
 param(
     [string]$IsccPath = $env:ISCC_PATH,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [switch]$Candidate,
+    [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+. (Join-Path $root 'tools/release-build-context.ps1')
 
 $propsPath = Join-Path $root 'Directory.Build.props'
 [xml]$propsXml = Get-Content $propsPath -Raw -Encoding UTF8
-# 安装器版本取 VersionPrefix（数字三段，与发布产物目录名一致）；预发布标识（VersionSuffix）不进安装器文件名
 $version = $null
 foreach ($pg in @($propsXml.Project.PropertyGroup)) { if ($pg.VersionPrefix) { $version = [string]$pg.VersionPrefix; break } }
 if (-not $version) { Write-Error 'Directory.Build.props 缺少 <VersionPrefix>'; exit 1 }
 $version = $version.Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+$') { Write-Error 'Directory.Build.props 的 <VersionPrefix> 必须是三段版本号'; exit 1 }
-
-$singleExe = Join-Path $root "dist\single-file-$version\FpsTune.exe"
-$portableZip = Join-Path $root "dist\FpsTune-Portable-$version.zip"
-$installer = Join-Path $root "dist\installer\FpsTune-Setup-$version.exe"
-$manifest = Join-Path $root "dist\SHA256SUMS-v$version.txt"
 
 $isccCandidates = @()
 if ($IsccPath) {
@@ -33,17 +31,18 @@ else {
         if ($base) { $isccCandidates += Join-Path $base 'Inno Setup 6\ISCC.exe' }
     }
 }
-$iscc = $isccCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+$probeErrors = @()
+$iscc = $isccCandidates | Where-Object {
+    Test-Path -LiteralPath $_ -PathType Leaf -ErrorAction SilentlyContinue -ErrorVariable +probeErrors
+} | Select-Object -First 1
 if (-not $iscc) {
     throw ("Cannot locate ISCC.exe in this execution environment (user: $([Environment]::UserName)). " +
-        "This does not prove Inno Setup is uninstalled. Pass -IsccPath or set ISCC_PATH. Checked: " +
-        ($isccCandidates -join '; '))
+        "Pass -IsccPath or set ISCC_PATH. Checked: " + ($isccCandidates -join '; ') +
+        $(if ($probeErrors.Count) { ". Access errors: " + (($probeErrors | ForEach-Object Exception | ForEach-Object Message) -join '; ') }))
 }
 $iscc = (Get-Item -LiteralPath $iscc).FullName
 Write-Host "Using Inno Setup: $iscc"
 try {
-    # ProcessStartInfo avoids Windows PowerShell 5.1 treating native help on
-    # stderr as a terminating PowerShell error under ErrorActionPreference=Stop.
     $probe = New-Object System.Diagnostics.Process
     $probe.StartInfo.FileName = $iscc
     $probe.StartInfo.Arguments = '/?'
@@ -59,12 +58,11 @@ try {
     $compilerExit = $probe.ExitCode
 }
 catch {
-    throw "ISCC.exe exists at '$iscc', but could not be started. Check sandbox/Windows execution permissions; do not reinstall based on this error. Details: $($_.Exception.Message)"
+    throw "ISCC.exe exists at '$iscc', but could not be started. Details: $($_.Exception.Message)"
 }
 finally {
     if ($probe) { $probe.Dispose() }
 }
-# ISCC 6 returns 1 for /? even when help is successfully displayed.
 if ($compilerExit -notin @(0, 1) -or ($compilerHelp -join "`n") -notmatch 'Inno Setup.*Command-Line Compiler') {
     throw "ISCC.exe probe failed (exit=$compilerExit): $compilerHelp"
 }
@@ -73,51 +71,95 @@ if ($CheckOnly) {
     return
 }
 
-if (-not (Test-Path $singleExe)) {
-    Write-Error "Single-file EXE not found: $singleExe. Run .\publish-release.ps1 first."
-    exit 1
-}
-if (-not (Test-Path -LiteralPath $portableZip)) {
-    Write-Error "Versioned portable zip not found: $portableZip. Run .\publish-release.ps1 first."
-    exit 1
+$dist = Resolve-ReleaseOutputDirectory $root $OutputDirectory -Candidate:$Candidate
+$offlineDir = Assert-ReleaseOutputPath (Join-Path $dist "offline-folder-$version") $dist
+$liteDir = Assert-ReleaseOutputPath (Join-Path $dist "folder-$version") $dist
+$offlineExe = Join-Path $offlineDir 'FpsTune.exe'
+$liteExe = Join-Path $liteDir 'FpsTune.exe'
+$portableZip = Assert-ReleaseOutputPath (Join-Path $dist "FpsTune-Portable-$version.zip") $dist
+$installerDir = Assert-ReleaseOutputPath (Join-Path $dist 'installer') $dist
+$manifest = Assert-ReleaseOutputPath (Join-Path $dist "SHA256SUMS-v$version.txt") $dist
+$artifactNames = @("FpsTune-Setup-$version.exe", "FpsTune-Setup-Lite-$version.exe")
+
+foreach ($required in @($offlineExe, $liteExe, $portableZip)) {
+    if (-not (Test-Path -LiteralPath $required -PathType Leaf)) {
+        Write-Error "Required publish payload not found: $required. Run .\publish-release.ps1 first."
+        exit 1
+    }
 }
 
 Write-Host "App version: $version"
 & (Join-Path $root 'tools/verify-licenses.ps1')
-$head = (& git -C $root rev-parse HEAD | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify committed build source.' }
-& git -C $root diff --quiet HEAD
-if ($LASTEXITCODE -ne 0) { throw 'Installer requires clean tracked source.' }
+$sourceIdentity = Get-ReleaseSourceIdentity $root -Candidate:$Candidate
 $suffix = [string]$propsXml.Project.PropertyGroup.VersionSuffix
 $displayVersion = if ($suffix) { "$version-$suffix" } else { $version }
-if ([Diagnostics.FileVersionInfo]::GetVersionInfo($singleExe).ProductVersion -cne "$displayVersion+$head") {
-    throw 'Single executable is not from the current committed source. Rebuild before packaging.'
-}
-foreach ($legalFile in @('LICENSE','THIRD-PARTY-NOTICES.txt')) {
-    $packaged = Join-Path (Split-Path $singleExe -Parent) $legalFile
-    if (-not (Test-Path -LiteralPath $packaged) -or
-        (Get-FileHash -LiteralPath $packaged).Hash -ne (Get-FileHash (Join-Path $root $legalFile)).Hash) {
-        throw "Installer payload lacks the reviewed license: $legalFile"
+Assert-ReleaseTagAvailable $root $displayVersion $sourceIdentity -Candidate:$Candidate
+foreach ($exe in @($offlineExe, $liteExe)) {
+    if ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion -cne "$displayVersion+$sourceIdentity") {
+        throw "Executable is not from the current packaging source ($exe)."
     }
 }
-$oldHashes = Get-Content -LiteralPath $manifest
-foreach ($asset in @(@{Path=$singleExe;Name='FpsTune.exe'},@{Path=$portableZip;Name="FpsTune-Portable-$version.zip"})) {
-    $expected = (Get-FileHash -LiteralPath $asset.Path).Hash + '  ' + $asset.Name
-    if ($expected -notin $oldHashes) { throw "Asset changed since publication gate: $($asset.Name)" }
-}
-& (Join-Path $root 'tools\generate-installer-art.ps1') -OutputDirectory (Join-Path $root 'dist\installer-art')
-& $iscc "/DMyAppVersion=$version" (Join-Path $root 'installer\setup.iss')
-if ($LASTEXITCODE -ne 0) { exit 1 }
-if (-not (Test-Path -LiteralPath $installer)) {
-    Write-Error "Installer did not produce expected file: $installer"
-    exit 1
+foreach ($dir in @($offlineDir, $liteDir)) {
+    Assert-ReleasePayloadManifest $dir
+    foreach ($legalFile in @('LICENSE','THIRD-PARTY-NOTICES.txt')) {
+        $packaged = Join-Path $dir $legalFile
+        if (-not (Test-Path -LiteralPath $packaged) -or
+            (Get-FileHash -LiteralPath $packaged).Hash -ne (Get-FileHash (Join-Path $root $legalFile)).Hash) {
+            throw "Installer payload lacks the reviewed license ($dir): $legalFile"
+        }
+    }
 }
 
-$hashLines = @(
-    "$((Get-FileHash -LiteralPath $singleExe -Algorithm SHA256).Hash)  FpsTune.exe",
-    "$((Get-FileHash -LiteralPath $portableZip -Algorithm SHA256).Hash)  FpsTune-Portable-$version.zip",
-    "$((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash)  FpsTune-Setup-$version.exe"
-)
-[System.IO.File]::WriteAllLines($manifest, [string[]]$hashLines, [System.Text.UTF8Encoding]::new($false))
+$runtimeConfig = Get-Content -LiteralPath (Join-Path $liteDir 'FpsTune.runtimeconfig.json') -Raw | ConvertFrom-Json
+$frameworks = @($runtimeConfig.runtimeOptions.frameworks | Where-Object name -in @('Microsoft.NETCore.App', 'Microsoft.WindowsDesktop.App'))
+$runtimeVersions = @($frameworks.version | Sort-Object -Unique)
+if ($frameworks.Count -ne 2 -or $runtimeVersions.Count -ne 1 -or $runtimeVersions[0] -notmatch '^10\.0\.\d+$') {
+    throw 'Lite payload does not declare the expected .NET 10 and Windows Desktop runtime versions.'
+}
+$runtimeVersion = [version]$runtimeVersions[0]
+
+$oldHashes = Get-Content -LiteralPath $manifest
+$expectedZip = (Get-FileHash -LiteralPath $portableZip).Hash + '  ' + "FpsTune-Portable-$version.zip"
+if ($expectedZip -notin $oldHashes) { throw 'Portable zip changed since publication gate.' }
+
+$stage = Assert-ReleaseOutputPath (Join-Path $dist ('installer-build-' + [guid]::NewGuid().ToString('N'))) $dist
+$art = Join-Path $stage 'art'
+try {
+    & (Join-Path $root 'tools\generate-installer-art.ps1') -OutputDirectory $art
+
+    foreach ($flavor in @(@{ Name = 'offline'; Payload = $offlineDir }, @{ Name = 'lite'; Payload = $liteDir })) {
+        Write-Host "Building $($flavor.Name) installer..."
+        $compilerArgs = @("/DMyAppVersion=$version", "/DMyAppFlavor=$($flavor.Name)", "/DMyAppPayloadDir=$($flavor.Payload)",
+            "/DMyAppOutputDir=$stage", "/DMyAppArtDir=$art", "/DDotNetDesktopMinPatch=$($runtimeVersion.Build)", (Join-Path $root 'installer\setup.iss'))
+        & $iscc @compilerArgs
+        if ($LASTEXITCODE -ne 0) { throw "Inno compilation failed ($($flavor.Name))." }
+    }
+    if ((Get-ReleaseSourceIdentity $root -Candidate:$Candidate) -cne $sourceIdentity) {
+        throw 'Source changed while compiling the installers.'
+    }
+    Assert-ReleasePayloadManifest $offlineDir
+    Assert-ReleasePayloadManifest $liteDir
+    $currentZip = (Get-FileHash -LiteralPath $portableZip).Hash + '  ' + "FpsTune-Portable-$version.zip"
+    if ($currentZip -cne $expectedZip) { throw 'Portable zip changed while compiling the installers.' }
+
+    $hashLines = @($expectedZip)
+    foreach ($name in $artifactNames) {
+        $compiled = Join-Path $stage $name
+        if (-not (Test-Path -LiteralPath $compiled -PathType Leaf)) { throw "Installer did not produce $name." }
+        $hashLines += "$((Get-FileHash -LiteralPath $compiled -Algorithm SHA256).Hash)  $name"
+    }
+    New-Item -ItemType Directory -Path $installerDir -Force | Out-Null
+    foreach ($name in $artifactNames) {
+        $destination = Assert-ReleaseOutputPath (Join-Path $installerDir $name) $dist
+        Move-Item -LiteralPath (Join-Path $stage $name) -Destination $destination -Force
+    }
+    [IO.File]::WriteAllText($manifest, ($hashLines -join "`n") + "`n", [Text.UTF8Encoding]::new($false))
+}
+finally {
+    if (Test-Path -LiteralPath $stage) {
+        $null = Assert-ReleaseOutputPath $stage $dist
+        Remove-Item -LiteralPath $stage -Recurse -Force
+    }
+}
 Write-Host "SHA256 manifest written: $manifest"
-Write-Host 'Installer built successfully.'
+Write-Host 'Offline full + lite installers built successfully.'

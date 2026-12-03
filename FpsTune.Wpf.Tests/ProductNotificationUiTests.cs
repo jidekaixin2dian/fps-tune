@@ -6,7 +6,6 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using FpsTune.Wpf.Services;
 using FpsTune.Wpf.Views;
-using Microsoft.Win32;
 using Xunit;
 
 namespace FpsTune.Wpf.Tests;
@@ -21,8 +20,11 @@ public sealed class ProductNotificationUiTests
         if (!IsChild()) { DlssFeedbackTests.RunIsolated(testType: typeof(ProductNotificationUiTests)); return; }
         RunUi(app =>
         {
-            var key = @"Software\FpsTune\TestPreferences\" + Guid.NewGuid().ToString("N");
-            var window = new MainWindow { CommunityPreferenceStore = new CommunityPreferences(key) };
+            var suppressed = false;
+            var window = new MainWindow
+            {
+                CommunityPreferenceStore = new CommunityPreferences(readOverride: () => suppressed, writeOverride: () => suppressed = true)
+            };
             window.NavigateTo("opt"); app.MainWindow = window;
             DlssFeedbackTests.PrepareBackgroundWindow(window); window.Show();
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
@@ -58,7 +60,7 @@ public sealed class ProductNotificationUiTests
                 window.ShowCommunityPrompt();
                 DlssFeedbackTests.PumpUntil(() => updates == 1);
                 Assert.Equal(1, communities);
-                Assert.True(new CommunityPreferences(key).IsSuppressed);
+                Assert.True(suppressed);
                 Assert.Single(((StackPanel)window.FindName("NotificationStack")).Children.OfType<GuideCard>());
                 window.ShowCommunityPrompt(automatic: true);
                 Assert.Equal(1, communities);
@@ -72,7 +74,6 @@ public sealed class ProductNotificationUiTests
             finally
             {
                 timer.Stop(); window.Close();
-                Registry.CurrentUser.DeleteSubKeyTree(key, throwOnMissingSubKey: false);
             }
         });
     }

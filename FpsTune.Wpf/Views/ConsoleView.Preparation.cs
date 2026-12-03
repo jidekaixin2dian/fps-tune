@@ -10,8 +10,6 @@ public partial class ConsoleView
     private readonly GamePreparationService _preparation;
     private bool _preparing;
     private CancellationTokenSource? _preparationCancellation;
-    private void Tuning_Click(object sender, RoutedEventArgs e)
-    { if (AppState.GamePath is { } path && Window.GetWindow(this) is MainWindow main) main.OpenGameTuning(path); }
     private void QuickFilters_Click(object sender, RoutedEventArgs e)
     { if (Window.GetWindow(this) is MainWindow main) main.NavigateTo("filters"); }
     private void QuickDeltaFix_Click(object sender, RoutedEventArgs e)
@@ -86,6 +84,8 @@ public partial class ConsoleView
             recordedSteps = results;
             var ok = results.All(r => r.Succeeded || r.Skipped);
             var skipped = results.Count > 0 && results.All(r => r.Skipped);
+            if (ok && !skipped && !cancellation.IsCancellationRequested && !string.IsNullOrWhiteSpace(gamePath))
+                _lastPreparationGame = gamePath;
             var details = string.Join("\n\n", results.Select(r => Str.T("Str.PrepareStepResult", r.Name, r.Status, r.Detail)));
             PreparationStatus.Text = cancellation.IsCancellationRequested ? Str.T("Str.PrepareStopped")
                 : skipped ? Str.T("Str.PrepareNothingToDo") : Str.T(ok ? "Str.PrepareDone" : "Str.PreparePartial");

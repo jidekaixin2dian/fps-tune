@@ -7,7 +7,10 @@ using System.Text.Json;
 
 namespace FpsTune.Wpf.Services;
 
-internal sealed record CachedUpdatePackage(string Id, string Version, string Tag, string Hash);
+internal sealed record CachedUpdatePackage(string Id, string Version, string Tag, string Hash)
+{
+    public bool DirectoryInstaller { get; init; }
+}
 internal sealed record UpdateAttempt(string Id, string FromVersion, UpdateInfo Target, string? PreviousPackageId,
     string PackageId, string InstallDirectory, int ParentId, long ParentStartedTicks, string SnapshotHash,
     DateTimeOffset CreatedAt, string PackageHash, string Mode = "upgrade", string Status = "prepared", string Stage = "prepare",
@@ -63,20 +66,21 @@ internal static partial class UpdateRecovery
     {
         ValidId(package.Id);
         if (!UpdateService.TryNormalizeVersion(package.Version, out var number) || number != package.Version
-            || Version.Parse(number).Major == 1 || !UpdateService.TryNormalizeVersion(package.Tag, out var tagNumber)
+            || (UpdateService.RequiresDirectoryRelease(number) && !package.DirectoryInstaller)
+            || !UpdateService.TryNormalizeVersion(package.Tag, out var tagNumber)
             || tagNumber != number || package.Hash is null || package.Hash.Length != 64 || !package.Hash.All(char.IsAsciiHexDigit))
             throw new InvalidDataException("Invalid cached update package.");
     }
     internal static void ValidateInfo(UpdateInfo info)
     {
         if (!UpdateService.TryNormalizeVersion(info.Version, out var version) || version != info.Version
-            || Version.Parse(version).Major == 1 || info.ReleaseTag is null
+            || info.ReleaseTag is null
             || !UpdateService.TryNormalizeVersion(info.ReleaseTag, out var tagVersion) || tagVersion != version)
             throw new InvalidDataException(Str.T("Str.UpdateUrlInvalid"));
-        var prefix = "https://github.com/jidekaixin2dian/fps-tune/releases/";
-        if (info.Url != prefix + "tag/" + info.ReleaseTag
-            || info.InstallerUrl != prefix + "download/" + info.ReleaseTag + "/" + UpdateService.InstallerAssetName(version)
-            || info.ChecksumUrl != prefix + "download/" + info.ReleaseTag + "/" + UpdateService.ChecksumAssetName(version))
+        if (info.Url != UpdateService.ReleaseUrlPrefix + "tag/" + info.ReleaseTag
+            || info.InstallerUrl != UpdateService.ReleaseAssetUrl(info.ReleaseTag, UpdateService.InstallerAssetName(version))
+            || info.ChecksumUrl != UpdateService.ReleaseAssetUrl(info.ReleaseTag, UpdateService.ChecksumAssetName(version))
+            || ((info.LiteInstallerUrl is not null || UpdateService.RequiresDirectoryRelease(version)) && !UpdateService.HasDirectoryInstaller(info)))
             throw new InvalidDataException(Str.T("Str.UpdateUrlInvalid"));
     }
 
@@ -94,14 +98,14 @@ internal static partial class UpdateRecovery
         {
             // Always fetch the official manifest again before executing a cached package.
             await UpdateService.DownloadAsync(info.ChecksumUrl!, manifest, null, token, 1024 * 1024);
-            if (!UpdateService.TryReadSha256(await File.ReadAllTextAsync(manifest, token), Path.GetFileName(installer), out var hash))
-                throw new InvalidDataException(Str.T("Str.ManifestMissingEntry"));
-            var cached = FindPackage(info.ReleaseTag!, hash);
+            var directoryInstaller = UpdateService.HasDirectoryInstaller(info);
+            var hash = ReadPackageHash(await File.ReadAllTextAsync(manifest, token), info.Version, directoryInstaller);
+            var cached = FindPackage(info.ReleaseTag!, hash, directoryInstaller);
             if (cached is not null) { ready = false; progress?.Invoke(100); return cached; }
             await UpdateService.DownloadPackageAsync(info.InstallerUrl!, installer, progress, token);
             if (!await Task.Run(() => UpdateService.VerifySha256(installer, hash), token))
                 throw new InvalidDataException(Str.T("Str.InstallerHashMismatch"));
-            var package = new CachedUpdatePackage(id, info.Version, info.ReleaseTag!, hash);
+            var package = new CachedUpdatePackage(id, info.Version, info.ReleaseTag!, hash) { DirectoryInstaller = directoryInstaller };
             AtomicFile.WriteAllTextDurable(Path.Combine(directory, "package.json"), JsonSerializer.Serialize(package), Utf8);
             ready = true;
             return package;
@@ -115,7 +119,15 @@ internal static partial class UpdateRecovery
             }
         }
     }
-    private static CachedUpdatePackage? FindPackage(string tag, string hash)
+
+    internal static string ReadPackageHash(string manifest, string version, bool directoryInstaller)
+    {
+        if (!UpdateService.TryReadSha256(manifest, UpdateService.InstallerAssetName(version), out var hash)
+            || (directoryInstaller && !UpdateService.TryReadSha256(manifest, UpdateService.LiteInstallerAssetName(version), out _)))
+            throw new InvalidDataException(Str.T("Str.ManifestMissingEntry"));
+        return hash;
+    }
+    private static CachedUpdatePackage? FindPackage(string tag, string hash, bool directoryInstaller)
     {
         var directory = OwnedPath("packages");
         if (!Directory.Exists(directory)) return null;
@@ -125,7 +137,8 @@ internal static partial class UpdateRecovery
             {
                 var id = Path.GetFileName(folder);
                 var package = LoadPackage(id);
-                if (package.Tag == tag && package.Hash.Equals(hash, StringComparison.OrdinalIgnoreCase)
+                if (package.Tag == tag && package.DirectoryInstaller == directoryInstaller
+                    && package.Hash.Equals(hash, StringComparison.OrdinalIgnoreCase)
                     && UpdateService.VerifySha256(PackagePath(package), hash)) return package;
             }
             catch (IOException) { } catch (UnauthorizedAccessException) { } catch (JsonException) { }
@@ -301,9 +314,17 @@ internal static partial class UpdateRecovery
     }
     internal static bool CanRollback(UpdateAttempt attempt)
     {
-        try { return attempt.PreviousPackageId is not null && File.Exists(PackagePath(LoadPackage(attempt.PreviousPackageId))); }
+        try
+        {
+            if (attempt.PreviousPackageId is null) return false;
+            var previous = LoadPackage(attempt.PreviousPackageId);
+            return CanReplaceInstall(attempt.InstallDirectory, previous.DirectoryInstaller) && File.Exists(PackagePath(previous));
+        }
         catch { return false; }
     }
+
+    internal static bool CanReplaceInstall(string installDirectory, bool targetDirectoryInstaller)
+        => targetDirectoryInstaller || !File.Exists(Path.Combine(installDirectory, "FpsTune.deps.json"));
     private static object DiagnosticSummaryCore(string? root)
     {
         // Export metadata only; never include packages, protection ZIPs, absolute paths or arbitrary launch data.

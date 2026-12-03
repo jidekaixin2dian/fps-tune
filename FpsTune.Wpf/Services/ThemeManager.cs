@@ -66,14 +66,16 @@ public static class ThemeManager
         var backdrop = t.AppBackground;
 
         SetBrush("ConsoleBackgroundBrush", backdrop);
-        // 镀铬层（标题栏/页签栏）高通透，窗口底色从所有区域透上来；
-        // 内容表面保留足够不透明度保证文字可读。
-        SetBrush("SidebarBackgroundBrush", WithAlpha(t.Sidebar, resolved == "light" ? (byte)0x7A : (byte)0x52));
-        SetBrush("SurfaceBrush", WithAlpha(t.Surface, resolved == "light" ? (byte)0xE8 : (byte)0xC4));
-        SetBrush("SurfaceAltBrush", WithAlpha(t.SurfaceAlt, resolved == "light" ? (byte)0xEC : (byte)0xCC));
-        SetBrush("ElevatedBrush", WithAlpha(t.Elevated, resolved == "light" ? (byte)0xF0 : (byte)0xD8));
+        foreach (var (key, dark, light) in ConsoleColors)
+            SetBrush(key, resolved == "light" ? light : dark);
+        Application.Current.Resources["ConsoleHaloColor"] = Parse(resolved == "light" ? "#1C2563EB" : "#282563EB");
+        // 卡片与输入表面改实色通透面板，与首页 ConsolePanelBrush 视觉完全一致。
+        SetBrush("SidebarBackgroundBrush", WithAlpha(t.Sidebar, resolved == "light" ? (byte)0x90 : (byte)0x72));
+        SetBrush("SurfaceBrush", t.Surface);
+        SetBrush("SurfaceAltBrush", t.SurfaceAlt);
+        SetBrush("ElevatedBrush", t.Elevated);
         SetBrush("NotificationBackgroundBrush", t.Elevated);
-        SetBrush("InputBackgroundBrush", WithAlpha(t.Input, resolved == "light" ? (byte)0xEA : (byte)0xCC));
+        SetBrush("InputBackgroundBrush", t.Input);
         SetBrush("BorderBrush", t.Border);
         SetBrush("BorderHoverBrush", t.BorderHover);
         // 窗口外框专用: 比卡片边框深一档, 保证圆角描边在两种主题下都清晰可辨
@@ -99,6 +101,43 @@ public static class ThemeManager
         CornerPreferences.Apply();
         ApplyBackdrop(t.AppBackground, animate);
     }
+
+    // 精密钴蓝（Cobalt Blueprint）：纸白底 + 钴蓝动作（浅色），深蓝黑底 + 提亮钴蓝（深色）。
+    private static readonly (string Key, Color Dark, Color Light)[] ConsoleColors =
+    [
+        ConsoleColor("Canvas", "#0E131D", "#F7F9FC"),
+        ConsoleColor("Bar", "#121826", "#FFFFFF"),
+        ConsoleColor("Panel", "#131A29", "#FFFFFF"),
+        ConsoleColor("Strip", "#131A29", "#F1F5FB"),
+        ConsoleColor("Text", "#EEF3FC", "#111B33"),
+        ConsoleColor("Label", "#B7C4DC", "#3A4766"),
+        ConsoleColor("Muted", "#7E90B0", "#5E6D8C"),
+        ConsoleColor("Line", "#1E283D", "#E2E8F3"),
+        ConsoleColor("Rule", "#283652", "#CFD9EA"),
+        ConsoleColor("Action", "#172033", "#FFFFFF"),
+        ConsoleColor("ActionBorder", "#2D3E60", "#C8D4E8"),
+        ConsoleColor("Hover", "#1E2A42", "#EDF2FC"),
+        ConsoleColor("Pressed", "#141D2F", "#E2EBF9"),
+        ConsoleColor("Accent", "#5B92FF", "#183FB9"),
+        ConsoleColor("Selected", "#192A4D", "#E7EFFE"),
+        ConsoleColor("Focus", "#78A7FF", "#183FB9"),
+        ConsoleColor("Danger", "#F89B9B", "#C23535"),
+        ConsoleColor("DangerBorder", "#6E3B3B", "#E4B3B3"),
+        ConsoleColor("DangerAction", "#2A1A1F", "#FDF2F2"),
+        ConsoleColor("DangerHover", "#382027", "#FAE2E2"),
+        ConsoleColor("Start", "#2557E5", "#183FB9"),
+        ConsoleColor("StartHover", "#3267F6", "#1E4ED8"),
+        ConsoleColor("StartPressed", "#1B45BE", "#123299"),
+        ConsoleColor("StartBorder", "#4B7DFF", "#1436A3"),
+        ConsoleColor("StartText", "#FFFFFF", "#FFFFFF"),
+        ConsoleColor("Key", "#26FFFFFF", "#24FFFFFF"),
+        ConsoleColor("KeyInk", "#FFFFFF", "#FFFFFF"),
+        ConsoleColor("CpuTrace", "#5B92FF", "#183FB9"),
+        ConsoleColor("GpuTrace", "#38BDF8", "#0D8A72"),
+    ];
+
+    private static (string Key, Color Dark, Color Light) ConsoleColor(string name, string dark, string light) =>
+        ($"Console{name}Brush", Parse(dark), Parse(light));
 
     // 页面底色只提供基础对比（纯平底色铺在主窗口层），
     // 不放进页面背景——否则会随页面滑入动画平移。
@@ -240,17 +279,16 @@ public static class ThemeManager
         }
     }
 
-    // 唯一一套配色（工作台）：近黑底 · 纸白字 · 荧光绿动作；文字三级灰阶。
-    // 旧的"控制台青/蓝"配色不再维护，副色只保留给图表用。
+    // 全站统一精密钴蓝（Cobalt Blueprint）：深蓝黑底 + 提亮钴蓝（深色）；纸白底 + 钴蓝动作（浅色）。
     private static readonly Palette DarkPalette = new(
-        "#0C1015", "#0C1015", "#15191F", "#1B1F25", "#20242A", "#1B1F25",
-        "#1C2026", "#23272D", "#23272D", "#E8EEF5", "#ABB8C9", "#8896A8",
-        "#B8DD8D", "#CBE9A8", "#172113", "#B8DD8D", "#F87171", "#F2B75C", "#34D399",
-        secondary: "#67E8F9");
+        "#0E131D", "#121826", "#131A29", "#182134", "#1C273D", "#101724",
+        "#1F2B42", "#314468", "#283652", "#EEF3FC", "#B7C4DC", "#7E90B0",
+        "#2557E5", "#3267F6", "#FFFFFF", "#5B92FF", "#F87171", "#F2B75C", "#34D399",
+        secondary: "#38BDF8");
 
     private static readonly Palette LightPalette = new(
-        "#F7F9FC", "#F7F9FC", "#FFFFFF", "#F8FAFC", "#F2F5F8", "#F2F5F8",
-        "#F8F9FB", "#EAF0F5", "#EAF0F5", "#14202E", "#3A4A61", "#5D6B84",
-        "#426E2F", "#355826", "#FFFFFF", "#426E2F", "#DC2626", "#B45309", "#059669",
-        secondary: "#0E7490");
+        "#F7F9FC", "#FFFFFF", "#FFFFFF", "#F1F5FB", "#EDF2FA", "#FFFFFF",
+        "#E2E8F3", "#C8D4E8", "#CFD9EA", "#111B33", "#3A4766", "#5E6D8C",
+        "#183FB9", "#1E4ED8", "#FFFFFF", "#183FB9", "#DC2626", "#B45309", "#059669",
+        secondary: "#0D8A72");
 }

@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Background="{DynamicResource AppBackgroundBrush}"
              FontFamily="{StaticResource FontBody}">
-    <Grid Margin="32,26,32,28">
+    <Grid Margin="28,16,28,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -11,10 +11,12 @@
         </Grid.RowDefinitions>
 
         <!-- 页头 -->
-        <StackPanel Grid.Row="0" Margin="0,0,0,20">
-            <TextBlock Text="{DynamicResource Str.QuickOptTitle}" Style="{StaticResource PageTitleStyle}"/>
-            <TextBlock Text="{DynamicResource Str.QuickOptIntro}" Style="{StaticResource MutedTextStyle}" Margin="0,6,0,0" TextWrapping="Wrap"/>
-        </StackPanel>
+        <Border Grid.Row="0" Style="{StaticResource PageHeaderBarStyle}">
+            <StackPanel>
+                <TextBlock Text="{DynamicResource Str.QuickOptTitle}" Style="{StaticResource PageTitleStyle}"/>
+                <TextBlock Text="{DynamicResource Str.QuickOptIntro}" Style="{StaticResource MutedTextStyle}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
 
         <!-- 卡 1：选择 -->
         <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="24,20" Margin="0,0,0,20">

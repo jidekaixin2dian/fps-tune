@@ -15,7 +15,7 @@ public partial class PerAppFilterPanel : UserControl
     private bool _refreshing;
     private bool _scanning;
     private bool _scanned;
-    private string? _lastActive;
+    private string? _lastAppliedRuleKey;
     private string? _autoStatus;
     private IReadOnlyList<PerAppGameCollector.CollectedGame> _candidates = [];
 
@@ -53,9 +53,8 @@ public partial class PerAppFilterPanel : UserControl
         _statusTimer.Tick += (_, _) =>
         {
             UpdateDaemonStatus();
-            var active = _watcher?.Status?.ActiveProcess;
-            if (active == _lastActive) return;
-            _lastActive = active;
+            var appliedRuleKey = _watcher?.AppliedRuleKey;
+            if (appliedRuleKey == _lastAppliedRuleKey) return;
             RefreshRules();
         };
         Loaded += (_, _) => { UpdateDaemonStatus(); _statusTimer.Start(); };
@@ -64,6 +63,12 @@ public partial class PerAppFilterPanel : UserControl
 
     internal void ActivateSelection()
     {
+        _suppress = true;
+        try { LoadSettings(); }
+        finally { _suppress = false; }
+        RefreshRules();
+        RefreshAutoBlock();
+        UpdateDaemonStatus();
         if (RuleList.Items.Count == 0)
         {
             AddExe_Click(this, new RoutedEventArgs());
@@ -251,6 +256,8 @@ public partial class PerAppFilterPanel : UserControl
             var added = PerAppGameCollector.Collect(
                 [new PerAppGameCollector.CollectedGame(row.Name, row.ExePath, false)], CurrentTemplate());
             RefreshRules();
+            RuleList.SelectedItem = RuleList.Items.OfType<RuleRow>().FirstOrDefault(r =>
+                r.Rule.ExePath.Equals(row.ExePath, StringComparison.OrdinalIgnoreCase));
             RefreshAutoBlock();
             RuleStatus.Text = Str.T("Str.FilterAppsCollected", added);
             ShowCandidates(_candidates.Select(game => game.ExePath.Equals(row.ExePath, StringComparison.OrdinalIgnoreCase)
@@ -289,9 +296,9 @@ public partial class PerAppFilterPanel : UserControl
 
     private void RefreshRules()
     {
-        var status = _watcher?.Status;
+        _lastAppliedRuleKey = _watcher?.AppliedRuleKey;
         var selectedKey = (RuleList.SelectedItem as RuleRow)?.Rule.Key;
-        var rows = IccAppRuleStore.Rules.Select(rule => ToRow(rule, status)).ToList();
+        var rows = IccAppRuleStore.Rules.Select(rule => ToRow(rule, _lastAppliedRuleKey)).ToList();
         _refreshing = true;
         try
         {
@@ -302,10 +309,9 @@ public partial class PerAppFilterPanel : UserControl
         EmptyRulesText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private static RuleRow ToRow(FilterAppRule rule, FilterWatcherStatus? status)
+    private static RuleRow ToRow(FilterAppRule rule, string? appliedRuleKey)
     {
-        var active = status?.ActiveProcess is { } process
-                     && process.Equals(rule.ProcessName, StringComparison.OrdinalIgnoreCase);
+        var active = rule.Key == appliedRuleKey;
         return new RuleRow(rule,
             rule.ExePath.Length > 0 ? Path.GetFileName(rule.ExePath) : rule.ProcessName,
             rule.ExePath.Length > 0 ? rule.ExePath : Str.T("Str.FilterAppsMatchByName"),

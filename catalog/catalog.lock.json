@@ -1,6 +1,6 @@
 {
   "CatalogVersion": 1,
-  "ItemCount": 49,
+  "ItemCount": 51,
   "RebootItems": [
     "dyntick-off",
     "gpu-preemption-off",
@@ -23,5 +23,5 @@
     "usb-power-save-off",
     "wsearch-off"
   ],
-  "Fingerprint": "090c6672d175c36f"
+  "Fingerprint": "82b7dec06a767caf"
 }

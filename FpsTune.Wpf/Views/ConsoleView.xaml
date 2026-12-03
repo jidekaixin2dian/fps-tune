@@ -1,123 +1,314 @@
 <UserControl x:Class="FpsTune.Wpf.Views.ConsoleView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:controls="clr-namespace:FpsTune.Wpf.Views.Controls"
-             Background="{DynamicResource AppBackgroundBrush}"
-             FontFamily="{StaticResource FontBody}">
-    <UserControl.Resources>
-        <Style x:Key="MetricNumber" TargetType="TextBlock" BasedOn="{StaticResource StatValueStyle}">
-            <Setter Property="FontSize" Value="26"/>
-            <Setter Property="Margin" Value="0,3,0,6"/>
-        </Style>
-    </UserControl.Resources>
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="28,24,28,24">
-            <Border Style="{StaticResource CardStyle}" Padding="0" Margin="0,0,0,16">
-                <UniformGrid Columns="4">
-                    <Border Padding="20,11,20,10" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
-                        <StackPanel>
-                            <TextBlock Text="CPU" Style="{StaticResource SectionLabelStyle}"/>
-                            <TextBlock x:Name="CpuText" Text="—" Style="{StaticResource MetricNumber}"/>
-                            <ProgressBar x:Name="CpuMeter" Style="{StaticResource ThinMeterStyle}" Foreground="{DynamicResource AccentBrush}"/>
-                        </StackPanel>
-                    </Border>
-                    <Border Padding="20,11,20,10" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
-                        <StackPanel>
-                            <TextBlock Text="{DynamicResource Str.Memory}" Style="{StaticResource SectionLabelStyle}"/>
-                            <TextBlock x:Name="MemoryText" Text="—" Style="{StaticResource MetricNumber}"/>
-                            <ProgressBar x:Name="MemoryMeter" Style="{StaticResource ThinMeterStyle}" Foreground="{DynamicResource PrimaryBrush}"/>
-                        </StackPanel>
-                    </Border>
-                    <Border Padding="20,11,20,10" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
-                        <StackPanel>
-                            <TextBlock Text="GPU" Style="{StaticResource SectionLabelStyle}"/>
-                            <TextBlock x:Name="GpuText" Text="—" Style="{StaticResource MetricNumber}"/>
-                            <ProgressBar x:Name="GpuMeter" Style="{StaticResource ThinMeterStyle}" Foreground="{DynamicResource OkBrush}"/>
-                        </StackPanel>
-                    </Border>
-                    <Border Padding="20,11,20,10">
-                        <StackPanel>
-                            <TextBlock Text="{DynamicResource Str.ItemsOptimized}" Style="{StaticResource SectionLabelStyle}"/>
-                            <TextBlock x:Name="TunedText" Text="—" Style="{StaticResource MetricNumber}" Foreground="{DynamicResource AccentBrush}"/>
-                            <ProgressBar x:Name="TunedMeter" Style="{StaticResource ThinMeterStyle}" Foreground="{DynamicResource AccentBrush}"/>
-                        </StackPanel>
-                    </Border>
-                </UniformGrid>
-            </Border>
-
-            <Grid x:Name="HomeTasks" SizeChanged="HomeTasks_SizeChanged" Margin="0,0,0,16">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="3*"/><ColumnDefinition x:Name="HomeTaskGap" Width="16"/><ColumnDefinition x:Name="HomeToolColumn" Width="2*"/>
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-
-                <Border x:Name="HomePreparationCard" Style="{StaticResource CardStyle}" Padding="20,17">
-                    <StackPanel>
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:FpsTune.Wpf.Views.Controls"
+             Background="{DynamicResource ConsoleCanvasBrush}" SizeChanged="Console_SizeChanged">
+    <Grid TextElement.FontFamily="{StaticResource ConsoleFont}" TextElement.Foreground="{DynamicResource ConsoleTextBrush}">
+        <ScrollViewer x:Name="ConsoleScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <Grid MinHeight="{Binding ViewportHeight, ElementName=ConsoleScroll}">
+                <Grid x:Name="Workspace" Margin="28,14,28,0" HorizontalAlignment="Stretch">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <Border x:Name="ConsoleHeaderBar" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,8">
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <TextBlock x:Name="GameReadyTitle" Text="{DynamicResource Str.MatchPrep}" Style="{StaticResource CardTitleStyle}" VerticalAlignment="Center"
-                                       TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
-                            <ComboBox Grid.Column="1" x:Name="GameSwitcher" Width="226" Height="34" FontSize="14" Padding="12,0,32,0"
-                                      Style="{StaticResource SelectComboBoxStyle}" Background="{DynamicResource SurfaceBrush}" HorizontalContentAlignment="Stretch"
-                                      AutomationProperties.Name="{DynamicResource Str.GameSwitcherLabel}" SelectionChanged="GameSwitcher_SelectionChanged">
-                                <ComboBox.ItemTemplate><DataTemplate><controls:FileNameLabel Text="{Binding DisplayLabel}" ToolTip="{Binding ExePath}" VerticalAlignment="Center"/></DataTemplate></ComboBox.ItemTemplate>
-                            </ComboBox>
-                        </Grid>
-                        <TextBlock x:Name="GameReadyText" Text="{DynamicResource Str.ConsoleIntro}" Style="{StaticResource MutedTextStyle}" Margin="0,6,0,0" TextWrapping="Wrap"/>
-                        <Border Background="{DynamicResource SurfaceAltBrush}" CornerRadius="{DynamicResource RadiusChip}" Padding="10,7" Margin="0,12,0,12">
-                            <TextBlock x:Name="PreparationPlanText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap"/>
-                        </Border>
-                        <WrapPanel x:Name="PreparationActions">
-                            <Button x:Name="StartPreparationButton" Content="{DynamicResource Str.PrepareTitle}" Style="{StaticResource PrimaryButtonStyle}" MinWidth="112" Height="36" Margin="0,0,8,0" Click="StartPreparation_Click"/>
-                            <Button x:Name="ConfigurePreparationButton" Content="{DynamicResource Str.PrepareSettings}" Style="{StaticResource SecondaryButtonStyle}" Height="36" Margin="0,0,8,0" Click="ConfigurePreparation_Click"/>
-                            <Button x:Name="CancelPreparationButton" Content="{DynamicResource Str.PrepareStop}" Style="{StaticResource GhostButtonStyle}" Height="36" Visibility="Collapsed" Click="CancelPreparation_Click"/>
-                        </WrapPanel>
-                        <WrapPanel Margin="-8,6,0,-3">
-                            <Button x:Name="LocateDeltaButton" Content="{DynamicResource Str.LocateGame}" Style="{StaticResource GhostButtonStyle}" Click="LocateDelta_Click"/>
-                            <Button x:Name="PrepareDeltaButton" Content="{DynamicResource Str.BasicAdvice}" Style="{StaticResource GhostButtonStyle}" Click="PrepareDelta_Click" ToolTip="{DynamicResource Str.BasicAdviceGuideTip}"/>
-                            <Button x:Name="RecordMatchButton" Content="{DynamicResource Str.RecordMatch}" Style="{StaticResource GhostButtonStyle}" Height="34" Click="DeltaSession_Click" ToolTip="{DynamicResource Str.TipRecordMatch}"/>
-                            <Button x:Name="PreparationRestoreButton" Content="{DynamicResource Str.BackupRestore}" Style="{StaticResource GhostButtonStyle}" Click="DeltaRestore_Click"/>
-                            <Button x:Name="PreparationHistoryButton" Content="{DynamicResource Str.PreparationHistory}" Style="{StaticResource GhostButtonStyle}" Click="PreparationHistory_Click"/>
-                            <Button x:Name="TuningButton" Content="{DynamicResource Str.TuningTitle}" Style="{StaticResource GhostButtonStyle}" Click="Tuning_Click" Visibility="Collapsed"/>
-                        </WrapPanel>
-                        <TextBlock x:Name="PreparationStatus" Style="{StaticResource MutedTextStyle}" Margin="0,9,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-                    </StackPanel>
-                </Border>
-
-                <Border Grid.Column="2" x:Name="HomeOptimizationCard" Style="{StaticResource CardStyle}" Padding="20,17">
-                    <Grid>
-                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                        <StackPanel>
-                            <TextBlock Text="{DynamicResource Str.HomeQuickCardTitle}" Style="{StaticResource CardTitleStyle}"/>
-                            <TextBlock Text="{DynamicResource Str.HomeQuickCardBody}" Style="{StaticResource MutedTextStyle}" Margin="0,6,0,0" TextWrapping="Wrap"/>
-                            <WrapPanel Margin="0,14,0,8">
-                                <Button Content="{DynamicResource Str.PlanBalanced}" Style="{StaticResource SecondaryButtonStyle}" Height="32" Margin="0,0,6,6" Click="HomeQuickPreset_Click" Tag="balanced"/>
-                                <Button Content="{DynamicResource Str.PlanSafe}" Style="{StaticResource SecondaryButtonStyle}" Height="32" Margin="0,0,6,6" Click="HomeQuickPreset_Click" Tag="safe-only"/>
-                                <Button Content="{DynamicResource Str.PlanFull}" Style="{StaticResource SecondaryButtonStyle}" Height="32" Margin="0,0,0,6" Click="HomeQuickPreset_Click" Tag="full"/>
+                            <TextBlock x:Name="ConsoleTitleText" Text="{DynamicResource Str.ConsoleTitle}" FontSize="26" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <WrapPanel x:Name="ConsoleHeaderActions" Grid.Column="1" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="TunedLabelText" Text="{DynamicResource Str.ItemsOptimized}" Style="{StaticResource ConsoleLabelStyle}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                                    <TextBlock x:Name="TunedText" Text="—" FontFamily="{StaticResource ConsoleNumbers}" FontSize="14" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource ConsoleTextBrush}" VerticalAlignment="Center" Margin="0,3,0,0"/>
+                                </StackPanel>
+                                <Border Width="1" Height="14" Background="{DynamicResource ConsoleRuleBrush}" VerticalAlignment="Center" Margin="12,0,6,0"/>
+                                <Button x:Name="BottleneckButton" Content="{DynamicResource Str.ConsoleBottleneckOk}" Tag="{StaticResource ConsoleAlertIcon}"
+                                        Style="{StaticResource ConsoleLinkStyle}" Visibility="Collapsed" Click="Bottleneck_Click"/>
+                                <Button x:Name="HeaderQuickButton" Content="{DynamicResource Str.HomeQuickCardTitle}" Style="{StaticResource ConsoleLinkStyle}" Click="HomeQuickCard_Click"/>
+                                <Button x:Name="QuickDeltaFixButton" Content="{DynamicResource Str.HomeEntryDeltaFix}" Style="{StaticResource ConsoleLinkStyle}" Click="QuickDeltaFix_Click"/>
+                                <Button x:Name="HomeStutterHistoryButton" Content="{DynamicResource Str.StutterHistory}" Style="{StaticResource ConsoleLinkStyle}" Click="StutterHistory_Click"/>
+                                <Button x:Name="UtilitiesButton" Content="{DynamicResource Str.ConsoleUtilities}" Tag="{StaticResource ConsoleListIcon}"
+                                        Style="{StaticResource ConsoleLinkStyle}" Padding="10,0,4,0" Click="Utilities_Click"/>
                             </WrapPanel>
-                        </StackPanel>
-                        <Button Grid.Row="2" x:Name="HomeQuickCardButton" Content="{DynamicResource Str.HomeQuickCardCta}" Style="{StaticResource PrimaryButtonStyle}"
-                                MinWidth="132" Height="36" HorizontalAlignment="Left" Click="HomeQuickCard_Click"/>
-                    </Grid>
-                </Border>
-            </Grid>
+                        </Grid>
+                    </Border>
 
-            <Border Style="{StaticResource CardStyle}" Padding="20,16">
-                <StackPanel>
-                    <TextBlock Text="{DynamicResource Str.HomeCommon}" Style="{StaticResource CardTitleStyle}"/>
-                    <UniformGrid Columns="3" Margin="0,10,0,0">
-                        <Button x:Name="GameLibraryButton" Content="{DynamicResource Str.HomeEntryGames}" Style="{StaticResource SecondaryButtonStyle}" Height="36" Margin="0,0,8,8" Click="GameLibrary_Click"/>
-                        <Button x:Name="QuickFiltersButton" Content="{DynamicResource Str.HomeEntryFilters}" Style="{StaticResource SecondaryButtonStyle}" Height="36" Margin="0,0,8,8" Click="QuickFilters_Click"/>
-                        <Button x:Name="QuickDeltaFixButton" Content="{DynamicResource Str.HomeEntryDeltaFix}" Style="{StaticResource SecondaryButtonStyle}" Height="36" Margin="0,0,0,8" Click="QuickDeltaFix_Click"/>
-                        <Button Content="{DynamicResource Str.HomeEntrySession}" Style="{StaticResource SecondaryButtonStyle}" Height="36" Margin="0,0,8,0" Click="HomeSession_Click"/>
-                        <Button x:Name="HomeStutterHistoryButton" Content="{DynamicResource Str.StutterHistory}" Style="{StaticResource SecondaryButtonStyle}" Height="36" Margin="0,0,8,0" Click="StutterHistory_Click"/>
-                        <Button Content="{DynamicResource Str.HomeEntryTools}" Style="{StaticResource SecondaryButtonStyle}" Height="36" Click="HomeTools_Click"/>
-                    </UniformGrid>
-                    <StackPanel x:Name="RecentPagesSection" Visibility="Collapsed" Margin="0,14,0,-5">
-                        <TextBlock Text="{DynamicResource Str.HomeRecent}" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,6"/>
-                        <WrapPanel x:Name="RecentPagesPanel"/>
-                    </StackPanel>
-                </StackPanel>
-            </Border>
-        </StackPanel>
-    </ScrollViewer>
+                    <Border x:Name="ConsoleSurface" Grid.Row="1" Background="Transparent"
+                            BorderThickness="0" CornerRadius="0">
+                        <Grid>
+                            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <Ellipse x:Name="StageHalo" Grid.RowSpan="2" IsHitTestVisible="False" Width="640" Height="400" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <Ellipse.Fill>
+                                    <RadialGradientBrush>
+                                        <GradientStop Color="{DynamicResource ConsoleHaloColor}" Offset="0"/>
+                                        <GradientStop Color="Transparent" Offset="1"/>
+                                    </RadialGradientBrush>
+                                </Ellipse.Fill>
+                            </Ellipse>
+                            <Grid x:Name="DashboardStage" Margin="0,10,0,10" VerticalAlignment="Center">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.34*" MinWidth="220"/><ColumnDefinition x:Name="LeftGap" Width="24"/>
+                                    <ColumnDefinition Width="1.80*" MinWidth="300"/><ColumnDefinition x:Name="RightGap" Width="24"/>
+                                    <ColumnDefinition Width="1.34*" MinWidth="220"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                <StackPanel x:Name="HardwarePane" Grid.Row="1" Margin="0,2,0,0">
+                                    <Border x:Name="HardwareHeaderBorder" BorderBrush="{DynamicResource ConsoleRuleBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,7">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path x:Name="HardwareHeaderIcon" Data="{StaticResource ConsoleChipIcon}" Stroke="{DynamicResource ConsoleAccentBrush}" StrokeThickness="1.45"
+                                                  Width="15" Height="15" Stretch="Uniform" Margin="0,0,9,0" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="HardwareSectionTitle" Text="{DynamicResource Str.ConsoleHardware}" Style="{StaticResource ConsoleSectionStyle}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="HardwareRowCpu" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,0,1" Padding="0,6,0,6">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path x:Name="HardwareCpuIcon" Data="{StaticResource ConsoleChipIcon}" Stroke="{DynamicResource ConsoleMutedBrush}" StrokeThickness="1.35"
+                                                      Width="13" Height="13" Stretch="Uniform" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="HardwareCpuLabel" Text="{DynamicResource Str.ConsoleProcessor}" Style="{StaticResource ConsoleLabelStyle}"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="HardwareCpu" Text="—" Style="{StaticResource ConsoleHardwareValueStyle}" FontWeight="SemiBold" Margin="0,4,0,0" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                            <TextBlock x:Name="HardwareCpuDetail" Style="{StaticResource ConsoleLabelStyle}" Margin="0,2,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="HardwareRowGpu" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,0,1" Padding="0,6,0,6">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path x:Name="HardwareGpuIcon" Data="{StaticResource ConsoleGpuIcon}" Stroke="{DynamicResource ConsoleMutedBrush}" StrokeThickness="1.35"
+                                                      Width="13" Height="13" Stretch="Uniform" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="HardwareGpuLabel" Text="{DynamicResource Str.ConsoleGraphics}" Style="{StaticResource ConsoleLabelStyle}"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="HardwareGpu" Text="—" Style="{StaticResource ConsoleHardwareValueStyle}" FontWeight="SemiBold" Margin="0,4,0,0" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                            <TextBlock x:Name="HardwareGpuDetail" Style="{StaticResource ConsoleLabelStyle}" Margin="0,2,0,0" Visibility="Collapsed"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="HardwareRowMem" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,0,1" Padding="0,6,0,6">
+                                        <StackPanel>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Path x:Name="HardwareMemIcon" Data="{StaticResource ConsoleMemoryIcon}" Stroke="{DynamicResource ConsoleMutedBrush}" StrokeThickness="1.35"
+                                                      Width="13" Height="13" Stretch="Uniform" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="HardwareMemLabel" Text="{DynamicResource Str.Memory}" Style="{StaticResource ConsoleLabelStyle}"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="HardwareMemory" Text="—" Style="{StaticResource ConsoleHardwareValueStyle}" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                                            <TextBlock x:Name="HardwareMemoryDetail" Style="{StaticResource ConsoleLabelStyle}" Margin="0,2,0,0" Visibility="Collapsed"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <StackPanel x:Name="HardwareRowDisplay" Margin="0,6,0,0">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path x:Name="HardwareDisplayIcon" Data="{StaticResource ConsoleMonitorIcon}" Stroke="{DynamicResource ConsoleMutedBrush}" StrokeThickness="1.35"
+                                                  Width="13" Height="13" Stretch="Uniform" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="HardwareDisplayLabel" Text="{DynamicResource Str.ConsoleDisplay}" Style="{StaticResource ConsoleLabelStyle}"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="HardwareDisplay" Text="—" Style="{StaticResource ConsoleHardwareValueStyle}" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                                        <TextBlock x:Name="HardwareDisplayDetail" Style="{StaticResource ConsoleLabelStyle}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </StackPanel>
+
+                                <StackPanel x:Name="GamePane" Grid.Row="1" Grid.Column="2" VerticalAlignment="Center" MinWidth="0">
+                                    <Image x:Name="ConsoleChip" Source="/FpsTune;component/Assets/console-chip.png"
+                                           Height="296" Stretch="Uniform" Margin="-20,-10,-20,4" IsHitTestVisible="False"
+                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+                                    <ComboBox x:Name="GameSwitcher" MinWidth="200" MaxWidth="420" Height="48" FontSize="26" FontWeight="SemiBold"
+                                              HorizontalAlignment="Center" Style="{StaticResource ConsoleGameSwitcherStyle}"
+                                              AutomationProperties.Name="{DynamicResource Str.GameSwitcherLabel}" SelectionChanged="GameSwitcher_SelectionChanged">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding DisplayLabel}" VerticalAlignment="Center"
+                                                           TextTrimming="CharacterEllipsis" ToolTip="{Binding ExePath}"/>
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,2,0,12">
+                                        <Ellipse x:Name="GameStatusLed" Width="7" Height="7" Fill="{DynamicResource ConsoleAccentBrush}"
+                                                 Stroke="{DynamicResource ConsoleAccentBrush}" StrokeThickness="1" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <TextBlock x:Name="GameReadyText" Style="{StaticResource ConsoleLabelStyle}" Foreground="{DynamicResource ConsoleLabelBrush}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <WrapPanel x:Name="PreparationActions" HorizontalAlignment="Center">
+                                        <Button x:Name="StartPreparationButton" Content="{DynamicResource Str.PrepareTitle}" Tag="{StaticResource ConsolePlayIcon}"
+                                                Style="{StaticResource ConsoleStartStyle}" Margin="0,0,12,0" Click="StartPreparation_Click"/>
+                                        <Button x:Name="ConfigurePreparationButton" Content="{DynamicResource Str.PrepareSettings}" Tag="{StaticResource ConsoleSettingsIcon}"
+                                                Style="{StaticResource ConsoleActionStyle}" MinWidth="122" Click="ConfigurePreparation_Click"/>
+                                        <Button x:Name="CancelPreparationButton" Content="{DynamicResource Str.PrepareStop}" Tag="{StaticResource ConsoleStopIcon}"
+                                                Style="{StaticResource ConsoleStopStyle}" MinWidth="122" Visibility="Collapsed" Click="CancelPreparation_Click"/>
+                                        <Button x:Name="PreparationRestoreButton" Content="{DynamicResource Str.ConsoleRestoreSettings}" Tag="{StaticResource ConsoleRestoreIcon}"
+                                                Style="{StaticResource ConsoleActionStyle}" Visibility="Collapsed" Margin="12,0,0,0" Click="DeltaRestore_Click"/>
+                                    </WrapPanel>
+                                    <TextBlock x:Name="PreparationStatus" Style="{StaticResource ConsoleLabelStyle}" Margin="8,9,8,0"
+                                               TextWrapping="Wrap" TextAlignment="Center" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                                </StackPanel>
+
+                                <StackPanel x:Name="LoadPane" Grid.Row="1" Grid.Column="4" Margin="0,2,0,0">
+                                    <Border x:Name="LoadHeaderBorder" BorderBrush="{DynamicResource ConsoleRuleBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,7">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path x:Name="LoadHeaderIcon" Data="{StaticResource ConsolePulseIcon}" Stroke="{DynamicResource ConsoleAccentBrush}" StrokeThickness="1.45"
+                                                  Width="15" Height="13" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                                            <TextBlock x:Name="LoadSectionTitle" Text="{DynamicResource Str.ConsoleLiveLoad}" Style="{StaticResource ConsoleSectionStyle}"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="LoadRowCpu" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,0,1" Padding="0,7,0,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="CpuLoadLabel" Text="{DynamicResource Str.ConsoleCpuLoad}" Style="{StaticResource ConsoleLabelStyle}"/>
+                                            <Grid Margin="0,3,0,0">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="CpuText" Text="—" Style="{StaticResource ConsoleMetricStyle}"/>
+                                                <Grid x:Name="CpuTrendHost" Grid.Column="1" Width="96" Height="23" VerticalAlignment="Bottom" ClipToBounds="True">
+                                                    <ProgressBar x:Name="CpuMeter" Style="{StaticResource ConsoleMetricTrack}" Foreground="{DynamicResource ConsoleCpuTraceBrush}"/>
+                                                    <Path x:Name="CpuTrend" Stroke="{DynamicResource ConsoleCpuTraceBrush}" StrokeThickness="1.5"/>
+                                                </Grid>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border x:Name="LoadRowGpu" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,0,1" Padding="0,7,0,8">
+                                        <StackPanel>
+                                            <TextBlock x:Name="GpuLoadLabel" Text="{DynamicResource Str.ConsoleGpuLoad}" Style="{StaticResource ConsoleLabelStyle}"/>
+                                            <Grid Margin="0,3,0,0">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="GpuText" Text="—" Style="{StaticResource ConsoleMetricStyle}"/>
+                                                <Grid x:Name="GpuTrendHost" Grid.Column="1" Width="96" Height="23" VerticalAlignment="Bottom" ClipToBounds="True">
+                                                    <ProgressBar x:Name="GpuMeter" Style="{StaticResource ConsoleMetricTrack}" Foreground="{DynamicResource ConsoleGpuTraceBrush}"/>
+                                                    <Path x:Name="GpuTrend" Stroke="{DynamicResource ConsoleGpuTraceBrush}" StrokeThickness="1.5"/>
+                                                </Grid>
+                                            </Grid>
+                                        </StackPanel>
+                                    </Border>
+                                    <StackPanel x:Name="LoadRowMem" Margin="0,7,0,0">
+                                        <TextBlock x:Name="MemoryLoadLabel" Text="{DynamicResource Str.ConsoleMemoryLoad}" Style="{StaticResource ConsoleLabelStyle}"/>
+                                        <Grid Margin="0,3,0,0">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="MemoryText" Text="—" Style="{StaticResource ConsoleMetricStyle}"/>
+                                            <ProgressBar Grid.Column="1" x:Name="MemoryMeter" Width="96" Style="{StaticResource ConsoleMetricTrack}" Foreground="{DynamicResource ConsoleGpuTraceBrush}"/>
+                                        </Grid>
+                                        <TextBlock x:Name="MemoryDetail" Style="{StaticResource ConsoleLabelStyle}" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+                            <Border x:Name="ConsoleQuickDeck" Grid.Row="1" BorderBrush="{DynamicResource ConsoleLineBrush}"
+                                    BorderThickness="0,1,0,0" Padding="0,8,0,8">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.22*" MinWidth="220"/><ColumnDefinition x:Name="DeckGapLeft" Width="24"/>
+                                        <ColumnDefinition Width="1.42*" MinWidth="260"/><ColumnDefinition x:Name="DeckGapRight" Width="24"/>
+                                        <ColumnDefinition Width="1.36*" MinWidth="240"/>
+                                    </Grid.ColumnDefinitions>
+                                    <!-- 1. 不用开游戏也能一键整理内存 -->
+                                    <Border x:Name="DeckCardMemory" Grid.Column="0" Background="{DynamicResource ConsolePanelBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}"
+                                            BorderThickness="1" CornerRadius="12" Padding="14,10">
+                                        <Border.Effect>
+                                            <DropShadowEffect Color="#0B1222" BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.05"/>
+                                        </Border.Effect>
+                                        <Grid>
+                                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Border x:Name="DeckMemoryBadge" Width="26" Height="26" CornerRadius="7" Background="{DynamicResource ConsoleSelectedBrush}" Margin="0,0,10,0">
+                                                    <Path Data="{StaticResource ConsoleMemoryIcon}" Stroke="{DynamicResource ConsoleAccentBrush}" StrokeThickness="1.45"
+                                                          Width="14" Height="14" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                                <TextBlock x:Name="DeckMemoryTitle" Text="{DynamicResource Str.ConsoleDeckMemoryTitle}" Style="{StaticResource ConsoleSectionStyle}" FontSize="14" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="QuickMemoryStatus" Grid.Row="1" Text="{DynamicResource Str.ConsoleDeckMemoryHint}"
+                                                       Style="{StaticResource ConsoleLabelStyle}" TextWrapping="Wrap" Margin="0,6,0,8" MaxHeight="36" TextTrimming="CharacterEllipsis"/>
+                                            <StackPanel Grid.Row="2" Orientation="Horizontal">
+                                                <Button x:Name="QuickCleanMemoryButton" Content="{DynamicResource Str.ConsoleDeckMemoryAction}"
+                                                        Style="{StaticResource ConsoleDeckAccentButtonStyle}" Height="30" FontSize="13" Padding="16,0"
+                                                        Margin="0,0,10,0" Click="QuickCleanMemory_Click"/>
+                                                <Button x:Name="QuickMemoryAdvancedButton" Content="{DynamicResource Str.ConsoleDeckMemoryAdvanced}" Style="{StaticResource ConsoleLinkStyle}"
+                                                        Height="30" Padding="10,0" Click="HomeTools_Click"/>
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                    <!-- 2. 系统体检瓶颈摘要 -->
+                                    <Border x:Name="DeckCardHealth" Grid.Column="2" Background="{DynamicResource ConsolePanelBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}"
+                                            BorderThickness="1" CornerRadius="12" Padding="14,10">
+                                        <Border.Effect>
+                                            <DropShadowEffect Color="#0B1222" BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.05"/>
+                                        </Border.Effect>
+                                        <Grid>
+                                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Border x:Name="DeckHealthBadge" Width="26" Height="26" CornerRadius="7" Background="{DynamicResource ConsoleSelectedBrush}" Margin="0,0,10,0">
+                                                    <Path Data="{StaticResource ConsoleAlertIcon}" Stroke="{DynamicResource ConsoleAccentBrush}" StrokeThickness="1.45"
+                                                          Width="14" Height="14" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                                <TextBlock x:Name="DeckHealthTitle" Text="{DynamicResource Str.ConsoleDeckHealthTitle}" Style="{StaticResource ConsoleSectionStyle}" FontSize="14" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="QuickBottleneckSummary" Grid.Row="1" Text="{DynamicResource Str.ConsoleDeckHealthLoading}"
+                                                       Style="{StaticResource ConsoleLabelStyle}" TextWrapping="Wrap" Margin="0,6,0,8" MaxHeight="36" TextTrimming="CharacterEllipsis"/>
+                                            <Button x:Name="QuickHealthActionButton" Grid.Row="2" Content="{DynamicResource Str.ConsoleDeckHealthAction}" Style="{StaticResource ConsoleLinkStyle}"
+                                                    Height="30" Padding="0,0,10,0" HorizontalAlignment="Left" Foreground="{DynamicResource ConsoleAccentBrush}" Click="Bottleneck_Click"/>
+                                        </Grid>
+                                    </Border>
+                                    <!-- 3. 常用直达（质感图标瓷砖） -->
+                                    <Border x:Name="DeckCardShortcuts" Grid.Column="4" Background="{DynamicResource ConsolePanelBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}"
+                                            BorderThickness="1" CornerRadius="12" Padding="14,10">
+                                        <Border.Effect>
+                                            <DropShadowEffect Color="#0B1222" BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.05"/>
+                                        </Border.Effect>
+                                        <Grid>
+                                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,8">
+                                                <Border x:Name="DeckShortcutsBadge" Width="26" Height="26" CornerRadius="7" Background="{DynamicResource ConsoleSelectedBrush}" Margin="0,0,10,0">
+                                                    <Path Data="{StaticResource ConsoleSettingsIcon}" Stroke="{DynamicResource ConsoleAccentBrush}" StrokeThickness="1.45"
+                                                          Width="14" Height="14" Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                                <TextBlock x:Name="DeckShortcutsTitle" Text="{DynamicResource Str.ConsoleDeckShortcutsTitle}" Style="{StaticResource ConsoleSectionStyle}" FontSize="14" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <UniformGrid Grid.Row="1" Columns="2" Rows="2">
+                                                <Button x:Name="DeckShortcutQuick" Content="{DynamicResource Str.NavQuickOpt}" Tag="{StaticResource ConsoleBoltIcon}"
+                                                        Style="{StaticResource ConsoleShortcutTileStyle}" Height="32" FontSize="13" Margin="0,0,8,6" Click="HomeQuickCard_Click"/>
+                                                <Button x:Name="DeckShortcutFilters" Content="{DynamicResource Str.SubNavFilters}" Tag="{StaticResource ConsoleFilterIcon}"
+                                                        Style="{StaticResource ConsoleShortcutTileStyle}" Height="32" FontSize="13" Margin="0,0,0,6" Click="QuickFilters_Click"/>
+                                                <Button x:Name="DeckShortcutCrosshair" Content="{DynamicResource Str.CrosshairTitle}" Tag="{StaticResource ConsoleCrosshairIcon}"
+                                                        Style="{StaticResource ConsoleShortcutTileStyle}" Height="32" FontSize="13" Margin="0,0,8,0" Click="QuickCrosshair_Click"/>
+                                                <Button x:Name="DeckShortcutTools" Content="{DynamicResource Str.SubNavTools}" Tag="{StaticResource ConsoleToolIcon}"
+                                                        Style="{StaticResource ConsoleShortcutTileStyle}" Height="32" FontSize="13" Click="HomeTools_Click"/>
+                                            </UniformGrid>
+                                        </Grid>
+                                    </Border>
+                                </Grid>
+                            </Border>
+                            <Border x:Name="RecentComparisonStrip" Grid.Row="2" Background="Transparent" BorderBrush="{DynamicResource ConsoleLineBrush}"
+                                    BorderThickness="0,1,0,0" CornerRadius="0" Padding="0,6" MinHeight="38">
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Path Data="{StaticResource ConsoleReportIcon}" Width="15" Height="15" Stretch="Uniform"
+                                              Stroke="{DynamicResource ConsoleMutedBrush}" StrokeThickness="1.35" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ComparisonTitleText" Text="{DynamicResource Str.ConsoleRecentComparison}" Style="{StaticResource ConsoleSectionStyle}" FontSize="13" VerticalAlignment="Center"/>
+                                        <Border Width="1" Height="14" Background="{DynamicResource ConsoleRuleBrush}" Margin="12,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ComparisonText" Text="{DynamicResource Str.ConsoleNoComparison}" Style="{StaticResource ConsoleLabelStyle}" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ComparisonDelta" FontFamily="{StaticResource ConsoleNumbers}" FontSize="13" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource ConsoleAccentBrush}" Margin="8,1.5,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="1" x:Name="ComparisonButton" Content="{DynamicResource Str.RecordMatch}"
+                                            Style="{StaticResource ConsoleLinkStyle}" Padding="10,0,4,0" Click="OpenComparison_Click"/>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Border>
+
+                    <Popup x:Name="UtilitiesPopup" PlacementTarget="{Binding ElementName=UtilitiesButton}" Placement="Bottom"
+                           StaysOpen="False" AllowsTransparency="True" Opened="UtilitiesPopup_Opened">
+                        <Border Background="{DynamicResource ConsolePanelBrush}" BorderBrush="{DynamicResource ConsoleRuleBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="13" Width="315" Margin="0,5,0,0"
+                                TextElement.FontFamily="{StaticResource ConsoleFont}" PreviewKeyDown="UtilitiesPopup_PreviewKeyDown"
+                                KeyboardNavigation.TabNavigation="Cycle" Button.Click="UtilitiesPopup_Action">
+                            <StackPanel>
+                                <TextBlock x:Name="PreparationPlanText" Style="{StaticResource ConsoleLabelStyle}" TextWrapping="Wrap" Margin="3,0,3,8"/>
+                                <WrapPanel Margin="0,0,0,6">
+                                    <Button x:Name="LocateDeltaButton" Content="{DynamicResource Str.LocateGame}" Style="{StaticResource ConsoleLinkStyle}" Click="LocateDelta_Click"/>
+                                    <Button x:Name="PrepareDeltaButton" Content="{DynamicResource Str.BasicAdvice}" Style="{StaticResource ConsoleLinkStyle}" Click="PrepareDelta_Click"/>
+                                    <Button x:Name="RecordMatchButton" Content="{DynamicResource Str.RecordMatch}" Style="{StaticResource ConsoleLinkStyle}" Click="DeltaSession_Click"/>
+                                    <Button x:Name="PreparationHistoryButton" Content="{DynamicResource Str.PreparationHistory}" Style="{StaticResource ConsoleLinkStyle}" Click="PreparationHistory_Click"/>
+                                    <Button x:Name="QuickFiltersButton" Content="{DynamicResource Str.HomeEntryFilters}" Style="{StaticResource ConsoleLinkStyle}" Click="QuickFilters_Click"/>
+                                    <Button Content="{DynamicResource Str.HomeEntryTools}" Style="{StaticResource ConsoleLinkStyle}" Click="HomeTools_Click"/>
+                                </WrapPanel>
+                                <StackPanel x:Name="RecentPagesSection" Visibility="Collapsed">
+                                    <Border Height="1" Background="{DynamicResource ConsoleRuleBrush}" Margin="0,0,0,6"/>
+                                    <TextBlock Text="{DynamicResource Str.HomeRecent}" Style="{StaticResource ConsoleLabelStyle}" Margin="3,0,0,3"/>
+                                    <WrapPanel x:Name="RecentPagesPanel"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                    </Popup>
+                </Grid>
+            </Grid>
+        </ScrollViewer>
+    </Grid>
 </UserControl>

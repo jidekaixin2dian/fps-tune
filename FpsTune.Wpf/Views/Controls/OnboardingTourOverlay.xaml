@@ -1,0 +1,76 @@
+<UserControl x:Class="FpsTune.Wpf.Views.Controls.OnboardingTourOverlay"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Visibility="Collapsed"
+             Focusable="True"
+             KeyboardNavigation.TabNavigation="Cycle"
+             KeyboardNavigation.ControlTabNavigation="Cycle"
+             KeyboardNavigation.DirectionalNavigation="Contained"
+             PreviewKeyDown="Overlay_PreviewKeyDown"
+             SizeChanged="Overlay_SizeChanged">
+    <Grid x:Name="RootLayer" Background="Transparent">
+        <!-- 真实挖空聚光灯遮罩：与高亮框同步平滑过渡 -->
+        <Path x:Name="ScrimPath" Fill="#AD070B14" IsHitTestVisible="True" MouseDown="Scrim_MouseDown"/>
+
+        <!-- 聚光灯高亮框（带柔和呼吸光晕与精确留白） -->
+        <Canvas x:Name="SpotlightCanvas" IsHitTestVisible="False">
+            <Border x:Name="HighlightRing" BorderBrush="{DynamicResource ConsoleAccentBrush}" BorderThickness="2.2"
+                    CornerRadius="12" Background="#125B92FF" Visibility="Collapsed" RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform>
+                    <ScaleTransform x:Name="HighlightScale" ScaleX="1" ScaleY="1"/>
+                </Border.RenderTransform>
+                <Border.Effect>
+                    <DropShadowEffect Color="#5B92FF" BlurRadius="18" ShadowDepth="0" Opacity="0.55"/>
+                </Border.Effect>
+            </Border>
+        </Canvas>
+
+        <!-- 浮动引导提示卡 -->
+        <Canvas x:Name="CardCanvas">
+            <Border x:Name="TourCard" Width="420" Background="{DynamicResource ConsolePanelBrush}"
+                    BorderBrush="{DynamicResource ConsoleAccentBrush}" BorderThickness="1.2" CornerRadius="12"
+                    Padding="24,20" TextElement.FontFamily="{StaticResource ConsoleFont}" RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="CardScale" ScaleX="1" ScaleY="1"/>
+                        <TranslateTransform x:Name="CardLift" Y="0"/>
+                    </TransformGroup>
+                </Border.RenderTransform>
+                <Border.Effect>
+                    <DropShadowEffect Color="#000000" BlurRadius="28" ShadowDepth="8" Direction="270" Opacity="0.28"/>
+                </Border.Effect>
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,12">
+                        <Button x:Name="SkipButton" DockPanel.Dock="Right" Content="{DynamicResource Str.TourSkip}"
+                                Style="{StaticResource ConsoleLinkStyle}" Height="28" Padding="8,0"
+                                Foreground="{DynamicResource ConsoleMutedBrush}" Click="Skip_Click"/>
+                        <Border Background="{DynamicResource ConsoleSelectedBrush}" CornerRadius="6" Padding="10,4" HorizontalAlignment="Left" VerticalAlignment="Center">
+                            <TextBlock x:Name="StepBadgeText" FontSize="13" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource ConsoleAccentBrush}"/>
+                        </Border>
+                    </DockPanel>
+                    <StackPanel x:Name="StepContentPanel">
+                        <StackPanel.RenderTransform>
+                            <TranslateTransform x:Name="ContentSlide" Y="0"/>
+                        </StackPanel.RenderTransform>
+                        <TextBlock x:Name="StepTitleText" FontSize="18.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource ConsoleTextBrush}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                        <TextBlock x:Name="StepBodyText" FontSize="14" LineHeight="23"
+                                   Foreground="{DynamicResource ConsoleLabelBrush}" TextWrapping="Wrap" Margin="0,0,0,20"/>
+                    </StackPanel>
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="PrevButton" Content="{DynamicResource Str.TourPrev}"
+                                    Style="{StaticResource ConsoleActionStyle}" Height="38" Padding="16,0" Margin="0,0,8,0"
+                                    Click="Prev_Click"/>
+                            <Button x:Name="NextButton" Content="{DynamicResource Str.TourNext}"
+                                    Style="{StaticResource PrimaryButtonStyle}" Height="38" MinWidth="96" Padding="20,0"
+                                    Click="Next_Click"/>
+                        </StackPanel>
+                        <StackPanel x:Name="StepDots" Orientation="Horizontal" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+        </Canvas>
+    </Grid>
+</UserControl>

@@ -22,12 +22,14 @@ public partial class MainWindow
     private void RefreshWorkspaceLanguage()
     {
         AdminStatusText.Text = AdminHelper.IsAdministrator() ? Str.T("Str.AdminMode") : Str.T("Str.NormalUser");
+        RefreshSubNavigationLabels();
+        if (PageTipKeyFor(_currentRoute) is { } key) PageTipText.Text = Str.T(key);
         if (CommandOverlay.Visibility == Visibility.Visible) _commandPalette?.RefreshLanguage();
     }
     private void CommandSearch_Click(object sender, RoutedEventArgs e) => OpenCommandPalette();
     internal void OpenCommandPalette()
     {
-        if (CommandOverlay.Visibility == Visibility.Visible) return;
+        if (TourOverlay.IsActive || CommandOverlay.Visibility == Visibility.Visible) return;
         if (_commandPalette is null)
         {
             _commandPalette = new CommandPaletteView();
@@ -52,6 +54,7 @@ public partial class MainWindow
             else CommandSearchButton.Focus();
         }
         _commandPreviousFocus = null;
+        ResumeStartupVersionIntro();
     }
     private void CommandBackdrop_MouseDown(object sender, MouseButtonEventArgs e)
     {

@@ -1,11 +1,11 @@
 # FPS 帧律 · fps-tune
 
-[简体中文](README.md) · [English](README.en.md) · [官方下载](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.6.1)
+[简体中文](README.md) · [English](README.en.md) · [官方下载](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.0)
 
 面向 Windows 玩家的系统设置调校与性能测量工具：检测 → 审阅 → 应用 → 实测 → 还原。
 提供桌面界面和命令行两种使用方式。
 
-[![release](https://img.shields.io/github/v/release/jidekaixin2dian/fps-tune?style=flat)](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.6.1)
+[![release](https://img.shields.io/github/v/release/jidekaixin2dian/fps-tune?style=flat)](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.0)
 ![platform](https://img.shields.io/badge/Windows-10%2F11%20x64-blue?style=flat)
 [![license](https://img.shields.io/github/license/jidekaixin2dian/fps-tune?style=flat)](LICENSE)
 [![build](https://img.shields.io/github/actions/workflow/status/jidekaixin2dian/fps-tune/build.yml?branch=main&label=build&style=flat)](https://github.com/jidekaixin2dian/fps-tune/actions/workflows/build.yml)
@@ -13,20 +13,14 @@
 
 ## 版本与下载
 
-当前版本为 **[v0.6.1](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.6.1)**。
-1.x 版本线已停止维护。
-
-从本仓库 [Releases](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.6.1) 下载，适用于 Windows 10/11 x64；具体系统版本需满足 .NET 10 的运行条件。
-
-**优先下载 [EXE 安装版：FpsTune-Setup-0.6.1.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.6.1/FpsTune-Setup-0.6.1.exe)**，已包含 .NET 运行时，按向导安装即可。便携 ZIP 适合已有对应运行时、需要免安装使用的用户。
+**[v0.9.0](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.0)** 适用于支持 .NET 10 的 Windows 10/11 x64。首次安装推荐离线完整版，应用内更新也使用这份安装包。
 
 | 文件 | 用途 |
 |---|---|
-| `FpsTune-Setup-<版本>.exe` | **推荐优先下载**；安装包，包含 .NET 运行时 |
-| `FpsTune-Portable-<版本>.zip` | 便携包，需要 [.NET 10 Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) |
-| `SHA256SUMS-v<版本>.txt` | 使用 `Get-FileHash -Algorithm SHA256 <文件>` 校验下载文件 |
-
-本版校验清单：[SHA256SUMS-v0.6.1.txt](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.6.1/SHA256SUMS-v0.6.1.txt)。
+| [FpsTune-Setup-0.9.0.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.0/FpsTune-Setup-0.9.0.exe) | **离线完整版**，自带 .NET 运行库，安装时可断网。 |
+| [FpsTune-Setup-Lite-0.9.0.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.0/FpsTune-Setup-Lite-0.9.0.exe) | **轻量在线版**，缺少运行库时从微软下载。 |
+| [FpsTune-Portable-0.9.0.zip](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.0/FpsTune-Portable-0.9.0.zip) | **便携版**，解压后运行。需预装 [.NET 10 Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)（x64，10.0.12 或同系列更新补丁）。 |
+| [SHA256SUMS-v0.9.0.txt](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.0/SHA256SUMS-v0.9.0.txt) | 用 `Get-FileHash -Algorithm SHA256 <文件>` 核对下载文件。 |
 
 当前程序未做代码签名，Windows 可能提示未知发布者。运行前核对来源及校验值；校验值用于检查内容一致性，不能替代发布者签名。
 便携包和安装包均包含完整 LICENSE 与第三方声明；软件「设置 → 关于 → 开源许可」和 CLI `-License` 也可查看全文。
@@ -68,7 +62,7 @@
 ## 当前功能
 
 - **工作台与紧凑控制台**：首页顶部显示实时资源占用和优化达标数，下面是开局准备、一键优化和常用入口。支持深浅主题和主题切换过渡，单层微对比边框、同心圆角与底色按钮；暗色强调字重自动减一档，文件名截断保留扩展名，指标使用等宽数字。展开与收起平滑反转，保存操作短回弹；可使用本地图片作为背景。低配模式或 Windows 关闭动画时直接切换。
-- **检测与系统调校**：49 个可选项目，逐项展示当前状态、权限、重启要求和副作用。内置 6 档预设（保守 3 项、均衡 4 项、竞技 17 项、画面 8 项、笔记本 10 项、直播 11 项），也可自定义选择。应用、一键优化或还原后自动重新检测，同步项目状态与首页建议。
+- **检测与系统调校**：目录共 51 项，逐项展示当前状态、权限、重启要求和副作用。内置 6 档预设（保守 3 项、均衡 4 项、竞技 17 项、画面 8 项、笔记本 10 项、直播 11 项），也可自定义选择。应用、一键优化或还原后自动重新检测，同步项目状态与首页建议。
 - **开局准备**：为当前游戏保存专属方案，或使用通用默认；组合内存整理、SDR 画面滤镜、数字振动和目标显示器，开局前一键执行。可选完整整理（受保护后台工作集 + 全部待机缓存），显示阶段与结果，可停止后续步骤；旧方案保持原范围。
 - **游戏限帧**：按游戏设置 NVIDIA 前台、后台帧率上限，并可单独还原。
 - **游戏库**：独立页面扫描、添加、搜索和重命名游戏，支持移除与撤销，直达所选游戏的检测、准备方案、显示与性能会话。识别三角洲行动、CS2、VALORANT、APEX、PUBG、使命召唤、Fortnite、Warframe 等客户端，支持共享游戏库与手动选择 EXE。识别路径不等于已完成每款游戏的性能或反作弊兼容性验证。
@@ -117,7 +111,7 @@
 .\FpsTune.exe -License                           # 完整许可证与第三方声明
 ```
 
-目录标记 28 项需要管理员、16 项需要重启。CLI 执行 Apply / Restore 即开始操作，需在已同意的范围内使用。
+目录标记 36 项需要管理员、20 项需要重启。CLI 执行 Apply / Restore 即开始操作，需在已同意的范围内使用。
 AI 助手操作流程见 [SKILL.md](SKILL.md)。
 
 </details>

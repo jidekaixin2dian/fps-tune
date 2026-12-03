@@ -19,6 +19,7 @@ public partial class MainWindow
 {
     private bool _closeChoiceOpen;
     private WindowState _restoreState = WindowState.Normal;
+    private CancellationTokenSource? _trayTrimCts;
     internal Func<bool> EnsureTray { get; set; } = TrayService.EnsureCreated;
 
     /// <summary>开关开着、守护没被「停止」、并且用户勾了「关闭后保持」时，关窗不能顺手停掉滤镜。</summary>
@@ -63,7 +64,7 @@ public partial class MainWindow
                     DialogService.Info(Str.T("Str.CloseChoiceTitle"), result.Message());
             }
             if (action == CloseBehavior.Exit) Close();
-            else { Hide(); if (UserDataPaths.RootOverride is null) TrayService.ShowMinimizedHint(force: true); }
+            else HideToTray(forceHint: true);
         }
         finally { _closeChoiceOpen = false; }
     }
@@ -118,15 +119,56 @@ public partial class MainWindow
                 return;
             if (TrayService.EnsureCreated())
             {
-                Hide();
-                TrayService.ShowMinimizedHint();
+                HideToTray(forceHint: false);
             }
         }
+    }
+
+    private void HideToTray(bool forceHint)
+    {
+        Hide();
+        App.UpdateLiveMetrics();
+        if (WallpaperBackdrop.Source is not null)
+        {
+            WallpaperBackdrop.Source = null;
+            WallpaperBackdrop.Visibility = Visibility.Collapsed;
+        }
+        if (UserDataPaths.RootOverride is null)
+            TrayService.ShowMinimizedHint(force: forceHint);
+        ScheduleTrayMemoryTrim();
+    }
+
+    private async void ScheduleTrayMemoryTrim()
+    {
+        CancelPendingTrayTrim();
+        if (UserDataPaths.RootOverride is not null) return;
+        var cts = new CancellationTokenSource();
+        _trayTrimCts = cts;
+        try
+        {
+            await Task.Delay(600, cts.Token);
+            if (!IsLoaded || IsVisible || App.HasVisibleHud || App.CrosshairOverlay is { IsVisible: true }) return;
+            await Task.Run(() => MemoryTrimService.TryTrimForTray(App.SessionService.IsRunning, cts.Token), cts.Token);
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            if (ReferenceEquals(_trayTrimCts, cts)) _trayTrimCts = null;
+            cts.Dispose();
+        }
+    }
+
+    internal void CancelPendingTrayTrim()
+    {
+        _trayTrimCts?.Cancel();
     }
 
     /// <summary>从托盘/热键恢复主窗口。</summary>
     public void RestoreFromTray()
     {
+        CancelPendingTrayTrim();
+        if (SettingsService.Current.WallpaperEnabled && WallpaperBackdrop.Source is null)
+            RefreshWallpaper();
         Show();
         if (WindowState == WindowState.Minimized)
             WindowState = _restoreState;
@@ -137,7 +179,7 @@ public partial class MainWindow
     internal void UpdateCaptionState()
     {
         var maximized = WindowState == WindowState.Maximized;
-        CaptionMaxGlyph.Data = Geometry.Parse(maximized ? "M2 0 H10 V8 M0 2 H8 V10 H0 Z" : "M0 0 H10 V10 H0 Z");
+        CaptionMaxGlyph.Data = Geometry.Parse(maximized ? "M2.2,0.75 H9.25 V7.8 M0.75,2.2 H7.8 V9.25 H0.75 Z" : "M0.75,0.75 H9.25 V9.25 H0.75 Z");
         var key = maximized ? "Str.RestoreWindow" : "Str.Maximize";
         CaptionMax.SetResourceReference(ToolTipProperty, key);
         CaptionMax.SetResourceReference(AutomationProperties.NameProperty, key);

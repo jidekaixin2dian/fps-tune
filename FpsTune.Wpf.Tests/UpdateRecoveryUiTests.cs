@@ -6,6 +6,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using FpsTune.Wpf.Services;
 using FpsTune.Wpf.Views;
+using FpsTune.Wpf.Views.Controls;
 using Xunit;
 
 namespace FpsTune.Wpf.Tests;
@@ -14,6 +15,74 @@ namespace FpsTune.Wpf.Tests;
 [Trait("Speed", "Slow")]
 public sealed class UpdateRecoveryUiTests
 {
+    [Fact]
+    public void Startup_version_notes_close_before_the_tour_and_english_uses_chinese_for_new_keys()
+    {
+        if (Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") != "1")
+        {
+            DlssFeedbackTests.RunIsolated(testType: typeof(UpdateRecoveryUiTests));
+            return;
+        }
+        ReadabilityAndFramesUiTests.RunUi((application, _) =>
+        {
+            var owner = new MainWindow { Width = 1180, Height = 720 };
+            application.MainWindow = owner;
+            DlssFeedbackTests.PrepareBackgroundWindow(owner);
+            owner.Show();
+            try
+            {
+                var newKeyInChinese = Str.T("Str.TourStep1Title");
+                var closeInChinese = Str.T("Str.WhatsNewClose");
+                owner.NavigateTo("quick");
+                var tabs = Assert.IsType<StackPanel>(owner.FindName("SubNavTabs"));
+                var quickTab = tabs.Children.OfType<RadioButton>().Single(tab => Equals(tab.Tag, "quick"));
+                var quickInChinese = quickTab.Content;
+                LangService.Apply(LangService.EnUs);
+                Assert.Equal(newKeyInChinese, Str.T("Str.TourStep1Title"));
+                Assert.DoesNotContain("!Str.", newKeyInChinese);
+                Assert.NotEqual(closeInChinese, Str.T("Str.WhatsNewClose"));
+                Assert.NotEqual(quickInChinese, quickTab.Content);
+                Assert.Equal(Str.T("Str.NavQuickOpt"), quickTab.Content);
+
+                WhatsNewService.Record("v" + UpdateService.DisplayVersion + "+test", "Offline release notes");
+                var tour = Assert.IsType<OnboardingTourOverlay>(owner.FindName("TourOverlay"));
+                var dialogObserved = false;
+                var tourDuringDialog = false;
+                DispatcherTimer? timer = null;
+                DialogService.PrepareWindowForTest = dialog =>
+                {
+                    DlssFeedbackTests.PrepareBackgroundWindow(dialog);
+                    if (dialog is not WhatsNewWindow) return;
+                    timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+                    timer.Tick += (_, _) =>
+                    {
+                        timer.Stop();
+                        dialogObserved = dialog.IsVisible;
+                        tourDuringDialog = tour.IsActive;
+                        dialog.Close();
+                    };
+                    timer.Start();
+                };
+                owner.OpenCommandPalette();
+                owner.ShowStartupVersionIntro();
+                Assert.False(tour.IsActive);
+                Assert.Null(timer);
+                var commandHost = Assert.IsType<ContentControl>(owner.FindName("CommandHost"));
+                var palette = Assert.IsType<CommandPaletteView>(commandHost.Content);
+                var dismiss = Assert.IsType<Button>(palette.FindName("DismissButton"));
+                dismiss.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                DlssFeedbackTests.PumpUntil(() => tour.IsActive);
+                timer?.Stop();
+                Assert.True(dialogObserved);
+                Assert.False(tourDuringDialog);
+                Assert.True(tour.IsActive);
+                Assert.Equal(UpdateService.DisplayVersion, SettingsService.Current.WhatsNewSeenVersion);
+                Assert.Null(WhatsNewService.Pending());
+            }
+            finally { owner.Close(); }
+        });
+    }
+
     [Fact]
     public void Actual_recovery_card_retries_without_losing_failure_actions_and_renders_both_languages()
     {

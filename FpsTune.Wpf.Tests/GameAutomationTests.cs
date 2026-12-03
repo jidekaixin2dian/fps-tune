@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using FpsTune.Wpf.Core;
 using FpsTune.Wpf.Services;
 using Xunit;
@@ -299,12 +300,31 @@ public sealed class GameAutomationTests : IDisposable
     [Fact]
     public void Split_masks_hybrid_splits_and_homogeneous_does_not()
     {
-        var (game, bg) = CpuTopology.SplitMasks([0, 0, 0, 0, 1, 1]);
+        var (game, bg) = CpuTopology.SplitMasks([1, 1, 1, 1, 0, 0]);
         Assert.Equal(0b001111u, game);
         Assert.Equal(0b110000u, bg);
         var (sameGame, sameBg) = CpuTopology.SplitMasks([0, 0, 0, 0]);
         Assert.Equal(0b1111u, sameGame);
         Assert.Equal(0u, sameBg); // 同构不隔离亲和性
+        if (Environment.Is64BitProcess) Assert.Equal((nuint)uint.MaxValue, CpuTopology.SplitMasks(new ushort[32]).GameMask);
+    }
+
+    [Fact]
+    public void Native_core_entries_are_read_in_processor_mask_order()
+    {
+        var entries = new byte[96];
+        static void WriteEntry(Span<byte> entry, byte efficiency, ulong mask)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(entry[4..], 48);
+            entry[9] = efficiency;
+            BinaryPrimitives.WriteUInt16LittleEndian(entry[30..], 1);
+            BinaryPrimitives.WriteUInt64LittleEndian(entry[32..], mask);
+        }
+        WriteEntry(entries.AsSpan(0, 48), 0, 0b1000);
+        WriteEntry(entries.AsSpan(48, 48), 1, 0b0111);
+        Assert.Equal(new ushort[] { 1, 1, 1, 0 }, CpuTopology.ParseCoreClasses(entries, 4));
+        BinaryPrimitives.WriteUInt16LittleEndian(entries.AsSpan(48 + 40), 1);
+        Assert.Empty(CpuTopology.ParseCoreClasses(entries, 4));
     }
 
     [Fact]
@@ -385,7 +405,7 @@ public sealed class GameAutomationTests : IDisposable
             {
                 GamesProvider = () => [game],
                 Probe = _ => new GameProcessObservation(running ? new GameProcessRun(100, 1) : null),
-                EfficiencyClassesProvider = () => [0, 0, 0, 0, 1, 1],
+                EfficiencyClassesProvider = () => [1, 1, 1, 1, 0, 0],
                 PidsByPathOverride = _ => [501],
                 // 隔离时启动时间 = T；还原时 PID 501 已是"另一个进程"（启动时间不同）
                 ProcessStartedAtOverride = _ => engaged ? DateTime.UnixEpoch : DateTime.UnixEpoch + TimeSpan.FromMinutes(1),
@@ -453,7 +473,7 @@ public sealed class GameAutomationTests : IDisposable
             {
                 GamesProvider = () => [game],
                 Probe = _ => new GameProcessObservation(running ? new GameProcessRun(100, 1) : null),
-                EfficiencyClassesProvider = () => [0, 0, 0, 0, 1, 1],
+                EfficiencyClassesProvider = () => [1, 1, 1, 1, 0, 0],
                 PidsByPathOverride = _ => pids,
                 ProcessStartedAtOverride = pid => DateTime.UnixEpoch + TimeSpan.FromMinutes(pid), // 身份稳定：PID 复用核对放行
             };
@@ -501,7 +521,7 @@ public sealed class GameAutomationTests : IDisposable
             {
                 GamesProvider = () => [game],
                 Probe = _ => new GameProcessObservation(running ? new GameProcessRun(100, 1) : null),
-                EfficiencyClassesProvider = () => [0, 0, 0, 0, 1, 1],
+                EfficiencyClassesProvider = () => [1, 1, 1, 1, 0, 0],
                 PidsByPathOverride = _ => [501],
                 ProcessStartedAtOverride = pid => DateTime.UnixEpoch + TimeSpan.FromMinutes(pid),
             };

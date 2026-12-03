@@ -343,6 +343,10 @@ internal static class PowerSettingCatalog
     [
         Guid.Parse("893dee8e-2bef-41e0-89c6-b55d0929964c"), // 最小处理器状态
         Guid.Parse("bc5038f7-23e0-4960-96da-33abaf5935ec"), // 最大处理器状态
+        Guid.Parse("75b0ae3f-bce0-45a7-8c89-c9611c25e100"), // 处理器最大频率上限 (PROCFREQMAX)
+        Guid.Parse("75b0ae3f-bce0-45a7-8c89-c9611c25e101"), // 第 1 类处理器最大频率上限 (PROCFREQMAX1)
+        Guid.Parse("93b8b6dc-0698-4d1c-9ee4-0644e900c85d"), // 异类线程调度策略 (SCHEDPOLICY)
+        Guid.Parse("bae08b81-2d5e-4688-ad6a-13243356654b"), // 异类短运行线程调度策略 (SHORTSCHEDPOLICY)
         Guid.Parse("94d3a615-a899-4ac5-ae2b-e4d8f634367f"), // 系统散热方式
         Guid.Parse("be337238-0d82-4146-a960-4f3749d470c7"), // 处理器性能提升模式
         Guid.Parse("465e1f50-b610-473a-ab58-00d1077dc418"), // 处理器性能提升方式

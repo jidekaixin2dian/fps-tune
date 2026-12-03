@@ -6,7 +6,7 @@ internal static class ColorWorkspaceService
 {
     internal static string Apply(string identity, ScreenColorSettings settings, bool iccMode,
         IccFilterPreset? preset, string? file, int? vibrance, bool applyScreen = true, bool restoreIcc = false,
-        bool startNewBaselineOnDrift = true)
+        bool startNewBaselineOnDrift = true, bool perApp = false)
     {
         settings.Validate();
         using var gate = SystemMutationGate.Acquire();
@@ -17,13 +17,24 @@ internal static class ColorWorkspaceService
             if (!state.CanApply) throw new InvalidOperationException(state.UnsupportedReason);
             if (preset is null && file is null) throw new InvalidOperationException(Str.T("Str.ColorSelectIcc"));
         }
-        if (applyScreen)
+        var filter = iccMode && (applyScreen || perApp) ? ReadFilterCurves(file) : null;
+        var hasCalibration = filter is { EncodedRamp: true, IsIdentity: false };
+        string? calibrationUnavailable = null;
+        if (applyScreen || perApp && hasCalibration)
         {
             var state = ScreenColorService.GetState(identity);
-            if (!state.Supported) throw new InvalidOperationException(state.Detail);
+            if (state.Supported) applyScreen = true;
+            else if (applyScreen) throw new InvalidOperationException(state.Detail);
+            else calibrationUnavailable = state.Detail;
         }
+        var vibranceUnavailable = false;
         if (vibrance is not null && !DigitalVibranceService.GetState(identity).Supported)
-            throw new InvalidOperationException(Str.T("Str.DisplayDvcUnavailable"));
+        {
+            if (!perApp || !iccMode && !applyScreen)
+                throw new InvalidOperationException(Str.T("Str.DisplayDvcUnavailable"));
+            vibranceUnavailable = true;
+            vibrance = null;
+        }
         restoreIcc &= !iccMode;
         if (!iccMode && !applyScreen && vibrance is null && !restoreIcc)
             throw new InvalidOperationException(Str.T("Str.ColorReadFailed"));
@@ -40,15 +51,12 @@ internal static class ColorWorkspaceService
             }
             if (applyScreen)
             {
-                // 滤镜（ICC 预设）真正能被游戏看到的那一半：把它的 vcgt/TRC 曲线折进 gamma ramp。
-                // ICC 关联只影响主动读色彩管理的程序，游戏不读，所以两条路一起写。
-                // 只有真的选了滤镜（ICC 模式）才折曲线；否则默认预设会把画面白白改掉。
-                var filter = iccMode ? ReadFilterCurves(preset, file) : null;
-                ScreenColorService.Apply(settings, identity, startNewBaselineOnDrift, preserveIcc: iccMode, filter: filter);
+                // 将 ICC 的 vcgt 校准表并入游戏可用的显示曲线。
+                ScreenColorService.Apply(settings, identity, startNewBaselineOnDrift, preserveIcc: iccMode || perApp, filter: filter);
                 outcomes.Add(Str.T("Str.ColorApplied"));
                 // 只有真的折了校准 ramp（vcgt）才敢说「曲线已并入屏幕」；
                 // 外部 ICC 若没有 vcgt，就只能关联——那类文件对游戏没有可见效果，如实说出来。
-                if (filter is { EncodedRamp: true } && !filter.IsIdentity)
+                if (hasCalibration)
                     outcomes.Add(Str.T("Str.ColorFilterCurveApplied"));
                 else if (iccMode && file is not null)
                     outcomes.Add(Str.T("Str.ColorIccNoCalibration"));
@@ -58,6 +66,8 @@ internal static class ColorWorkspaceService
                 DigitalVibranceService.SetPercent(percent, identity, startNewBaselineOnDrift);
                 outcomes.Add(Str.T("Str.ColorVibranceApplied", percent));
             }
+            if (calibrationUnavailable is not null) outcomes.Add(calibrationUnavailable);
+            if (vibranceUnavailable) outcomes.Add(Str.T("Str.DisplayDvcUnavailable"));
             return string.Join("\n", outcomes);
         }
         catch (Exception ex)
@@ -66,7 +76,7 @@ internal static class ColorWorkspaceService
         }
     }
     /// <summary>读取要折进屏幕曲线的校准表（vcgt）；读不到或不是校准表就按「没有」处理，不阻断写入。</summary>
-    private static IccCurves? ReadFilterCurves(IccFilterPreset? preset, string? file)
+    private static IccCurves? ReadFilterCurves(string? file)
     {
         try
         {

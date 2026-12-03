@@ -4,7 +4,7 @@
              xmlns:controls="clr-namespace:FpsTune.Wpf.Views.Controls"
              Background="{DynamicResource AppBackgroundBrush}">
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-    <Grid Margin="32,26,32,28">
+    <Grid Margin="28,16,28,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -14,27 +14,29 @@
         </Grid.RowDefinitions>
 
         <!-- 页头 -->
-        <Grid Grid.Row="0" Margin="0,0,0,16">
-            <StackPanel>
-                <TextBlock Text="{DynamicResource Str.NavBackup}" Style="{StaticResource PageTitleStyle}"/>
-                <TextBlock Text="{DynamicResource Str.BackupIntro}"
-                           Style="{StaticResource MutedTextStyle}" Margin="0,6,0,0"/>
-            </StackPanel>
-            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom">
-                <Button x:Name="ListBackupButton" Content="{DynamicResource Str.ListRestorable}"
-                        Style="{StaticResource SecondaryButtonStyle}"
-                        MinWidth="126" Margin="0,0,8,0"
-                        Click="ListBackup_Click"/>
-                <Button x:Name="RestoreAllButton" Content="{DynamicResource Str.RestoreAll}"
-                        Style="{StaticResource DangerButtonStyle}"
-                        MinWidth="106" Margin="0,0,8,0"
-                        Click="RestoreAll_Click"/>
-                <Button Content="{DynamicResource Str.ExportLog}"
-                        Style="{StaticResource PrimaryButtonStyle}"
-                        MinWidth="106"
-                        Click="ExportLog_Click"/>
-            </StackPanel>
-        </Grid>
+        <Border Grid.Row="0" Style="{StaticResource PageHeaderBarStyle}">
+            <Grid>
+                <StackPanel>
+                    <TextBlock Text="{DynamicResource Str.NavBackup}" Style="{StaticResource PageTitleStyle}"/>
+                    <TextBlock Text="{DynamicResource Str.BackupIntro}"
+                               Style="{StaticResource MutedTextStyle}" Margin="0,5,0,0"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <Button x:Name="ListBackupButton" Content="{DynamicResource Str.ListRestorable}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinWidth="126" Margin="0,0,8,0"
+                            Click="ListBackup_Click"/>
+                    <Button x:Name="RestoreAllButton" Content="{DynamicResource Str.RestoreAll}"
+                            Style="{StaticResource DangerButtonStyle}"
+                            MinWidth="106" Margin="0,0,8,0"
+                            Click="RestoreAll_Click"/>
+                    <Button Content="{DynamicResource Str.ExportLog}"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            MinWidth="106"
+                            Click="ExportLog_Click"/>
+                </StackPanel>
+            </Grid>
+        </Border>
 
         <!-- 目录信息 -->
         <Grid Grid.Row="1" Margin="0,0,0,20">

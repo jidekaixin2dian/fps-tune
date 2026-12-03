@@ -64,6 +64,36 @@
       "group": "电源"
     },
     {
+      "id": "cpu-freq-unlock",
+      "common": true,
+      "name": "解除处理器隐藏频率上限",
+      "nameEn": "Remove hidden CPU max frequency cap on AC",
+      "description": "将当前电源计划接电时的隐藏项 PROCFREQMAX 清零（0 = 不限频），避免系统层把加速频率死锁在低于标称的频率。",
+      "descriptionEn": "Resets the hidden AC PROCFREQMAX cap to 0 (unlimited) so Windows does not artificially cap CPU turbo clocks.",
+      "sideEffect": "解除人为锁频后高负载功耗与温度可能上升；原本就是 0 时不改动。",
+      "sideEffectEn": "May raise peak power draw and temperature under load if a cap was intentionally set; no change if already 0.",
+      "admin": true,
+      "default": false,
+      "reboot": false,
+      "kind": "power",
+      "group": "电源"
+    },
+    {
+      "id": "cpu-pcore-sched",
+      "common": true,
+      "name": "混合架构优先性能核调度",
+      "nameEn": "Prefer P-cores for hybrid CPU scheduling on AC",
+      "description": "在混合架构上，将接电时的异类线程调度策略 (SCHEDPOLICY) 设为「首选高性能处理器」。",
+      "descriptionEn": "On hybrid processors, sets the AC scheduling policy (SCHEDPOLICY) to prefer performant cores.",
+      "sideEffect": "仅在接电电源计划生效，可一键还原到原来的设置。",
+      "sideEffectEn": "Applies to AC power plan only and restores cleanly to the previous policy.",
+      "admin": true,
+      "default": false,
+      "reboot": false,
+      "kind": "power",
+      "group": "电源"
+    },
+    {
       "id": "mouse-accel-off",
       "common": true,
       "name": "关闭鼠标加速",

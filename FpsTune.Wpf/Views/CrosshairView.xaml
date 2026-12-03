@@ -24,12 +24,14 @@
             </Setter>
         </Style>
     </UserControl.Resources>
-    <Grid Margin="32,26,32,28">
+    <Grid Margin="28,16,28,20">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-        <StackPanel Margin="0,0,0,14">
-            <TextBlock Text="{DynamicResource Str.CrosshairTitle}" Style="{StaticResource PageTitleStyle}"/>
-            <TextBlock Text="{DynamicResource Str.CrosshairHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-        </StackPanel>
+        <Border Style="{StaticResource PageHeaderBarStyle}">
+            <StackPanel>
+                <TextBlock Text="{DynamicResource Str.CrosshairTitle}" Style="{StaticResource PageTitleStyle}"/>
+                <TextBlock Text="{DynamicResource Str.CrosshairHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,5,0,0"/>
+            </StackPanel>
+        </Border>
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel>
                 <Border Style="{StaticResource CardStyle}" Padding="24,20" MaxWidth="900" HorizontalAlignment="Left"><StackPanel>

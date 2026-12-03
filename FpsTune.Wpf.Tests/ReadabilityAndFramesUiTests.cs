@@ -52,22 +52,22 @@ public sealed class ReadabilityAndFramesUiTests
             {
                 foreach (var mode in new[] { "studio" })
                 {
-                    Assert.Equal(new CornerRadius(18), app.FindResource("RadiusCard"));
-                    Assert.Equal(new CornerRadius(12), app.FindResource("RadiusControl"));
-                    Assert.Equal(new CornerRadius(12), app.FindResource("RadiusNav"));
-                    Assert.Equal(new CornerRadius(8), app.FindResource("RadiusChip"));
+                    Assert.Equal(new CornerRadius(10), app.FindResource("RadiusCard"));
+                    Assert.Equal(new CornerRadius(8), app.FindResource("RadiusControl"));
+                    Assert.Equal(new CornerRadius(8), app.FindResource("RadiusNav"));
+                    Assert.Equal(new CornerRadius(6), app.FindResource("RadiusChip"));
                 }
                 window.NavigateTo("settings"); window.UpdateLayout();
                 var page = (SettingsView)((ContentControl)window.FindName("PageHost")).Content;
                 Assert.Null(page.FindName("CornerCardSlider"));
                 Assert.Null(page.FindName("CornerClassicRadio"));
-                // 旧版本存下来的自定义值不再生效：仍然固定为出货值。
+                // 旧版本存下来的自定义值不再生效：仍然固定为蓝图风格圆角。
                 SettingsService.Current.Corners = new CornerPreferences("custom", 0, 0, 0, 0);
                 CornerPreferences.Apply();
-                Assert.Equal(new CornerRadius(18), app.FindResource("RadiusCard"));
-                Assert.Equal(new CornerRadius(8), app.FindResource("RadiusChip"));
+                Assert.Equal(new CornerRadius(10), app.FindResource("RadiusCard"));
+                Assert.Equal(new CornerRadius(6), app.FindResource("RadiusChip"));
                 ThemeManager.SetMode("light");
-                Assert.Equal(new CornerRadius(18), app.FindResource("RadiusCard"));
+                Assert.Equal(new CornerRadius(10), app.FindResource("RadiusCard"));
             }
             finally { window.Close(); }
         });
@@ -94,7 +94,9 @@ public sealed class ReadabilityAndFramesUiTests
                 Assert.Equal(1, host.Opacity);
                 Assert.False(host.HasAnimatedProperties);
                 Assert.Equal(0, host.RenderTransform.Value.OffsetX);
-                Assert.True(((RadioButton)window.FindName("NavDisplay")).IsChecked);
+                Assert.True(((RadioButton)window.FindName("DockVisual")).IsChecked);
+                var subTabs = ((StackPanel)window.FindName("SubNavTabs")).Children.OfType<RadioButton>().ToArray();
+                Assert.Contains(subTabs, t => Equals(t.Tag, "display") && t.IsChecked == true);
             }
             finally { window.Close(); UiPerformance.LowSpec = previous; }
         });
@@ -250,7 +252,7 @@ public sealed class ReadabilityAndFramesUiTests
             window.NavigateTo("opt"); app.MainWindow = window; DlssFeedbackTests.PrepareBackgroundWindow(window); window.Show();
             try
             {
-                var nav = (RadioButton)window.FindName("NavSession"); nav.ApplyTemplate();
+                var nav = (RadioButton)window.FindName("DockSession"); nav.ApplyTemplate();
                 var label = Descendants(nav).OfType<TextBlock>().Single(t => t.Text == Str.T("Str.NavSession"));
                 var weight = label.FontWeight; var size = label.FontSize;
                 nav.IsChecked = true; window.UpdateLayout();
@@ -261,12 +263,12 @@ public sealed class ReadabilityAndFramesUiTests
                     ThemeManager.SetMode(theme);
                     Assert.NotEqual(((SolidColorBrush)app.FindResource("AccentBrush")).Color,
                         ((SolidColorBrush)app.FindResource("ChartSecondaryBrush")).Color);
-                    foreach (var route in new[] { "home", "detect", "opt", "display", "filters", "crosshair", "session", "backup", "tools", "settings" })
+                    foreach (var route in new[] { "home", "games", "quick", "detect", "opt", "display", "filters", "crosshair", "session", "backup", "tools", "startup", "settings" })
                     {
                         window.NavigateTo(route); window.UpdateLayout();
                         var page = (FrameworkElement)((ContentControl)window.FindName("PageHost")).Content;
                         DlssFeedbackTests.PumpUntil(() => page.IsLoaded);
-                        var titleKey = route switch { "detect" => "Str.NavDetect", "opt" => "Str.OptimizeTitle", "display" => "Str.DisplayTitle",
+                        var titleKey = route switch { "games" => "Str.NavGames", "detect" => "Str.NavDetect", "opt" => "Str.OptimizeTitle", "display" => "Str.DisplayTitle",
                             "filters" => "Str.NavFilters", "crosshair" => "Str.CrosshairTitle",
                             "session" => "Str.NavSession", "backup" => "Str.NavBackup", "tools" => "Str.NavTools", "settings" => "Str.NavSettings", _ => null };
                         if (titleKey is not null)
@@ -280,7 +282,7 @@ public sealed class ReadabilityAndFramesUiTests
                         }
                         if (page is ConsoleView)
                             foreach (var name in new[] { "CpuText", "MemoryText", "GpuText", "TunedText" })
-                                Assert.Equal(((FontFamily)app.FindResource("FontBody")).Source, ((TextBlock)page.FindName(name)).FontFamily.Source);
+                                Assert.Equal(((FontFamily)page.FindResource("ConsoleNumbers")).Source, ((TextBlock)page.FindName(name)).FontFamily.Source);
                         if (page is DisplayQualityView)
                             DlssFeedbackTests.PumpUntil(() => ((Grid)page.FindName("FrameControls")).IsEnabled);
                         if (page is SessionView)
@@ -609,31 +611,35 @@ public sealed class ReadabilityAndFramesUiTests
                     window.Width = size.Width; window.Height = size.Height;
                     SettingsService.Current.ThemeMode = theme; ThemeManager.SetMode(theme); window.UpdateLayout();
                     var primary = ((WrapPanel)page.FindName("PreparationActions")).Children.OfType<Button>().Where(b => b.IsVisible).ToArray();
-                    Assert.Equal(2, primary.Length); Assert.All(primary, b => Assert.Equal(36, b.ActualHeight));
-                    var actions = new[] { "StartPreparationButton", "ConfigurePreparationButton", "LocateDeltaButton", "PrepareDeltaButton", "RecordMatchButton", "PreparationRestoreButton", "GameLibraryButton" }
+                    Assert.Equal(2, primary.Length); Assert.All(primary, b => Assert.Equal(44, b.ActualHeight));
+                    var actions = new[] { "StartPreparationButton", "ConfigurePreparationButton", "ComparisonButton", "UtilitiesButton" }
                         .Select(name => (Button)page.FindName(name)).ToArray();
+                    var dockButtons = new[] { "DockHome", "DockGames", "DockSystem", "DockVisual", "DockSession", "DockMaintain" }
+                        .Select(name => (RadioButton)window.FindName(name)).ToArray();
+                    Assert.Equal(6, dockButtons.Length);
+                    Assert.All(dockButtons, b => Assert.InRange(b.ActualHeight, 36, 44));
                     var tops = primary.Select(b => b.TranslatePoint(new Point(0, 0), page).Y).ToArray();
                     Assert.InRange(tops.Max() - tops.Min(), 0, 0.1);
                     foreach (var action in actions)
                     {
-                        Assert.InRange(action.ActualHeight, 30, 36); var at = action.TranslatePoint(new Point(), page);
+                        Assert.InRange(action.ActualHeight, 32, 46); var at = action.TranslatePoint(new Point(), page);
                         Assert.InRange(at.X, 0, page.ActualWidth - action.ActualWidth + 0.1);
                         Assert.InRange(at.Y, 0, page.ActualHeight - action.ActualHeight + 0.1);
                     }
                     Assert.Single(Descendants(combo).OfType<System.Windows.Shapes.Path>()); // Dropdown arrow only.
-                    var primaryCta = (Button)page.FindName("HomeQuickCardButton"); var bottom = primaryCta.TranslatePoint(new Point(), page);
-                    Assert.True(bottom.Y + primaryCta.ActualHeight <= page.ActualHeight);
+                    var surface = (Border)page.FindName("ConsoleSurface"); var surfaceBottom = surface.TranslatePoint(new Point(), page);
+                    Assert.True(surfaceBottom.Y + surface.ActualHeight <= page.ActualHeight);
                     Capture(window, $"home-audit-{mode}-{size.Width}-{theme}", report);
                 }
-                var optimizationCard = (Border)page.FindName("HomeOptimizationCard");
-                Assert.Equal(0, Grid.GetRow(optimizationCard));
+                var workspace = (Grid)page.FindName("Workspace");
+                Assert.Equal(28, workspace.Margin.Left);
                 page.Width = 760;
                 window.UpdateLayout();
-                Assert.Equal(1, Grid.GetRow(optimizationCard));
+                Assert.Equal(16, workspace.Margin.Left);
                 ReadabilityAndFramesUiTests.Render(page, "home-stacked-dark");
                 page.ClearValue(FrameworkElement.WidthProperty);
                 window.UpdateLayout();
-                Assert.Equal(0, Grid.GetRow(optimizationCard));
+                Assert.Equal(28, workspace.Margin.Left);
 
                 // 首页不再平铺优化项（用户 2026-11-01 反馈）：方案选择与逐项审阅全部在「优化」页。
                 ((Button)page.FindName("PrepareDeltaButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); window.UpdateLayout();
@@ -827,6 +833,45 @@ public sealed class ReadabilityAndFramesUiTests
             finally { confirm.Stop(); window.Close(); }
         });
     }
+    [Fact]
+    public void Home_memory_button_returns_to_ready_after_leaving_the_page_mid_cleanup()
+    {
+        if (!IsChild()) { DlssFeedbackTests.RunIsolated(testType: typeof(ReadabilityAndFramesUiTests)); return; }
+        RunUi((app, _) =>
+        {
+            using var hold = new ManualResetEventSlim(false);
+            var background = new MemoryWorkspaceApi { Hold = hold };
+            var memory = new MemoryCleanupService(new HomeMemorySnapshot(), () => false, () => false);
+            var home = new ConsoleView(new GamePreparationService(), memory, new BackgroundMemoryService(background, () => false, () => 99));
+            var window = new Window { Content = home, Width = 1180, Height = 720 };
+            app.MainWindow = window;
+            DlssFeedbackTests.PrepareBackgroundWindow(window);
+            window.Show();
+            try
+            {
+                var clean = Assert.IsType<Button>(home.FindName("QuickCleanMemoryButton"));
+                clean.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                DlssFeedbackTests.PumpUntil(() => Volatile.Read(ref background.Trims) != 0);
+                Assert.False(clean.IsEnabled);
+                window.Content = new Grid();
+                DlssFeedbackTests.PumpUntil(() => !home.IsLoaded);
+                hold.Set();
+                DlssFeedbackTests.PumpUntil(() => Equals(clean.Content, Str.T("Str.ConsoleDeckMemoryAction")));
+                window.Content = home;
+                DlssFeedbackTests.PumpUntil(() => home.IsLoaded);
+                Assert.True(clean.IsEnabled);
+                Assert.Equal(Str.T("Str.ConsoleDeckMemoryAction"), clean.Content);
+            }
+            finally { hold.Set(); window.Close(); }
+        });
+    }
+
+    private sealed class HomeMemorySnapshot : IMemoryCleanupApi
+    {
+        public MemorySnapshot Read() => new(16UL << 30, 8UL << 30, null);
+        public void PurgeStandby(bool allPriorities) => throw new InvalidOperationException("fixture is unprivileged");
+    }
+
     private sealed class MemoryWorkspaceApi : IBackgroundMemoryApi
     {
         public int Trims; public bool FailSecond; public ManualResetEventSlim? Hold;
@@ -910,7 +955,7 @@ public sealed class ReadabilityAndFramesUiTests
     {
         if (name.EndsWith("-light") || name.EndsWith("-dark"))
         {
-            var expected = (Color)ColorConverter.ConvertFromString(name.EndsWith("-light") ? "#F7F9FC" : "#0C1015")!;
+            var expected = (Color)ColorConverter.ConvertFromString(name.EndsWith("-light") ? "#F7F9FC" : "#0E131D")!;
             DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)Application.Current.FindResource("AppBackdropBrush")).Color == expected);
         }
         var frame = new DispatcherFrame();

@@ -1,4 +1,7 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
+using FpsTune.Wpf.Core;
 
 namespace FpsTune.Wpf.Services;
 
@@ -42,16 +45,16 @@ public sealed class PerAppFilterStateMachine
 {
     public int EnterSamples { get; init; } = 2;
     public int ExitSamples { get; init; } = 2;
-    private string? _candidate;
+    private (FilterAppRule Rule, string Identity)? _candidate;
     private int _count;
     private FilterAppRule? _current;
     private string? _identity;
 
     public PerAppFilterDecision Update(FilterAppRule? rule, string? identity)
     {
-        var target = rule is null || identity is null ? null : rule.Key + "|" + identity;
+        (FilterAppRule, string)? target = rule is null || identity is null ? null : (rule, identity);
         if (target != _candidate) { _candidate = target; _count = 0; }
-        if (target is not null && _current is not null && _current.Key == rule!.Key && _identity == identity)
+        if (target is not null && _current == rule && _identity == identity)
         {
             _count = 0;
             return new(PerAppFilterAction.None, _current);
@@ -73,8 +76,11 @@ public sealed class PerAppFilterStateMachine
 
     public void Reset()
     {
-        _candidate = null; _count = 0; _current = null; _identity = null;
+        ResetCandidate();
+        _current = null; _identity = null;
     }
+
+    internal void ResetCandidate() { _candidate = null; _count = 0; }
 }
 
 /// <summary>
@@ -83,60 +89,101 @@ public sealed class PerAppFilterStateMachine
 /// </summary>
 internal static class PerAppFilterExecution
 {
+    private const int ScopedBackupSchema = 2;
+    [ThreadStatic] private static bool _useProgramBackups;
     internal static Func<string>? PendingPathOverride { get; set; }
-    private sealed record Pending(int SchemaVersion, string Identity, string ProcessName, string Preset, DateTime CreatedAt);
+    private sealed record Pending(int SchemaVersion, string Identity, string ProcessName, string Preset, DateTime CreatedAt,
+        FilterRecoveryOwner? Owner = null);
     private static string PendingPath => PendingPathOverride?.Invoke()
         ?? Path.Combine(UserDataPaths.Root, "game-filters", "perapp-pending.json");
+
+    internal static string BackupDirectory(string directory)
+        => _useProgramBackups ? Path.Combine(directory, "per-app") : directory;
+    internal static bool UsesProgramBackups => _useProgramBackups;
 
     public static string Apply(string identity, FilterAppRule rule)
     {
         var plan = PerAppFilterPlan.Create(identity, rule);
         var (preset, file) = plan.ResolveIcc();
         // 规则自己存的画面参数优先（应用栏「应用到某程序」时存的快照）；没存就用预设默认值。
-        var settings = rule.Screen is { IsValid: true } screen
+        var settings = plan.HasScreen && rule.Screen is { IsValid: true } screen
             ? screen.ToSettings()
             : preset is { } p ? ScreenColorSettings.ForPreset(p) : new ScreenColorSettings();
-        // 凭证先持久化，标明接管了这块屏；实际备份仍由底层三条既有服务负责。
-        WritePending(new Pending(1, identity, rule.ProcessName, rule.PresetFileName, DateTime.Now));
+        using var gate = SystemMutationGate.Acquire();
+        // 单份凭证只能对应一台显示器。之前仍有待还原的内容时，先完成还原再接管。
+        RestoreOnStartup();
+        var pending = new Pending(ScopedBackupSchema, identity, rule.ProcessName, rule.PresetFileName, DateTime.Now,
+            FilterRecoveryOwner.Current);
+        WritePending(pending);
+        _useProgramBackups = true;
         try
         {
-            // 自动方案绝不接管用户已有基线；外部漂移时让既有服务拒绝写入并保留凭证。
+            // 独立备份记录接管前的桌面值，未写过的通道没有独立备份。
             return ColorWorkspaceService.Apply(identity, settings, preset is not null || file is not null,
-                preset, file, rule.Vibrance, applyScreen: rule.IncludeScreen, startNewBaselineOnDrift: false);
+                preset, file, plan.Vibrance, applyScreen: plan.HasScreen, startNewBaselineOnDrift: false, perApp: true);
         }
-        catch
+        catch (Exception applyError)
         {
-            // 部分通道成功时保留凭证；下次 Poll 重试/退出时继续走底层精确还原。
+            try { RestorePending(pending); }
+            catch (Exception restoreError)
+            {
+                var detail = applyError.Message + "\n" + Str.T("Str.FilterWatcherRestoreFailed", restoreError.Message);
+                throw new InvalidOperationException(detail, new AggregateException(applyError, restoreError));
+            }
             throw;
         }
+        finally { _useProgramBackups = false; }
     }
 
     public static string Restore(string identity)
-        => ColorWorkspaceService.Restore(identity);
-
-    public static void MarkRestored()
     {
-        try { if (File.Exists(PendingPath)) File.Delete(PendingPath); }
-        catch (IOException) { /* 凭证保留比误报已还原更可靠；下次启动继续检查。 */ }
+        using var gate = SystemMutationGate.Acquire();
+        var pending = ReadPending();
+        if (pending is null) return "";
+        if (!StringComparer.OrdinalIgnoreCase.Equals(pending.Identity, identity))
+            throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
+        return RestorePending(pending);
     }
 
     /// <summary>启动时先处理上次未正常退出的自动方案，再开启前台跟随。</summary>
-    public static bool RestoreOnStartup()
+    public static bool RestoreOnStartup(bool skipLiveOwner = false)
     {
-        Pending? pending;
+        if (ReadPending() is null) return false;
+        using var gate = SystemMutationGate.Acquire();
+        if (ReadPending() is not { } pending) return false;
+        if (skipLiveOwner && pending.Owner?.IsAlive() == true) return false;
+        RestorePending(pending);
+        return true;
+    }
+
+    private static Pending? ReadPending()
+    {
         try
         {
-            if (!File.Exists(PendingPath) || new FileInfo(PendingPath).Length > 64 * 1024) return false;
-            pending = System.Text.Json.JsonSerializer.Deserialize<Pending>(File.ReadAllText(PendingPath));
-            if (pending is null || pending.SchemaVersion != 1 || string.IsNullOrWhiteSpace(pending.Identity)) return false;
+            using var stream = File.Open(PendingPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (stream.Length > 64 * 1024) throw new InvalidDataException(Str.T("Str.ColorBackupLarge"));
+            var pending = System.Text.Json.JsonSerializer.Deserialize<Pending>(stream);
+            if (pending is not { SchemaVersion: 1 or ScopedBackupSchema, Identity.Length: <= 4096 }
+                || string.IsNullOrWhiteSpace(pending.Identity))
+                throw new InvalidDataException(Str.T("Str.ColorBackupInvalid"));
+            return pending;
         }
-        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException)
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (System.Text.Json.JsonException ex) { throw new InvalidDataException(Str.T("Str.ColorBackupInvalid"), ex); }
+    }
+
+    private static string RestorePending(Pending pending)
+    {
+        var previousScope = _useProgramBackups;
+        _useProgramBackups = pending.SchemaVersion == ScopedBackupSchema;
+        try
         {
-            return false;
+            var result = ColorWorkspaceService.Restore(pending.Identity);
+            File.Delete(PendingPath);
+            return result;
         }
-        Restore(pending.Identity);
-        MarkRestored();
-        return true;
+        finally { _useProgramBackups = previousScope; }
     }
 
     private static void WritePending(Pending pending)
@@ -144,5 +191,30 @@ internal static class PerAppFilterExecution
         Directory.CreateDirectory(Path.GetDirectoryName(PendingPath)!);
         AtomicFile.WriteAllTextDurable(PendingPath,
             System.Text.Json.JsonSerializer.Serialize(pending), new System.Text.UTF8Encoding(false));
+    }
+}
+
+// 登录恢复和主程序可能同时启动。启动时间用来区分 Windows 复用的进程 ID。
+internal sealed record FilterRecoveryOwner(int ProcessId, long StartedUtcTicks)
+{
+    internal static FilterRecoveryOwner Current { get; } = ReadCurrent();
+
+    internal bool IsAlive()
+    {
+        if (ProcessId <= 0 || StartedUtcTicks <= 0) return false;
+        try
+        {
+            using var process = Process.GetProcessById(ProcessId);
+            return !process.HasExited && process.StartTime.ToUniversalTime().Ticks == StartedUtcTicks;
+        }
+        catch (ArgumentException) { return false; }
+        catch (InvalidOperationException) { return false; }
+        catch (Win32Exception) { return true; } // 无法确认进程已退出时，保留恢复凭证。
+    }
+
+    private static FilterRecoveryOwner ReadCurrent()
+    {
+        using var process = Process.GetCurrentProcess();
+        return new(process.Id, process.StartTime.ToUniversalTime().Ticks);
     }
 }

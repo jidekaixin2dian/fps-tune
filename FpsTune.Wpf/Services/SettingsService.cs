@@ -44,6 +44,8 @@ public sealed class AppSettings
 
     // 更新完成后「这个版本改了什么」的弹窗只弹一次：记下已经看过的版本。
     public string WhatsNewSeenVersion { get; set; } = "";
+    public string TourSeenVersion { get; set; } = "";
+    public List<string> DismissedPageTips { get; set; } = [];
 
     // 低配模式: 减弱动效与阴影、拉长采样间隔
     public bool LowSpecMode { get; set; }
@@ -209,6 +211,8 @@ public static class SettingsService
             }
 
             Current = ReadWithRetry();
+            Current.TourSeenVersion ??= "";
+            Current.DismissedPageTips ??= [];
             Current.AutoProfileBindings ??= new List<AutoProfileBinding>();
             Current.Preparation ??= new();
             Current.MemoryAutoCleanup = (Current.MemoryAutoCleanup ?? new()).Normalize();

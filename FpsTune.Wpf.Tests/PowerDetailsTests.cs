@@ -930,7 +930,7 @@ public sealed class PowerDetailsTests : IDisposable
 
     private static void Render(FrameworkElement element, string name)
     {
-        var expected = (Color)ColorConverter.ConvertFromString(name.EndsWith("-light", StringComparison.Ordinal) ? "#F7F9FC" : "#0C1015")!;
+        var expected = (Color)ColorConverter.ConvertFromString(name.EndsWith("-light", StringComparison.Ordinal) ? "#F7F9FC" : "#0E131D")!;
         DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)Application.Current.FindResource("AppBackdropBrush")).Color == expected);
         var frame = new DispatcherFrame();
         element.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() => frame.Continue = false));

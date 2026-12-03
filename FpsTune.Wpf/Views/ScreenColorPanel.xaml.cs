@@ -15,6 +15,7 @@ public partial class ScreenColorPanel : UserControl
     private readonly Dictionary<IccFilterPreset, Task<string>> _profileTasks = [];
     private bool _screenSupported, _iccSupported, _iccRestorable, _restorable, _vibranceRestorable;
     private int? _vibrance;
+    private int? _presetVibrance;
     private bool _vibranceDirty;
     private string? _iccFile;
     /// <summary>_iccFile 对应的预设名：内置资产原名（如 1.1·柔和.icc）或用户文件名，写规则时用它而不是临时路径。</summary>
@@ -55,6 +56,8 @@ public partial class ScreenColorPanel : UserControl
     internal void FocusWorkspace() => ControlsScroll.ScrollToTop();
     private bool IccMode => ColorModeCombo?.SelectedIndex == 1;
     private IccFilterPreset? Preset => (IccPresetCombo.SelectedItem as Choice)?.Preset;
+    private bool SavesFilterTarget => ApplyTargetCombo?.SelectedItem is ApplyTargetChoice { Kind: not ApplyTargetKind.Desktop };
+    internal int? TargetVibranceDraft => SavesFilterTarget ? DraftVibrance() : null;
     private readonly List<Slider> _sliders = [];
     /// <summary>暗部平衡在滑杆列表里的下标（ParameterGrid 里被提到独立卡片，顺序不能变）。</summary>
     private const int DarkBalanceIndex = 7;
@@ -112,7 +115,7 @@ public partial class ScreenColorPanel : UserControl
             slider.ValueChanged += (_, _) =>
             {
                 if (!entry.IsKeyboardFocusWithin) entry.Text = slider.Value.ToString("0.##", CultureInfo.InvariantCulture);
-                if (!_syncing) { MarkDraft(); ColorPresetCombo.SelectedIndex = 0; UpdatePreview(); }
+                if (!_syncing) { MarkDraft(); ColorPresetCombo.SelectedIndex = 0; Availability(); UpdatePreview(); }
             };
             var header = new DockPanel(); DockPanel.SetDock(entry, Dock.Right); header.Children.Add(entry); header.Children.Add(text);
             row.Children.Add(header); row.Children.Add(slider);
@@ -173,18 +176,29 @@ public partial class ScreenColorPanel : UserControl
         catch (Exception ex) { if (generation == _previewGeneration) ColorStatus.Text = PrivacyScrub.Sanitize(ex.Message); }
     }
     internal void SetVibrance(int? value, bool restorable = false, bool draft = false)
-    { _vibrance = value; _vibranceRestorable = restorable; _vibranceDirty = draft; if (draft) MarkDraft(); ColorPreview.SetVibrance(value ?? 50); Availability(); }
-    internal void SelectIccFile(string path)
+    {
+        _vibranceRestorable = restorable;
+        if (draft || !SavesFilterTarget || !_vibranceDirty)
+        {
+            _vibrance = value;
+            _vibranceDirty = draft;
+            if (draft) MarkDraft();
+            ColorPreview.SetVibrance(value ?? 50);
+        }
+        Availability();
+    }
+
+    internal void SelectIccFile(string path, string? presetFileName = null)
     {
         _syncing = true;
-        try { _iccFile = path; _iccFilePreset = Path.GetFileName(path); ColorModeCombo.SelectedIndex = 1; IccPresetCombo.SelectedIndex = 0; }
+        try { _iccFile = path; _iccFilePreset = presetFileName; _presetVibrance = null; ColorModeCombo.SelectedIndex = 1; IccPresetCombo.SelectedIndex = 0; }
         finally { _syncing = false; }
         // 状态行不显示临时文件名（滤镜列表物化出来的缓存路径），文件名在 ICC 高级里单独展示。
         _dirty = true; MarkDraft(); Availability(); UpdatePreview();
     }
 
     /// <summary>把滤镜列表里选中的内置生成式预设填进本面板（预览与应用都走这一份状态）。</summary>
-    internal void SelectGeneratedPreset(IccFilterPreset preset)
+    internal void SelectGeneratedPreset(IccFilterPreset preset, int? vibrance = null)
     {
         _syncing = true;
         try { _iccFile = null; _iccFilePreset = null; ColorModeCombo.SelectedIndex = 1; IccPresetCombo.SelectedIndex = IndexOfPreset(preset); }
@@ -192,7 +206,15 @@ public partial class ScreenColorPanel : UserControl
         // 选中滤镜＝把这套预设的画面参数填进面板（草稿，仍需点「应用」）。
         // 滤镜列表走的是这条路（_syncing 期间不会触发 IccPreset_Changed），必须在这里补一次。
         ShowSettings(ScreenColorSettings.ForPreset(preset));
+        SuggestPresetVibrance(preset, vibrance);
         _dirty = true; MarkDraft(); Availability(); UpdatePreview();
+    }
+
+    private void SuggestPresetVibrance(IccFilterPreset preset, int? vibrance = null)
+    {
+        _presetVibrance = vibrance ?? IccProfileGenerator.VibranceFor(preset);
+        _vibranceDirty = false;
+        VibranceSuggested?.Invoke(_presetVibrance);
     }
 
     /// <summary>按预设枚举找下拉项（枚举值与列表下标不再相等，不能再用 (int)preset + 1）。</summary>
@@ -223,21 +245,20 @@ public partial class ScreenColorPanel : UserControl
     }
     private void Availability()
     {
-        if (ColorApplyButton is null) return;
-        ColorApplyButton.IsEnabled = !_busy && (IccMode ? _iccSupported && (Preset is not null || _iccFile is not null) : _screenSupported || _iccRestorable || _vibranceDirty && _vibrance is not null);
-        ParameterGrid.IsEnabled = !_busy && _screenSupported;
-        DarkBalanceToggle.IsEnabled = !_busy && _screenSupported;
-        DarkBalanceResetButton.IsEnabled = !_busy && _screenSupported && DarkBalanceToggle.IsChecked == true;
-        DarkBalanceRowHost.IsEnabled = !_busy && _screenSupported && DarkBalanceToggle.IsChecked == true;
-        ColorResetButton.IsEnabled = !_busy && _screenSupported;
-        ColorPresetCombo.IsEnabled = !_busy && _screenSupported;
-        IccPresetCombo.IsEnabled = !_busy && _iccSupported;
-        FilterChips.IsEnabled = !_busy && _iccSupported;
-        IccEnabledCheck.IsEnabled = !_busy && _iccSupported;
+        if (ColorApplyButton is null || _sliders.Count != 9) return;
+        var savesFilter = SavesFilterTarget;
+        var hasIcc = IccMode && (Preset is not null || _iccFile is not null);
+        var canApply = savesFilter ? hasIcc || DraftVibrance() is not null || DraftIncludeScreen(Values())
+            : IccMode ? _iccSupported && hasIcc : _screenSupported || _iccRestorable || _vibranceDirty && _vibrance is not null;
+        ColorApplyButton.IsEnabled = !_busy && canApply;
+        var canEditScreen = !_busy && (savesFilter || _screenSupported);
+        ParameterGrid.IsEnabled = DarkBalanceToggle.IsEnabled = ColorResetButton.IsEnabled = ColorPresetCombo.IsEnabled = canEditScreen;
+        DarkBalanceResetButton.IsEnabled = DarkBalanceRowHost.IsEnabled = canEditScreen && DarkBalanceToggle.IsChecked == true;
+        IccPresetCombo.IsEnabled = FilterChips.IsEnabled = IccEnabledCheck.IsEnabled = !_busy && (savesFilter || _iccSupported);
         IccEnabledCheck.IsChecked = IccMode;
         FilterChips.Opacity = IccMode ? 1 : .65;
         FilterDescription.Text = Preset is { } selected ? Str.T(IccProfileGenerator.ResourceKeysFor(selected).Description) : Str.T("Str.ColorIccFile");
-        IccFileText.Text = _iccFile is null ? "" : Path.GetFileName(_iccFile);
+        IccFileText.Text = _iccFile is null ? "" : _iccFilePreset ?? Path.GetFileName(_iccFile);
         IccFileText.Visibility = IccMode && _iccFile is not null ? Visibility.Visible : Visibility.Collapsed;
         ColorRestoreButton.IsEnabled = !_busy && (_restorable || _vibranceRestorable);
         ApplyTargetCombo.IsEnabled = !_busy;
@@ -288,7 +309,7 @@ public partial class ScreenColorPanel : UserControl
     {
         _sliders[DarkBalanceIndex].Value = ScreenColorService.DefaultDarkBalance;
         DarkBalanceValue.Text = ScreenColorService.DefaultDarkBalance.ToString("0", CultureInfo.InvariantCulture);
-        MarkDraft(); ColorPresetCombo.SelectedIndex = 0; UpdatePreview();
+        MarkDraft(); ColorPresetCombo.SelectedIndex = 0; Availability(); UpdatePreview();
     }
     private void ShowSettings(ScreenColorSettings s)
     {
@@ -308,22 +329,26 @@ public partial class ScreenColorPanel : UserControl
         var gen = ++_generation;
         if (_identity != identity)
         {
-            _identity = identity; _syncing = true;
-            try { _iccFile = null; _iccFilePreset = null; _lastOutcome = null; ColorModeCombo.SelectedIndex = 0; IccPresetCombo.SelectedIndex = 1; ColorPresetCombo.SelectedIndex = 0; }
-            finally { _syncing = false; _dirty = false; _vibranceDirty = false; }
+            _identity = identity;
+            if (!SavesFilterTarget)
+            {
+                _syncing = true;
+                try { _iccFile = null; _iccFilePreset = null; _presetVibrance = null; _lastOutcome = null; ColorModeCombo.SelectedIndex = 0; IccPresetCombo.SelectedIndex = 1; ColorPresetCombo.SelectedIndex = 0; }
+                finally { _syncing = false; _dirty = false; _vibranceDirty = false; }
+            }
         }
         ColorApplyButton.IsEnabled = ColorRestoreButton.IsEnabled = false;
         var states = await Task.Run(() => (Screen: ScreenColorService.GetState(identity), Icc: IccFilterService.GetState(identity)));
         var s = states.Screen;
         if (gen != _generation || _identity != identity || _busy) return;
         ColorStatus.Text = _lastOutcome ?? s.Detail;
-        if (!_dirty)
+        if (!_dirty && !SavesFilterTarget)
         {
             _syncing = true;
             try
             {
                 _iccFile = states.Icc.Restorable ? states.Icc.CurrentProfilePath : null;
-                _iccFilePreset = _iccFile is null ? null : Path.GetFileName(_iccFile);
+                _iccFilePreset = null;
                 ColorModeCombo.SelectedIndex = _iccFile is null ? 0 : 1;
                 if (_iccFile is not null)
                 {
@@ -357,19 +382,24 @@ public partial class ScreenColorPanel : UserControl
     private void Preset_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_syncing) return;
-        MarkDraft(); Availability();
+        MarkDraft();
         if (ColorPresetCombo.SelectedItem is Choice { Preset: { } preset }) ShowSettings(ScreenColorSettings.ForPreset(preset));
         else UpdatePreview();
+        Availability();
     }
     private void IccPreset_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_syncing || ColorPreview is null) return;
-        _iccFile = null; _iccFilePreset = null; MarkDraft();
+        _iccFile = null; _iccFilePreset = null; _presetVibrance = null; MarkDraft();
         if (Preset is not null) ColorModeCombo.SelectedIndex = 1;
         // 选中滤镜＝把这套预设的画面参数填进面板（草稿，仍需点「应用」）。
         // 以前这里什么都不填：滤镜的观感全指望折进 ramp 的 ICC 曲线，结果曲线抵消成恒等，
         // 用户看到的就是「换滤镜没反应、预览都一样」。
-        if (Preset is { } preset) ShowSettings(ScreenColorSettings.ForPreset(preset));
+        if (Preset is { } preset)
+        {
+            ShowSettings(ScreenColorSettings.ForPreset(preset));
+            SuggestPresetVibrance(preset);
+        }
         Availability(); UpdatePreview();
     }
     private void FilterChips_Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -400,7 +430,7 @@ public partial class ScreenColorPanel : UserControl
         PresetPane.Margin = new Thickness(0, 0, wide ? 16 : 0, wide ? 0 : 12);
         PresetPane.Height = double.NaN;
     }
-    private void Reset_Click(object sender, RoutedEventArgs e) { ShowSettings(new()); ColorPresetCombo.SelectedIndex = 0; MarkDraft(); }
+    private void Reset_Click(object sender, RoutedEventArgs e) { ShowSettings(new()); ColorPresetCombo.SelectedIndex = 0; MarkDraft(); Availability(); }
 
     // ---------- 应用栏：应用到哪儿 / 滤镜方案 ----------
 
@@ -424,6 +454,7 @@ public partial class ScreenColorPanel : UserControl
             _applyTarget = TargetKey(current);
         }
         finally { _targetSyncing = false; }
+        Availability();
     }
 
     /// <summary>独立程序滤镜页的「编辑调色」：把应用目标切到这条规则，并把它的滤镜与参数填进面板。</summary>
@@ -450,6 +481,7 @@ public partial class ScreenColorPanel : UserControl
     {
         if (_targetSyncing || ApplyTargetCombo.SelectedItem is not ApplyTargetChoice choice) return;
         _applyTarget = TargetKey(choice);
+        _lastOutcome = null;
         if (choice is { Kind: ApplyTargetKind.Rule, RuleKey: { } key }
             && IccAppRuleStore.Rules.FirstOrDefault(r => r.Key == key) is { } rule)
         {
@@ -459,22 +491,26 @@ public partial class ScreenColorPanel : UserControl
         else if (choice.Kind == ApplyTargetKind.AutoTemplate)
             ColorStatus.Text = Str.T("Str.ColorApplyTargetAutoHint");
         else ColorStatus.Text = "";
+        Availability();
     }
 
     /// <summary>把某条规则的内容填进面板（切换应用目标 / 编辑调色）：全是草稿，仍要点「应用整套」。</summary>
     private void ShowRuleDraft(FilterAppRule rule)
     {
+        IccSelectionCleared?.Invoke();
         IccFilterPreset? preset = null;
         _syncing = true;
         try
         {
+            _iccFile = _iccFilePreset = null;
+            _presetVibrance = null;
             if (rule.PresetFileName.Length == 0)
             {
-                _iccFile = null; ColorModeCombo.SelectedIndex = 0; IccPresetCombo.SelectedIndex = 0;
+                ColorModeCombo.SelectedIndex = 0; IccPresetCombo.SelectedIndex = 0;
             }
             else if (TryParseGenerated(rule.PresetFileName, out var parsed))
             {
-                _iccFile = null; preset = parsed; ColorModeCombo.SelectedIndex = 1; IccPresetCombo.SelectedIndex = IndexOfPreset(parsed);
+                preset = parsed; ColorModeCombo.SelectedIndex = 1; IccPresetCombo.SelectedIndex = IndexOfPreset(parsed);
             }
             else
             {
@@ -485,12 +521,11 @@ public partial class ScreenColorPanel : UserControl
             }
         }
         finally { _syncing = false; }
-        if (rule.Screen is { IsValid: true } screen) ShowSettings(screen.ToSettings());
-        else if (preset is { } selected) ShowSettings(ScreenColorSettings.ForPreset(selected));
-        _vibranceDirty = rule.Vibrance is not null;
-        _vibrance = rule.Vibrance;
+        ShowSettings(rule.IncludeScreen && rule.Screen is { IsValid: true } screen ? screen.ToSettings()
+            : preset is { } selected ? ScreenColorSettings.ForPreset(selected) : new ScreenColorSettings());
+        SetVibrance(rule.Vibrance, _vibranceRestorable, draft: true);
         VibranceSuggested?.Invoke(rule.Vibrance);
-        _dirty = true; MarkDraft(); Availability(); UpdatePreview();
+        Availability(); UpdatePreview();
     }
 
     private static bool TryParseGenerated(string presetFileName, out IccFilterPreset preset)
@@ -521,60 +556,80 @@ public partial class ScreenColorPanel : UserControl
     /// </summary>
     private string SelectedPresetName()
     {
+        if (!IccMode) return "";
         if (Preset is { } preset) return GameFilterLibrary.GeneratedPrefix + preset.ToString();
-        if (_iccFilePreset is { Length: > 0 } known
-            && (GameFilterLibrary.Presets.Any(p => p.FileName.Equals(known, StringComparison.OrdinalIgnoreCase))
-                || UserPresetPath(known) is not null)) return known;
-        if (_iccFile is { Length: > 0 } file && File.Exists(file))
-        {
-            try { return GameFilterLibrary.SaveUserPreset(Path.GetFileName(file), File.ReadAllBytes(file)); }
-            catch { return ""; }
-        }
-        return "";
+        if (_iccFile is not { } file) return "";
+        return _iccFilePreset ?? GameFilterLibrary.SaveUserPreset(Path.GetFileName(file), File.ReadAllBytes(file));
     }
 
-    private int? DraftVibrance()
-        => _vibranceDirty ? _vibrance : Preset is { } preset ? IccProfileGenerator.VibranceFor(preset) : null;
+    private int? DraftVibrance() => _vibranceDirty ? _vibrance : IccMode ? _presetVibrance : null;
 
     private bool DraftIncludeScreen(ScreenColorSettings settings)
-        => Preset is not null || settings != new ScreenColorSettings();
+    {
+        if (IccMode && Preset is not null) return true;
+        if (!settings.DarkBalanceEnabled) settings = settings with { DarkBalance = ScreenColorService.DefaultDarkBalance };
+        return settings != new ScreenColorSettings();
+    }
 
     private void ApplyToTarget(ApplyTargetChoice choice)
     {
-        var presetName = SelectedPresetName();
-        var settings = Values();
-        var vibrance = DraftVibrance();
-        var snapshot = AppRuleScreen.FromSettings(settings);
-        var includeScreen = DraftIncludeScreen(settings);
-        if (presetName.Length == 0 && vibrance is null && !includeScreen)
-        { ColorStatus.Text = Str.T("Str.FilterNeedPresetFirst"); return; }
         try
         {
+            var presetName = SelectedPresetName();
+            var settings = Values();
+            var vibrance = DraftVibrance();
+            var includeScreen = DraftIncludeScreen(settings);
+            var snapshot = includeScreen ? AppRuleScreen.FromSettings(settings) : null;
+            if (presetName.Length == 0 && vibrance is null && !includeScreen)
+            { ColorStatus.Text = Str.T("Str.FilterNeedPresetFirst"); return; }
+
             if (choice.Kind == ApplyTargetKind.AutoTemplate) { SaveAutoTemplate(presetName, vibrance, includeScreen, snapshot); return; }
-            var rule = IccAppRuleStore.Rules.FirstOrDefault(r => r.Key == choice.RuleKey);
+            var rules = IccAppRuleStore.Rules;
+            var rule = rules.FirstOrDefault(r => r.Key == choice.RuleKey);
             if (rule is null) { RefreshApplyTargets(); return; }
-            // 「自动」规则跟着全自动模板走（徽章不许说谎）：改它就等于改模板。
-            if (rule.Auto) { SaveAutoTemplate(presetName, vibrance, includeScreen, snapshot); return; }
-            IccAppRuleStore.Save(IccAppRuleStore.Rules.Select(r => r.Key == rule.Key
-                ? r with { PresetFileName = presetName, Vibrance = vibrance, IncludeScreen = includeScreen, Screen = snapshot }
+            IccAppRuleStore.Save(rules.Select(r => r.Key == rule.Key
+                ? r with { Auto = false, PresetFileName = presetName, Vibrance = vibrance, IncludeScreen = includeScreen, Screen = snapshot }
                 : r).ToList());
+            var enabledWatcher = EnableFilterWatcher();
             if (presetName.Length > 0) FilterPreferenceStore.NoteUsed(presetName);
-            ColorStatus.Text = Str.T("Str.FilterRuleApplied", rule.ProcessName);
+            ColorStatus.Text = _lastOutcome = Str.T(WatcherSaveStatus(enabledWatcher) ?? "Str.FilterRuleApplied", rule.ProcessName);
             RefreshApplyTargets();
-            App.FilterWatcher?.ApplySettings();
         }
         catch (Exception ex) { ColorStatus.Text = PrivacyScrub.Sanitize(ex.Message); }
     }
 
     /// <summary>把当前这套写成全自动模板，并让已收编的规则立刻跟着变。</summary>
-    private void SaveAutoTemplate(string presetName, int? vibrance, bool includeScreen, AppRuleScreen snapshot)
+    private void SaveAutoTemplate(string presetName, int? vibrance, bool includeScreen, AppRuleScreen? snapshot)
     {
         var template = FilterSchemeStore.SaveAutoTemplate(presetName, vibrance, includeScreen, snapshot);
         var updated = PerAppGameCollector.ApplyTemplate(template);
-        ColorStatus.Text = Str.T("Str.FilterAutoTemplateSaved", updated);
+        var enabledWatcher = EnableFilterWatcher();
+        var status = Str.T("Str.FilterAutoTemplateSaved", updated);
+        if (WatcherSaveStatus(enabledWatcher) is { } watcherStatus)
+            status += "\n" + Str.T(watcherStatus, Str.T("Str.ColorApplyTargetAuto"));
+        ColorStatus.Text = _lastOutcome = status;
         RefreshApplyTargets();
-        App.FilterWatcher?.ApplySettings();
     }
+
+    private static bool EnableFilterWatcher()
+    {
+        var settings = SettingsService.Current;
+        var enabledWatcher = !settings.FilterWatcherEnabled;
+        if (enabledWatcher)
+        {
+            settings.FilterWatcherEnabled = true;
+            try { SettingsService.Save(settings); }
+            catch { settings.FilterWatcherEnabled = false; throw; }
+        }
+        var watcher = App.FilterWatcher;
+        if (watcher is { Paused: true }) watcher.Resume();
+        else watcher?.ApplySettings();
+        return enabledWatcher;
+    }
+
+    private static string? WatcherSaveStatus(bool enabledWatcher)
+        => SettingsService.Current.FullscreenPresetEnabled ? "Str.FilterRuleAppliedFullscreenBlocked"
+            : enabledWatcher ? "Str.FilterRuleAppliedWatcherOn" : null;
 
     /// <summary>重建「方案」下拉：存下来的滤镜方案（预设 + 振动 + 画面参数）。</summary>
     internal void RefreshSchemes()
@@ -604,14 +659,16 @@ public partial class ScreenColorPanel : UserControl
     private void SaveScheme_Click(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        var presetName = SelectedPresetName();
-        var settings = Values();
-        if (presetName.Length == 0 && !DraftIncludeScreen(settings))
-        { ColorStatus.Text = Str.T("Str.FilterNeedPresetFirst"); return; }
         try
         {
-            var scheme = FilterSchemeStore.Save(SchemeDraftName(), presetName, DraftVibrance(),
-                DraftIncludeScreen(settings), AppRuleScreen.FromSettings(settings));
+            var presetName = SelectedPresetName();
+            var settings = Values();
+            var vibrance = DraftVibrance();
+            var includeScreen = DraftIncludeScreen(settings);
+            if (presetName.Length == 0 && vibrance is null && !includeScreen)
+            { ColorStatus.Text = Str.T("Str.FilterNeedPresetFirst"); return; }
+            var scheme = FilterSchemeStore.Save(SchemeDraftName(), presetName, vibrance,
+                includeScreen, includeScreen ? AppRuleScreen.FromSettings(settings) : null);
             RefreshSchemes();
             SchemeCombo.SelectedItem = SchemeCombo.Items.OfType<SchemeChoice>().FirstOrDefault(c => c.Id == scheme.Id);
             ColorStatus.Text = Str.T("Str.FilterSchemeSaved", scheme.Name);
@@ -654,6 +711,8 @@ public partial class ScreenColorPanel : UserControl
         _syncing = true;
         try
         {
+            _iccFile = _iccFilePreset = null;
+            _presetVibrance = null;
             if (scheme.PresetFileName.Length == 0)
             {
                 _iccFile = null; ColorModeCombo.SelectedIndex = 0; IccPresetCombo.SelectedIndex = 0;

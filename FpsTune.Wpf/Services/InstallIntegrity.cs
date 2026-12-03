@@ -1,7 +1,8 @@
 using System.Diagnostics;
 using System.IO;
-using Microsoft.Win32;
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using Microsoft.Win32;
 
 namespace FpsTune.Wpf.Services;
 
@@ -64,6 +65,7 @@ internal static class InstallIntegrity
     internal const string ExeName = "FpsTune.exe";
     internal const string UninstallerName = "unins000.exe";
     internal const string InstallLogName = "unins000.dat";
+    internal const string PayloadManifestName = "fpstune-install-files.txt";
 
     private const string UninstallKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
     private const string Wow64UninstallKeyPath = @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall";
@@ -134,7 +136,7 @@ internal static class InstallIntegrity
         if (!StartMenuShortcutPaths.Any(ShortcutPointsHere))
             details.Add(new InstallGapState(InstallGap.StartMenuShortcut, Scrub(UserStartMenuShortcut)));
 
-        if (!DesktopShortcutPaths.Any(ShortcutPointsHere))
+        if (!DesktopShortcutPaths.Any(ShortcutPointsHere) && DesktopShortcutExpected())
             details.Add(new InstallGapState(InstallGap.DesktopShortcut, Scrub(UserDesktopShortcut)));
 
         var strays = CountStrayFiles(dir);
@@ -229,10 +231,20 @@ internal static class InstallIntegrity
     private static int StrayCount(InstallState state)
         => state.Details.FirstOrDefault(d => d.Gap == InstallGap.StrayFiles)?.StrayCount ?? 0;
 
+    private static bool DesktopShortcutExpected()
+    {
+        var selected = ReadUninstallValue("Inno Setup: Selected Tasks");
+        if (selected?.Split(',').Contains("desktopicon", StringComparer.OrdinalIgnoreCase) == true) return true;
+        var deselected = ReadUninstallValue("Inno Setup: Deselected Tasks");
+        return deselected?.Split(',').Contains("desktopicon", StringComparer.OrdinalIgnoreCase) != true;
+    }
+
     /// <summary>
-    /// 安装目录里不属于安装记录的文件数。安装记录只有三样东西（exe、LICENSE、第三方声明），
-    /// 多出来的都是「开发构建直接覆盖进来」的产物：卸载时不会删，形态也和安装日志对不上。
-    /// 用户自己的数据不在安装目录，所以这里只数不删。
+    /// 安装目录里不属于安装记录的条目数。
+    /// 单文件形态下已知清单只有 exe / LICENSE / 第三方声明 / 卸载器；
+    /// 0.9.0 起改为普通目录安装（存在合法的 <c>FpsTune.deps.json</c> 且无 <c>*.pdb</c> 调试符号），
+    /// 此时以 <c>FpsTune.deps.json</c> 清单与纯 <c>*.resources.dll</c> 语言卫星目录作为已知集合，
+    /// 仍能抓出真正残留的旧文件或调试产物。
     /// </summary>
     private static int CountStrayFiles(string dir)
     {
@@ -242,12 +254,128 @@ internal static class InstallIntegrity
             {
                 ExeName, "LICENSE", "THIRD-PARTY-NOTICES.txt", UninstallerName, InstallLogName,
             };
+            if (TryReadInstallManifest(dir) is { } installed)
+            {
+                known.UnionWith(installed);
+                known.Add(PayloadManifestName);
+                var directories = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var path in installed)
+                {
+                    for (var length = path.LastIndexOf('/'); length >= 0; length = path.LastIndexOf('/', length - 1))
+                        directories.Add(path[..length]);
+                }
+                return CountManifestStrays(dir, "", known, directories);
+            }
+            var hasDirectoryLayout = TryAddDirectoryInstallEntries(dir, known);
             return Directory.EnumerateFileSystemEntries(dir)
-                .Count(p => !known.Contains(Path.GetFileName(p)));
+                .Count(p =>
+                {
+                    var name = Path.GetFileName(p);
+                    if (known.Contains(name)) return false;
+                    if (hasDirectoryLayout && Directory.Exists(p) && IsSatelliteResourceDirectory(p)) return false;
+                    return true;
+                });
         }
         catch
         {
             return 0;
+        }
+    }
+
+    private static HashSet<string>? TryReadInstallManifest(string dir)
+    {
+        var manifest = new FileInfo(Path.Combine(dir, PayloadManifestName));
+        if (!manifest.Exists || manifest.Length is 0 or > 256 * 1024 || manifest.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            return null;
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var invalidCharacters = Path.GetInvalidFileNameChars();
+        foreach (var line in File.ReadLines(manifest.FullName))
+        {
+            if (line.Length < 67 || line[64..66] != "  " || !line[..64].All(char.IsAsciiHexDigit)) return null;
+            var relative = line[66..];
+            if (relative.Split('/').Any(part => part.Length == 0 || part is "." or ".."
+                    || part.EndsWith('.') || part.EndsWith(' ') || part.IndexOfAny(invalidCharacters) >= 0)
+                || !result.Add(relative)) return null;
+        }
+        return result.IsSupersetOf([ExeName, "FpsTune.dll", "FpsTune.deps.json", "FpsTune.runtimeconfig.json"]) ? result : null;
+    }
+
+    private static int CountManifestStrays(string dir, string prefix, HashSet<string> known, HashSet<string> directories)
+    {
+        var count = 0;
+        foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos())
+        {
+            var relative = prefix + entry.Name;
+            if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) count++;
+            else if (entry is DirectoryInfo && directories.Contains(relative))
+                count += CountManifestStrays(entry.FullName, relative + "/", known, directories);
+            else if (entry is not FileInfo || !known.Contains(relative)) count++;
+        }
+        return count;
+    }
+
+    private static bool TryAddDirectoryInstallEntries(string dir, HashSet<string> known)
+    {
+        var depsPath = Path.Combine(dir, "FpsTune.deps.json");
+        var dllPath = Path.Combine(dir, "FpsTune.dll");
+        var runtimeConfigPath = Path.Combine(dir, "FpsTune.runtimeconfig.json");
+        if (!File.Exists(depsPath) || !File.Exists(dllPath) || !File.Exists(runtimeConfigPath))
+            return false;
+
+        // 开发构建输出带 *.pdb；只要目录下存在调试符号，就继续按非发布目录报警。
+        if (Directory.EnumerateFiles(dir, "*.pdb", SearchOption.TopDirectoryOnly).Any())
+            return false;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(depsPath));
+            if (!doc.RootElement.TryGetProperty("targets", out var targets) || targets.ValueKind != JsonValueKind.Object)
+                return false;
+
+            foreach (var target in targets.EnumerateObject())
+            {
+                if (target.Value.ValueKind != JsonValueKind.Object) continue;
+                foreach (var pkg in target.Value.EnumerateObject())
+                {
+                    if (pkg.Value.ValueKind != JsonValueKind.Object) continue;
+                    foreach (var sectionName in new[] { "runtime", "native", "runtimeTargets", "resources" })
+                    {
+                        if (!pkg.Value.TryGetProperty(sectionName, out var section) || section.ValueKind != JsonValueKind.Object)
+                            continue;
+                        foreach (var fileEntry in section.EnumerateObject())
+                        {
+                            var parts = fileEntry.Name.Split('/');
+                            if (parts.Length > 0 && parts[^1].Length > 0)
+                                known.Add(parts[^1]);
+                            if (parts.Length > 1 && parts[0].Length > 0)
+                                known.Add(parts[0]);
+                        }
+                    }
+                }
+            }
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+
+        known.Add("FpsTune.dll");
+        known.Add("FpsTune.deps.json");
+        known.Add("FpsTune.runtimeconfig.json");
+        known.Add("catalog.json");
+        return true;
+    }
+
+    private static bool IsSatelliteResourceDirectory(string subDir)
+    {
+        try
+        {
+            var files = Directory.GetFiles(subDir, "*", SearchOption.AllDirectories);
+            return files.Length > 0 && files.All(f => f.EndsWith(".resources.dll", StringComparison.OrdinalIgnoreCase));
+        }
+        catch
+        {
+            return false;
         }
     }
 

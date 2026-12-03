@@ -17,8 +17,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- 只读内核 ETW（DPC/ISR 采样） -->
-    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="4.0.0" />
     <!-- WMI 查询（内存频率体检），避免再启动 powershell.exe 子进程 -->
     <PackageReference Include="System.Management" Version="10.0.12" />
   </ItemGroup>
@@ -44,11 +42,12 @@
     <Resource Include="Assets\app.ico" />
     <Resource Include="Assets\tray.ico" />
     <Resource Include="Assets\app-icon.png" />
+    <Resource Include="Assets\console-chip.png" />
     <Resource Include="Assets\app.svg" />
     <Resource Include="Assets\tray.svg" />
     <Resource Include="Assets\wechat-qr.jpg" />
-    <Resource Include="Assets\PreviewScenes\delta-force.png" />
-    <Resource Include="Assets\PreviewScenes\valorant.png" />
+    <Resource Include="Assets\PreviewScenes\delta-force.jpg" />
+    <Resource Include="Assets\PreviewScenes\valorant.jpg" />
     <Resource Include="Assets\Fonts\*.ttf" />
   </ItemGroup>
 

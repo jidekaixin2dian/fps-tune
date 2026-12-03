@@ -77,15 +77,6 @@ public static class LangService
         if (app is null)
             return;
 
-        var dict = new ResourceDictionary
-        {
-            Source = new Uri(
-                value == EnUs
-                    ? "pack://application:,,,/FpsTune;component/Resources/Strings.en-US.xaml"
-                    : "pack://application:,,,/FpsTune;component/Resources/Strings.zh-CN.xaml",
-                UriKind.Absolute),
-        };
-
         // 替换（或追加）语言字典；主题字典不动
         for (var i = app.Resources.MergedDictionaries.Count - 1; i >= 0; i--)
         {
@@ -95,7 +86,14 @@ public static class LangService
                 || s.Contains("Strings.en-US", StringComparison.OrdinalIgnoreCase))
                 app.Resources.MergedDictionaries.RemoveAt(i);
         }
-        app.Resources.MergedDictionaries.Add(dict);
+        app.Resources.MergedDictionaries.Add(LoadDictionary(ZhCn));
+        // WPF looks up merged dictionaries in reverse order. Retain Chinese for keys added after the English freeze.
+        if (value == EnUs) app.Resources.MergedDictionaries.Add(LoadDictionary(EnUs));
         Changed?.Invoke();
     }
+
+    private static ResourceDictionary LoadDictionary(string language) => new()
+    {
+        Source = new Uri($"pack://application:,,,/FpsTune;component/Resources/Strings.{language}.xaml", UriKind.Absolute),
+    };
 }

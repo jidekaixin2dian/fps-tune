@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using FpsTune.Wpf.Core;
@@ -7,6 +8,8 @@ namespace FpsTune.Wpf.Services;
 
 internal sealed record MemorySnapshot(ulong Total, ulong Available, ulong? LowPriorityStandby, ulong? Standby = null,
     ulong? Committed = null, ulong? CommitLimit = null);
+internal sealed record StandaloneMemoryResult(bool Ok, bool CleanedStandby, int TrimmedProcesses,
+    ulong BeforeAvailableBytes, ulong AfterAvailableBytes, string Message);
 internal interface IMemoryCleanupApi
 {
     MemorySnapshot Read();
@@ -23,13 +26,70 @@ internal sealed class MemoryCleanupService(IMemoryCleanupApi? api = null, Func<b
 
     internal MemoryCleanupRun Run(MemoryCleanupMode mode, IReadOnlyList<MemoryProcessTarget> targets,
         BackgroundMemoryService background, IProgress<MemoryCleanupProgress>? progress = null, CancellationToken cancellation = default)
+        => RunCore(mode, targets, background, progress, cancellation);
+
+    internal StandaloneMemoryResult RunStandaloneQuickClean(BackgroundMemoryService background,
+        IProgress<MemoryCleanupProgress>? progress = null, CancellationToken cancellation = default)
+    {
+        var start = Stopwatch.GetTimestamp();
+        string Stopped() => Str.T("Str.MemoryStopped", FormattableString.Invariant($"{Stopwatch.GetElapsedTime(start).TotalSeconds:F1}"));
+
+        try
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var admin = IsAdministrator;
+            var targets = background.Read();
+            var mode = admin ? MemoryCleanupMode.Full : MemoryCleanupMode.WorkingSets;
+            var run = RunCore(mode, targets, background, progress, cancellation, quickCleanup: true);
+            var trimmed = run.Apps.Count(app => app.Trimmed);
+            var before = run.Before.Available;
+            var after = run.After?.Available ?? 0;
+            StandaloneMemoryResult ResultFor(bool ok, string message)
+                => new(ok, run.StandbyCompleted, trimmed, before, after, message);
+
+            if (run.Canceled) return ResultFor(false, Stopped());
+            if (run.Error is { } error)
+                return ResultFor(false, Str.T("Str.MemoryFailed", PrivacyScrub.Sanitize(error)));
+            if (trimmed == 0 && run.Apps.Count > 0 && !run.StandbyCompleted)
+                return ResultFor(false, Str.T("Str.MemoryFailed", PrivacyScrub.Sanitize(run.Apps[0].Error ?? Str.T("Str.MemoryNativeFailed"))));
+            if (run.ReadError is { } readError)
+                return ResultFor(false, Str.T("Str.MemoryCleanedReadFailed", PrivacyScrub.Sanitize(readError)));
+            if (run.Apps.Any(app => !app.Trimmed))
+                return ResultFor(false, Str.T("Str.MemoryRunPartial", FormattableString.Invariant($"{Stopwatch.GetElapsedTime(start).TotalSeconds:F1}")));
+
+            var beforeText = FormatSize(before);
+            var afterText = FormatSize(after);
+            if (trimmed == 0 && !run.StandbyCompleted)
+                return ResultFor(true, Str.T("Str.MemoryQuickCleanNothingToDo", afterText));
+            return ResultFor(true, after > before && afterText != beforeText
+                ? Str.T(admin ? "Str.MemoryQuickCleanDone" : "Str.MemoryQuickCleanWorkingSetOnly", beforeText, afterText)
+                : Str.T("Str.MemoryQuickCleanNoChange", afterText));
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            return new(false, false, 0, 0, 0, Stopped());
+        }
+        catch (Exception ex)
+        {
+            return new(false, false, 0, 0, 0, Str.T("Str.MemoryFailed", PrivacyScrub.Sanitize(ex.Message)));
+        }
+    }
+
+    private static string FormatSize(ulong bytes)
+        => bytes >= 1UL << 30
+            ? FormattableString.Invariant($"{bytes / (double)(1UL << 30):F2} GB")
+            : FormattableString.Invariant($"{bytes / (double)(1UL << 20):F0} MB");
+
+    private MemoryCleanupRun RunCore(MemoryCleanupMode mode, IReadOnlyList<MemoryProcessTarget> targets,
+        BackgroundMemoryService background, IProgress<MemoryCleanupProgress>? progress, CancellationToken cancellation,
+        bool quickCleanup = false)
     {
         using var gate = SystemMutationGate.Acquire(TimeSpan.Zero);
         if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
         if (IsBusy || GamePreparationService.BlocksMemoryCleanup) throw new InvalidOperationException(Str.T("Str.MemoryBusy"));
         if (mode != MemoryCleanupMode.WorkingSets && !IsAdministrator)
             throw new UnauthorizedAccessException(Str.T("Str.MemoryAdmin"));
-        if (mode is MemoryCleanupMode.WorkingSets or MemoryCleanupMode.Combined && targets.Count == 0)
+        if (!quickCleanup && targets.Count == 0 && (mode is MemoryCleanupMode.WorkingSets or MemoryCleanupMode.Combined))
             throw new InvalidOperationException(Str.T("Str.MemorySelectApps"));
         cancellation.ThrowIfCancellationRequested();
         var before = Read(); // Never write if the baseline cannot be measured.
@@ -39,7 +99,7 @@ internal sealed class MemoryCleanupService(IMemoryCleanupApi? api = null, Func<b
         try
         {
             if (mode is MemoryCleanupMode.WorkingSets or MemoryCleanupMode.Combined or MemoryCleanupMode.Full)
-                apps = background.Trim(targets, p => progress?.Report(p), cancellation);
+                apps = background.Trim(targets, p => progress?.Report(p), cancellation, protectActiveApps: quickCleanup);
             cancellation.ThrowIfCancellationRequested();
             if (IsBusy || GamePreparationService.BlocksMemoryCleanup) throw new InvalidOperationException(Str.T("Str.MemoryBusy"));
             if (mode != MemoryCleanupMode.WorkingSets)

@@ -46,6 +46,26 @@ public static class UiMotion
         element.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.7, element.Opacity, TimeSpan.FromMilliseconds(140))
         { FillBehavior = FillBehavior.Stop, EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } });
     }
+
+    /// <summary>轻柔切页入场：仅对页面内容做 150ms 淡入与 6px 上浮，不锁死 PageHost 且不拖慢连续点击。</summary>
+    internal static void AnimatePageEnter(FrameworkElement page)
+    {
+        if (!Enabled || UserDataPaths.RootOverride is not null) return;
+        page.BeginAnimation(UIElement.OpacityProperty, null);
+        var duration = TimeSpan.FromMilliseconds(150);
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        page.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.86, 1.0, duration)
+        { FillBehavior = FillBehavior.Stop, EasingFunction = ease });
+
+        if (page.RenderTransform is not TranslateTransform translate)
+        {
+            if (page.RenderTransform != Transform.Identity && !page.RenderTransform.Value.IsIdentity) return;
+            translate = new TranslateTransform();
+            page.RenderTransform = translate;
+        }
+        translate.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(6, 0, duration)
+        { FillBehavior = FillBehavior.Stop, EasingFunction = ease });
+    }
     private static void FeedbackChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is not ButtonBase b) return;

@@ -255,6 +255,8 @@ public static partial class BackupService
         {
             case "cpu-epp-ac":
             case "cpu-max-ac":
+            case "cpu-freq-unlock":
+            case "cpu-pcore-sched":
             case "wifi-performance-ac":
             case "disk-awake-ac":
             {

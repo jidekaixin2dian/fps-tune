@@ -8,85 +8,172 @@
     SourceInitialized="OnSourceInitialized" ResizeMode="CanResize" AllowsTransparency="False"
     Background="{DynamicResource AppBackdropBrush}" FontFamily="{StaticResource FontBody}" Style="{StaticResource WindowTypographyStyle}"
     TextOptions.TextFormattingMode="Ideal" UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <Window.Resources>
+        <DrawingImage x:Key="ConsoleTitleMark">
+            <DrawingImage.Drawing>
+                <GeometryDrawing Brush="{DynamicResource ConsoleAccentBrush}" Geometry="M13 21Q13 17.8 17 17L46 11.8Q49.7 11.1 49.7 15V19.5Q49.7 22 46.5 22.6L27 26Q24.3 26.5 24.3 29.2V32.6L34 30.6Q36.1 30.1 36.1 32.5V35Q36.1 36.2 34.7 36.5L26.5 38.6Q24.3 39.2 24.3 41.4V49.4Q24.3 52.3 21.8 51.8L17 50.6Q13 49.4 13 46.2Z M26.7 43.5Q26.7 41.7 29 40.6L36.4 37.5Q37.8 36.9 37.8 35.6V32.3Q37.8 31.3 38.8 30.8L46.6 26.9Q49.7 25.5 49.7 29V41.3Q49.7 44.5 46.6 45.4L29.4 49.7Q26.7 50.6 26.7 47.8Z"/>
+            </DrawingImage.Drawing>
+        </DrawingImage>
+        <Style x:Key="ConsoleTitleActionStyle" TargetType="Button">
+            <Setter Property="Foreground" Value="{DynamicResource ConsoleLabelBrush}"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="FontFamily" Value="{StaticResource FontBody}"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="Medium"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+            <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Surface" CornerRadius="6" BorderThickness="1" BorderBrush="Transparent" Background="{TemplateBinding Background}">
+                            <ContentPresenter Margin="{TemplateBinding Padding}" HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Surface" Property="Background" Value="{DynamicResource ConsoleHoverBrush}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource ConsoleTextBrush}"/>
+                            </Trigger>
+                            <MultiTrigger>
+                                <MultiTrigger.Conditions><Condition Property="Tag" Value="close"/><Condition Property="IsMouseOver" Value="True"/></MultiTrigger.Conditions>
+                                <Setter TargetName="Surface" Property="Background" Value="#E81123"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </MultiTrigger>
+                            <Trigger Property="IsPressed" Value="True"><Setter TargetName="Surface" Property="Opacity" Value="0.8"/></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource ConsoleFocusBrush}"/></Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Surface" Property="Opacity" Value="0.5"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="58" GlassFrameThickness="0" ResizeBorderThickness="7" UseAeroCaptionButtons="False"/>
+        <shell:WindowChrome CaptionHeight="56" GlassFrameThickness="0" ResizeBorderThickness="7" UseAeroCaptionButtons="False"/>
     </shell:WindowChrome.WindowChrome>
     <Border x:Name="ChromeRoot" Background="{DynamicResource AppBackdropBrush}" BorderBrush="{DynamicResource WindowBorderBrush}" BorderThickness="1" CornerRadius="8" RenderOptions.ClearTypeHint="Enabled">
         <Grid x:Name="ChromeGrid">
         <Grid.LayoutTransform><ScaleTransform x:Name="UiZoom" ScaleX="1" ScaleY="1"/></Grid.LayoutTransform>
-            <Grid.ColumnDefinitions><ColumnDefinition x:Name="NavigationColumn" Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Grid.RowDefinitions><RowDefinition Height="58"/><RowDefinition x:Name="NavigationRow" Height="0"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-            <Image x:Name="WallpaperBackdrop" Grid.RowSpan="3" Grid.ColumnSpan="2" Stretch="UniformToFill"
+            <Grid.RowDefinitions>
+                <RowDefinition Height="56"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="56"/>
+            </Grid.RowDefinitions>
+            <Image x:Name="WallpaperBackdrop" Grid.RowSpan="4" Stretch="UniformToFill"
                    IsHitTestVisible="False" Visibility="Collapsed" RenderOptions.BitmapScalingMode="HighQuality"/>
-            <Grid x:Name="TitleBar" Grid.Row="0" Grid.ColumnSpan="2" Background="{DynamicResource SidebarBackgroundBrush}">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="20,0,0,0">
-                    <Image x:Name="AppBrand" Source="{StaticResource AppMark}" Width="32" Height="32"/>
-                    <TextBlock Text="{DynamicResource Str.AppNameShort}" FontSize="18" FontWeight="{DynamicResource StrongEmphasisWeight}" Foreground="{DynamicResource TextPrimaryBrush}" Margin="10,0,0,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="TitleVersionText" FontSize="13" Foreground="{DynamicResource TextMutedBrush}" Margin="16,2,0,0" VerticalAlignment="Center"/>
+            <Grid x:Name="TitleBar" Grid.Row="0" Background="{DynamicResource ConsoleBarBrush}">
+                <StackPanel x:Name="TitleBrandCluster" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="28,0,0,0">
+                    <Image x:Name="AppBrand" Source="{StaticResource ConsoleTitleMark}" Width="24" Height="24" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TitleBrandName" Text="{DynamicResource Str.AppNameShort}" FontSize="17" FontWeight="{DynamicResource StrongEmphasisWeight}" Foreground="{DynamicResource ConsoleTextBrush}" Margin="9,0,0,0" VerticalAlignment="Center"/>
+                    <Border x:Name="TitleVersionDivider" Width="1" Height="13" Background="{DynamicResource ConsoleRuleBrush}" Margin="12,0,10,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="TitleVersionText" FontFamily="Bahnschrift, Segoe UI" FontSize="13" Foreground="{DynamicResource ConsoleMutedBrush}" Margin="0,2.5,0,0" VerticalAlignment="Center"/>
                 </StackPanel>
-                <StackPanel x:Name="TitleActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,8,0" shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                    <Button x:Name="HudEntryButton" Content="{DynamicResource Str.HudEntry}" Click="HudEntry_Click" Style="{StaticResource SecondaryButtonStyle}" Margin="0,0,12,0" Padding="14,0" Height="34"/>
-                    <Button x:Name="CommandSearchButton" Click="CommandSearch_Click" Style="{StaticResource GhostButtonStyle}" Width="34" Height="34" Padding="0" Margin="0,0,12,0"
+                <StackPanel x:Name="TitleActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                    <Button x:Name="HudEntryButton" Content="{DynamicResource Str.HudEntry}" Click="HudEntry_Click" Style="{StaticResource ConsoleTitleActionStyle}" Margin="0,0,4,0" Padding="10,0" Height="32" VerticalAlignment="Center"/>
+                    <Button x:Name="CommandSearchButton" Click="CommandSearch_Click" Style="{StaticResource ConsoleTitleActionStyle}" Width="32" Height="32" Padding="0" Margin="0,0,4,0" VerticalAlignment="Center"
                             ToolTip="{DynamicResource Str.CommandSearch}" AutomationProperties.Name="{DynamicResource Str.CommandSearch}">
-                        <Path Data="M 10.5,4.5 A 6,6 0 1 0 10.5,16.5 A 6,6 0 1 0 10.5,4.5 M 15,15 L 20,20" Width="18" Height="18" Stretch="Uniform"
-                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False"/>
+                        <Path Data="M 10.5,4.5 A 6,6 0 1 0 10.5,16.5 A 6,6 0 1 0 10.5,4.5 M 15.2,15.2 L 19.5,19.5" Width="15" Height="15" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45" StrokeStartLineCap="Round" StrokeEndLineCap="Round" IsHitTestVisible="False"/>
                     </Button>
-                    <Button x:Name="MoreButton" Content="{DynamicResource Str.MoreActions}" Click="More_Click" Style="{StaticResource GhostButtonStyle}" Margin="0,0,12,0" Height="34" Padding="12,0">
+                    <Button x:Name="PageTipToggleButton" Click="PageTipToggle_Click" Style="{StaticResource ConsoleTitleActionStyle}" Width="32" Height="32" Padding="0" Margin="0,0,4,0" VerticalAlignment="Center"
+                            ToolTip="{DynamicResource Str.PageTipToggle}" AutomationProperties.Name="{DynamicResource Str.PageTipToggle}">
+                        <Path Data="{StaticResource ConsoleHelpIcon}" Width="15" Height="15" Stretch="Uniform"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" IsHitTestVisible="False"/>
+                    </Button>
+                    <StackPanel x:Name="ConsoleTitleCommands" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="ConsoleThemeButton" Click="ConsoleTheme_Click" Style="{StaticResource ConsoleTitleActionStyle}" Width="32" Height="32" Margin="0,0,4,0" VerticalAlignment="Center"
+                                ToolTip="{DynamicResource Str.ThemeLabel}" AutomationProperties.Name="{DynamicResource Str.ThemeLabel}">
+                            <Button.ContextMenu>
+                                <ContextMenu x:Name="ConsoleThemeMenu" FontFamily="{StaticResource FontBody}" MinWidth="150" Opened="ConsoleThemeMenu_Opened">
+                                    <MenuItem Tag="light" Header="{DynamicResource Str.ThemeLight}" IsCheckable="True" Click="ConsoleThemeMode_Click"/>
+                                    <MenuItem Tag="dark" Header="{DynamicResource Str.ThemeDark}" IsCheckable="True" Click="ConsoleThemeMode_Click"/>
+                                    <MenuItem Tag="system" Header="{DynamicResource Str.ThemeSystem}" IsCheckable="True" Click="ConsoleThemeMode_Click"/>
+                                </ContextMenu>
+                            </Button.ContextMenu>
+                            <Grid Width="15" Height="15">
+                                <Ellipse Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45"/>
+                                <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Data="M7.5,2.2 A5.3,5.3 0 0 1 7.5,12.8 Z"/>
+                            </Grid>
+                        </Button>
+                        <Button x:Name="ConsoleSettingsButton" Click="ConsoleSettings_Click" Style="{StaticResource ConsoleTitleActionStyle}" Width="32" Height="32" Margin="0,0,4,0" VerticalAlignment="Center"
+                                ToolTip="{DynamicResource Str.NavSettings}" AutomationProperties.Name="{DynamicResource Str.NavSettings}">
+                            <Path Data="{StaticResource ConsoleGearIcon}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  Width="15" Height="15" Stretch="Uniform" StrokeThickness="1.45" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                        </Button>
+                    </StackPanel>
+                    <Button x:Name="MoreButton" Content="{DynamicResource Str.MoreActions}" Click="More_Click" Style="{StaticResource ConsoleTitleActionStyle}" Margin="0" Height="32" Padding="10,0" VerticalAlignment="Center">
                         <Button.ContextMenu>
                             <ContextMenu x:Name="MoreMenu" MinWidth="190" FontFamily="{StaticResource FontBody}">
                                 <MenuItem IsEnabled="False"><MenuItem.Header><TextBlock x:Name="AdminStatusText" Foreground="{DynamicResource TextMutedBrush}"/></MenuItem.Header></MenuItem>
                                 <Separator/>
                                 <MenuItem x:Name="GuideMenuItem" Header="{DynamicResource Str.Guide}" Click="Guide_Click"/>
                                 <MenuItem x:Name="FeedbackMenuItem" Header="{DynamicResource Str.Feedback}" Click="Feedback_Click"/>
-                                
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>
-                    <Button x:Name="CaptionMin" Tag="min" Click="CaptionButton_Click" Width="42" Height="36" Margin="6,0,0,0" Style="{StaticResource CaptionButtonStyle}" ToolTip="{DynamicResource Str.Minimize}" AutomationProperties.Name="{DynamicResource Str.Minimize}"><Path Data="M0 0 H10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="10" Height="1" StrokeThickness="1.2"/></Button>
-                    <Button x:Name="CaptionMax" Tag="max" Click="CaptionButton_Click" Width="42" Height="36" Style="{StaticResource CaptionButtonStyle}" ToolTip="{DynamicResource Str.Maximize}" AutomationProperties.Name="{DynamicResource Str.Maximize}"><Path x:Name="CaptionMaxGlyph" Data="M0 0 H10 V10 H0 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="11" Height="11" StrokeThickness="1.2"/></Button>
-                    <Button x:Name="CaptionClose" Tag="close" Click="CaptionButton_Click" Width="42" Height="36" Style="{StaticResource CaptionCloseButtonStyle}" ToolTip="{DynamicResource Str.CloseChoiceTitle}" AutomationProperties.Name="{DynamicResource Str.CloseChoiceTitle}"><Path Data="M0 0 L10 10 M10 0 L0 10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="11" Height="11" StrokeThickness="1.4"/></Button>
+                    <Border x:Name="TitleCaptionDivider" Width="1" Height="14" Background="{DynamicResource ConsoleRuleBrush}" VerticalAlignment="Center" Margin="8,0,8,0"/>
+                    <Button x:Name="CaptionMin" Tag="min" Click="CaptionButton_Click" Width="36" Height="32" Margin="0" VerticalAlignment="Center" Style="{StaticResource ConsoleTitleActionStyle}" ToolTip="{DynamicResource Str.Minimize}" AutomationProperties.Name="{DynamicResource Str.Minimize}"><Path Data="M0,1 H10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="10" Height="2" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/></Button>
+                    <Button x:Name="CaptionMax" Tag="max" Click="CaptionButton_Click" Width="36" Height="32" Margin="0" VerticalAlignment="Center" Style="{StaticResource ConsoleTitleActionStyle}" ToolTip="{DynamicResource Str.Maximize}" AutomationProperties.Name="{DynamicResource Str.Maximize}"><Path x:Name="CaptionMaxGlyph" Data="M0.75,0.75 H9.25 V9.25 H0.75 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="10" Height="10" StrokeThickness="1.35" StrokeLineJoin="Round"/></Button>
+                    <Button x:Name="CaptionClose" Tag="close" Click="CaptionButton_Click" Width="36" Height="32" Margin="0" VerticalAlignment="Center" Style="{StaticResource ConsoleTitleActionStyle}" ToolTip="{DynamicResource Str.CloseChoiceTitle}" AutomationProperties.Name="{DynamicResource Str.CloseChoiceTitle}"><Path Data="M1,1 L9,9 M9,1 L1,9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" Width="10" Height="10" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/></Button>
                 </StackPanel>
+                <Border x:Name="TitleBarDivider" Height="1" VerticalAlignment="Bottom" Background="{DynamicResource ConsoleLineBrush}"/>
             </Grid>
-            <Grid x:Name="TabBar" Grid.Row="1" Grid.RowSpan="2" Background="{DynamicResource SidebarBackgroundBrush}">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="NavigationStack" Margin="4,14,10,0">
-                    <controls:NavButton x:Name="NavHome" Tag="home" Text="{DynamicResource Str.NavHome}" Icon="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8 M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" Style="{StaticResource SideNavItemStyle}" IsChecked="True" Checked="Nav_Checked"/>
-                    <StackPanel x:Name="NavGroupGamesRoot">
-                        <ToggleButton x:Name="NavGroupGamesHeader" Tag="Games" Style="{StaticResource NavGroupHeaderStyle}" Content="{DynamicResource Str.NavGroupGames}" IsChecked="True" Checked="GroupHeader_Toggled" Unchecked="GroupHeader_Toggled" AutomationProperties.Name="{DynamicResource Str.NavGroupGames}"/>
-                        <StackPanel x:Name="NavGroupGamesItems">
-                            <controls:NavButton x:Name="NavGames" Tag="games" Text="{DynamicResource Str.NavGames}" Icon="M4.0 3.0H9.0A1.0 1.0 0 0 1 10.0 4.0V9.0A1.0 1.0 0 0 1 9.0 10.0H4.0A1.0 1.0 0 0 1 3.0 9.0V4.0A1.0 1.0 0 0 1 4.0 3.0Z M15.0 3.0H20.0A1.0 1.0 0 0 1 21.0 4.0V9.0A1.0 1.0 0 0 1 20.0 10.0H15.0A1.0 1.0 0 0 1 14.0 9.0V4.0A1.0 1.0 0 0 1 15.0 3.0Z M15.0 14.0H20.0A1.0 1.0 0 0 1 21.0 15.0V20.0A1.0 1.0 0 0 1 20.0 21.0H15.0A1.0 1.0 0 0 1 14.0 20.0V15.0A1.0 1.0 0 0 1 15.0 14.0Z M4.0 14.0H9.0A1.0 1.0 0 0 1 10.0 15.0V20.0A1.0 1.0 0 0 1 9.0 21.0H4.0A1.0 1.0 0 0 1 3.0 20.0V15.0A1.0 1.0 0 0 1 4.0 14.0Z" Style="{StaticResource SideNavSubItemStyle}" Checked="Nav_Checked"/>
-                            <controls:NavButton x:Name="NavQuick" Tag="quick" Text="{DynamicResource Str.NavQuickOpt}" Icon="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z M20 2v4 M22 4h-4 M2.0 20.0A2.0 2.0 0 1 0 6.0 20.0A2.0 2.0 0 1 0 2.0 20.0" Style="{StaticResource SideNavSubItemStyle}" Checked="Nav_Checked"/>
-                        </StackPanel>
+            <Border x:Name="SubNavBar" Grid.Row="1" Background="{DynamicResource ConsoleBarBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}"
+                    BorderThickness="0,0,0,1" Padding="28,0" Height="44" MinHeight="44" MaxHeight="44" Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <StackPanel x:Name="SubNavTabs" Orientation="Horizontal" VerticalAlignment="Center"/>
+                    <StackPanel x:Name="SubNavActions" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                        <Button x:Name="SubNavTuningButton" Content="{DynamicResource Str.ConsoleDockTuning}" Tag="{StaticResource ConsoleSettingsIcon}"
+                                Style="{StaticResource ConsoleLinkStyle}" Click="SubNavTuning_Click"/>
                     </StackPanel>
-                    <StackPanel x:Name="NavGroupDisplayRoot">
-                        <ToggleButton x:Name="NavGroupDisplayHeader" Tag="Display" Style="{StaticResource NavGroupHeaderStyle}" Content="{DynamicResource Str.NavGroupDisplay}" IsChecked="True" Checked="GroupHeader_Toggled" Unchecked="GroupHeader_Toggled" AutomationProperties.Name="{DynamicResource Str.NavGroupDisplay}"/>
-                        <StackPanel x:Name="NavGroupDisplayItems">
-                            <controls:NavButton x:Name="NavDetect" Tag="detect" Text="{DynamicResource Str.NavDetect}" Icon="m12 14 4-4 M3.34 19a10 10 0 1 1 17.32 0" Style="{StaticResource SideNavSubItemStyle}" Checked="Nav_Checked"/>
-                            <controls:NavButton x:Name="NavDisplay" Tag="display" Text="{DynamicResource Str.NavDisplayPage}" Icon="M4.0 3.0H20.0A2.0 2.0 0 0 1 22.0 5.0V15.0A2.0 2.0 0 0 1 20.0 17.0H4.0A2.0 2.0 0 0 1 2.0 15.0V5.0A2.0 2.0 0 0 1 4.0 3.0Z M8 21L16 21 M12 17L12 21" Style="{StaticResource SideNavSubItemStyle}" Checked="Nav_Checked"/>
-                        </StackPanel>
-                    </StackPanel>
-                    <controls:NavButton x:Name="NavFilters" Tag="filters" Text="{DynamicResource Str.NavFilters}" Icon="m14.622 17.897-10.68-2.913 M18.376 2.622a1 1 0 1 1 3.002 3.002L17.36 9.643a.5.5 0 0 0 0 .707l.944.944a2.41 2.41 0 0 1 0 3.408l-.944.944a.5.5 0 0 1-.707 0L8.354 7.348a.5.5 0 0 1 0-.707l.944-.944a2.41 2.41 0 0 1 3.408 0l.944.944a.5.5 0 0 0 .707 0z M9 8c-1.804 2.71-3.97 3.46-6.583 3.948a.507.507 0 0 0-.302.819l7.32 8.883a1 1 0 0 0 1.185.204C12.735 20.405 16 16.792 16 15" Style="{StaticResource SideNavItemStyle}" Checked="Nav_Checked"/>
-                    <controls:NavButton x:Name="NavCrosshair" Tag="crosshair" Text="{DynamicResource Str.CrosshairTitle}" Icon="M2.0 12.0A10.0 10.0 0 1 0 22.0 12.0A10.0 10.0 0 1 0 2.0 12.0 M22 12h-4 M6 12H2 M12 6V2 M12 22v-4" Style="{StaticResource SideNavItemStyle}" Checked="Nav_Checked"/>
-                    <controls:NavButton x:Name="NavTools" Tag="tools" Text="{DynamicResource Str.NavTools}" Icon="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z" Style="{StaticResource SideNavItemStyle}" Checked="Nav_Checked"/>
-                    <StackPanel x:Name="NavGroupSystemRoot">
-                        <ToggleButton x:Name="NavGroupSystemHeader" Tag="System" Style="{StaticResource NavGroupHeaderStyle}" Content="{DynamicResource Str.NavGroupSystem}" IsChecked="True" Checked="GroupHeader_Toggled" Unchecked="GroupHeader_Toggled" AutomationProperties.Name="{DynamicResource Str.NavGroupSystem}"/>
-                        <StackPanel x:Name="NavGroupSystemItems">
-                            <controls:NavButton x:Name="NavOpt" Tag="opt" Text="{DynamicResource Str.NavOpt}" Icon="M10 5H3 M12 19H3 M14 3v4 M16 17v4 M21 12h-9 M21 19h-5 M21 5h-7 M8 10v4 M8 12H3" Style="{StaticResource SideNavSubItemStyle}" Checked="Nav_Checked"/>
-                            <controls:NavButton x:Name="NavBackup" Tag="backup" Text="{DynamicResource Str.NavBackup}" Icon="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8 M3 3v5h5" Style="{StaticResource SideNavSubItemStyle}" Checked="Nav_Checked"/>
-                            <controls:NavButton x:Name="NavStartup" Tag="startup" Text="{DynamicResource Str.NavStartup}" Icon="M4.0 5.0H20.0 M4.0 12.0H20.0 M4.0 19.0H13.0 M19.0 16.0L22.0 19.0L19.0 22.0" Style="{StaticResource SideNavSubItemStyle}" Checked="Nav_Checked"/>
-                        </StackPanel>
-                    </StackPanel>
-                    <controls:NavButton x:Name="NavSession" Tag="session" Text="{DynamicResource Str.NavSession}" Icon="M10 2L14 2 M12 14L15 11 M4.0 14.0A8.0 8.0 0 1 0 20.0 14.0A8.0 8.0 0 1 0 4.0 14.0" Style="{StaticResource SideNavItemStyle}" Checked="Nav_Checked"/>
-                    <controls:NavButton x:Name="NavSettings" Tag="settings" Text="{DynamicResource Str.NavSettings}" Icon="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915 M9.0 12.0A3.0 3.0 0 1 0 15.0 12.0A3.0 3.0 0 1 0 9.0 12.0" Style="{StaticResource SideNavItemStyle}" Checked="Nav_Checked"/>
-                </StackPanel>
-                </ScrollViewer>
-                <StackPanel x:Name="NavigationFooter" Grid.Row="2" Margin="24,20,16,24">
-                    <TextBlock x:Name="FooterBrandText" Text="{DynamicResource Str.AppName}" FontFamily="{StaticResource FontBody}" FontWeight="{DynamicResource SmallEmphasisWeight}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="14"/>
-                </StackPanel>
+                </Grid>
+            </Border>
+            <Grid Grid.Row="2">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                <Border x:Name="PageTipBar" Grid.Row="0" Background="{DynamicResource ConsoleSelectedBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}"
+                        BorderThickness="0,0,0,1" Padding="28,7" Visibility="Collapsed">
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Path Data="{StaticResource ConsoleHelpIcon}" Width="14" Height="14" Stretch="Uniform"
+                              Stroke="{DynamicResource ConsoleAccentBrush}" StrokeThickness="1.45" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                              VerticalAlignment="Center" Margin="0,0,9,0"/>
+                        <TextBlock x:Name="PageTipText" Grid.Column="1" FontFamily="{StaticResource ConsoleFont}" FontSize="13"
+                                   Foreground="{DynamicResource ConsoleTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                        <Button x:Name="PageTipDismissButton" Grid.Column="2" Content="{DynamicResource Str.PageTipDismiss}"
+                                Style="{StaticResource ConsoleLinkStyle}" Height="26" Padding="10,0" Margin="12,0,0,0"
+                                Foreground="{DynamicResource ConsoleAccentBrush}" Click="PageTipDismiss_Click"/>
+                    </Grid>
+                </Border>
+                <ContentControl x:Name="PageHost" Grid.Row="1" Focusable="False"/>
             </Grid>
-            <ContentControl x:Name="PageHost" Grid.Row="1" Grid.RowSpan="2" Grid.Column="1" Focusable="False"/>
-            <Border x:Name="HudOptionsPanel" Grid.RowSpan="3" Grid.ColumnSpan="2" Panel.ZIndex="210" Style="{StaticResource CardStyle}"
+            <Border x:Name="GlobalDockBar" Grid.Row="3" Background="{DynamicResource ConsoleBarBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}"
+                    BorderThickness="0,1,0,0" Padding="12,0" Height="56" MinHeight="56" MaxHeight="56" UseLayoutRounding="True" SnapsToDevicePixels="True">
+                <StackPanel x:Name="GlobalDock" Orientation="Horizontal" Height="40" HorizontalAlignment="Center" VerticalAlignment="Center">
+                    <RadioButton x:Name="DockHome" GroupName="PrimaryDock" Content="{DynamicResource Str.ConsoleDockHome}"
+                                 Tag="{StaticResource ConsoleHomeIcon}" Style="{StaticResource ConsoleDockRadioStyle}"
+                                 IsChecked="True" Checked="Dock_Checked" Click="Dock_Click"/>
+                    <RadioButton x:Name="DockGames" GroupName="PrimaryDock" Content="{DynamicResource Str.NavGames}"
+                                 Tag="{StaticResource ConsoleGamesIcon}" Style="{StaticResource ConsoleDockRadioStyle}"
+                                 Checked="Dock_Checked" Click="Dock_Click"/>
+                    <RadioButton x:Name="DockSystem" GroupName="PrimaryDock" Content="{DynamicResource Str.ConsoleDockSystem}"
+                                 Tag="{StaticResource ConsoleSettingsIcon}" Style="{StaticResource ConsoleDockRadioStyle}"
+                                 Checked="Dock_Checked" Click="Dock_Click"/>
+                    <RadioButton x:Name="DockVisual" GroupName="PrimaryDock" Content="{DynamicResource Str.ConsoleDockVisual}"
+                                 Tag="{StaticResource ConsoleMonitorIcon}" Style="{StaticResource ConsoleDockRadioStyle}"
+                                 Checked="Dock_Checked" Click="Dock_Click"/>
+                    <RadioButton x:Name="DockSession" GroupName="PrimaryDock" Content="{DynamicResource Str.NavSession}"
+                                 Tag="{StaticResource ConsolePulseIcon}" Style="{StaticResource ConsoleDockRadioStyle}"
+                                 Checked="Dock_Checked" Click="Dock_Click"/>
+                    <RadioButton x:Name="DockMaintain" GroupName="PrimaryDock" Content="{DynamicResource Str.ConsoleDockMaintain}"
+                                 Tag="{StaticResource ConsoleRestoreIcon}" Style="{StaticResource ConsoleDockRadioStyle}"
+                                 Checked="Dock_Checked" Click="Dock_Click"/>
+                </StackPanel>
+            </Border>
+            <Border x:Name="HudOptionsPanel" Grid.RowSpan="4" Panel.ZIndex="210" Style="{StaticResource CardStyle}"
                     Background="{DynamicResource NotificationBackgroundBrush}" Width="380" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,68,24,0" Visibility="Collapsed">
                 <StackPanel>
                     <DockPanel><Button Content="{DynamicResource Str.HudOptionsDismiss}" DockPanel.Dock="Right" HorizontalAlignment="Right" Style="{StaticResource GhostButtonStyle}" Click="HudOptionsDismiss_Click"/><TextBlock Text="{DynamicResource Str.HudTitle}" Foreground="{DynamicResource TextPrimaryBrush}" Style="{StaticResource ItemTitleStyle}" VerticalAlignment="Center"/></DockPanel>
@@ -103,16 +190,17 @@
                     <TextBlock x:Name="HudOptionsStatus" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,0"/>
                 </StackPanel>
             </Border>
-            <ScrollViewer x:Name="NotificationArea" Grid.Row="2" Grid.Column="1" Panel.ZIndex="100"
+            <ScrollViewer x:Name="NotificationArea" Grid.Row="2" Panel.ZIndex="100"
                           Width="440" Margin="20" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                           VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                           Visibility="Collapsed">
                 <StackPanel x:Name="NotificationStack"/>
             </ScrollViewer>
-            <Grid x:Name="CommandOverlay" Grid.RowSpan="3" Grid.ColumnSpan="2" Panel.ZIndex="200" Background="{DynamicResource ScrimBrush}"
+            <Grid x:Name="CommandOverlay" Grid.RowSpan="4" Panel.ZIndex="200" Background="{DynamicResource ScrimBrush}"
                   Visibility="Collapsed" MouseDown="CommandBackdrop_MouseDown" shell:WindowChrome.IsHitTestVisibleInChrome="True">
                 <ContentControl x:Name="CommandHost" MaxWidth="740" Margin="28,76,28,24" VerticalAlignment="Top" HorizontalContentAlignment="Stretch"/>
             </Grid>
+            <controls:OnboardingTourOverlay x:Name="TourOverlay" Grid.RowSpan="4" Panel.ZIndex="250" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
         </Grid>
     </Border>
 </Window>

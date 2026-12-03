@@ -10,6 +10,7 @@
                 <ResourceDictionary Source="Resources/Strings.zh-CN.xaml"/>
                 <ResourceDictionary Source="Resources/BrandAssets.xaml"/>
                 <ResourceDictionary Source="Resources/NotificationCardStyle.xaml"/>
+                <ResourceDictionary Source="Resources/ConsoleStyles.xaml"/>
             </ResourceDictionary.MergedDictionaries>
 
             <BooleanToVisibilityConverter x:Key="BoolToVis"/>
@@ -66,12 +67,12 @@
                 <Setter Property="SnapsToDevicePixels" Value="True"/>
             </Style>
 
-            <!-- Shared generous radii in both workspace modes and both color themes. -->
-            <CornerRadius x:Key="RadiusChip">8</CornerRadius>
-            <CornerRadius x:Key="RadiusControl">12</CornerRadius>
-            <CornerRadius x:Key="RadiusFocus">11</CornerRadius>
-            <CornerRadius x:Key="RadiusNav">12</CornerRadius>
-            <CornerRadius x:Key="RadiusCard">18</CornerRadius>
+            <!-- 全站统一首页蓝图圆角（10 / 8 / 8 / 6）。 -->
+            <CornerRadius x:Key="RadiusChip">6</CornerRadius>
+            <CornerRadius x:Key="RadiusControl">8</CornerRadius>
+            <CornerRadius x:Key="RadiusFocus">7</CornerRadius>
+            <CornerRadius x:Key="RadiusNav">8</CornerRadius>
+            <CornerRadius x:Key="RadiusCard">10</CornerRadius>
 
             <Style TargetType="Expander">
                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
@@ -96,26 +97,26 @@
 
             <!-- ============ 画刷（运行时由 ThemeManager 按主题覆写；此处为深色初值） ============ -->
             <!-- 页面根背景统一透明: 渐变底铺在主窗口层, 页面在其上滑动 -->
-            <SolidColorBrush x:Key="ConsoleBackgroundBrush" Color="#07090B"/>
+            <SolidColorBrush x:Key="ConsoleBackgroundBrush" Color="#0E131D"/>
             <SolidColorBrush po:Freeze="False" x:Key="AppBackgroundBrush" Color="Transparent"/>
-            <SolidColorBrush po:Freeze="False" x:Key="SidebarBackgroundBrush" Color="#5205070A"/>
-            <SolidColorBrush po:Freeze="False" x:Key="SurfaceBrush" Color="#C40A0E14"/>
-            <SolidColorBrush po:Freeze="False" x:Key="SurfaceAltBrush" Color="#CC0E141C"/>
-            <SolidColorBrush po:Freeze="False" x:Key="ElevatedBrush" Color="#D8131B25"/>
-            <SolidColorBrush po:Freeze="False" x:Key="NotificationBackgroundBrush" Color="#1B2632"/>
-            <SolidColorBrush po:Freeze="False" x:Key="InputBackgroundBrush" Color="#CC080B10"/>
-            <SolidColorBrush po:Freeze="False" x:Key="BorderBrush" Color="#1B2431"/>
-            <SolidColorBrush po:Freeze="False" x:Key="BorderHoverBrush" Color="#2E3D52"/>
-            <SolidColorBrush po:Freeze="False" x:Key="WindowBorderBrush" Color="#2A3648"/>
-            <SolidColorBrush po:Freeze="False" x:Key="TextPrimaryBrush" Color="#E8EEF5"/>
-            <SolidColorBrush po:Freeze="False" x:Key="TextSecondaryBrush" Color="#9AA7BA"/>
-            <SolidColorBrush po:Freeze="False" x:Key="TextMutedBrush" Color="#66738A"/>
-            <SolidColorBrush po:Freeze="False" x:Key="PrimaryBrush" Color="#3B82F6"/>
-            <SolidColorBrush po:Freeze="False" x:Key="ChartSecondaryBrush" Color="#3B82F6"/>
-            <SolidColorBrush po:Freeze="False" x:Key="PrimaryHoverBrush" Color="#67E8F9"/>
-            <SolidColorBrush po:Freeze="False" x:Key="OnPrimaryBrush" Color="#062A30"/>
-            <SolidColorBrush po:Freeze="False" x:Key="AccentBrush" Color="#22D3EE"/>
-            <SolidColorBrush po:Freeze="False" x:Key="AccentSoftBrush" Color="#2422D3EE"/>
+            <SolidColorBrush po:Freeze="False" x:Key="SidebarBackgroundBrush" Color="#52121826"/>
+            <SolidColorBrush po:Freeze="False" x:Key="SurfaceBrush" Color="#C4131A29"/>
+            <SolidColorBrush po:Freeze="False" x:Key="SurfaceAltBrush" Color="#CC182134"/>
+            <SolidColorBrush po:Freeze="False" x:Key="ElevatedBrush" Color="#D81C273D"/>
+            <SolidColorBrush po:Freeze="False" x:Key="NotificationBackgroundBrush" Color="#1C273D"/>
+            <SolidColorBrush po:Freeze="False" x:Key="InputBackgroundBrush" Color="#CC101724"/>
+            <SolidColorBrush po:Freeze="False" x:Key="BorderBrush" Color="#1F2B42"/>
+            <SolidColorBrush po:Freeze="False" x:Key="BorderHoverBrush" Color="#314468"/>
+            <SolidColorBrush po:Freeze="False" x:Key="WindowBorderBrush" Color="#283652"/>
+            <SolidColorBrush po:Freeze="False" x:Key="TextPrimaryBrush" Color="#EEF3FC"/>
+            <SolidColorBrush po:Freeze="False" x:Key="TextSecondaryBrush" Color="#B7C4DC"/>
+            <SolidColorBrush po:Freeze="False" x:Key="TextMutedBrush" Color="#7E90B0"/>
+            <SolidColorBrush po:Freeze="False" x:Key="PrimaryBrush" Color="#2557E5"/>
+            <SolidColorBrush po:Freeze="False" x:Key="ChartSecondaryBrush" Color="#38BDF8"/>
+            <SolidColorBrush po:Freeze="False" x:Key="PrimaryHoverBrush" Color="#3267F6"/>
+            <SolidColorBrush po:Freeze="False" x:Key="OnPrimaryBrush" Color="#FFFFFF"/>
+            <SolidColorBrush po:Freeze="False" x:Key="AccentBrush" Color="#5B92FF"/>
+            <SolidColorBrush po:Freeze="False" x:Key="AccentSoftBrush" Color="#245B92FF"/>
             <SolidColorBrush po:Freeze="False" x:Key="DangerBrush" Color="#F87171"/>
             <!-- 危险色底上的文字：全站唯一一处不能跟着主色走的前景色，单独成键避免代码里写死 White。 -->
             <SolidColorBrush po:Freeze="False" x:Key="OnDangerBrush" Color="#FFFFFF"/>
@@ -123,13 +124,9 @@
             <SolidColorBrush po:Freeze="False" x:Key="ScrimBrush" Color="#99000000"/>
             <SolidColorBrush po:Freeze="False" x:Key="WarningBrush" Color="#F2B75C"/>
             <SolidColorBrush po:Freeze="False" x:Key="OkBrush" Color="#34D399"/>
-            <LinearGradientBrush po:Freeze="False" x:Key="AppBackdropBrush" StartPoint="0,0" EndPoint="0,1">
-                <GradientStop Color="#08131C" Offset="0"/>
-                <GradientStop Color="#05070A" Offset="0.55"/>
-                <GradientStop Color="#05070A" Offset="1"/>
-            </LinearGradientBrush>
-            <Color x:Key="PrimaryColor">#3B82F6</Color>
-            <Color x:Key="AccentColor">#22D3EE</Color>
+            <SolidColorBrush po:Freeze="False" x:Key="AppBackdropBrush" Color="#0E131D"/>
+            <Color x:Key="PrimaryColor">#2557E5</Color>
+            <Color x:Key="AccentColor">#5B92FF</Color>
 
         <Style x:Key="ThinMeterStyle" TargetType="ProgressBar">
             <Setter Property="Height" Value="3"/>
@@ -151,24 +148,21 @@
             <Style x:Key="ChoiceTabStyle" TargetType="RadioButton">
                 <Setter Property="HorizontalContentAlignment" Value="Center"/>
                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-                <Setter Property="FontFamily" Value="{StaticResource FontBody}"/>
-                <Setter Property="FontSize" Value="14"/>
-                <Setter Property="FontWeight" Value="Normal"/>
+                <Setter Property="FontFamily" Value="{StaticResource ConsoleFont}"/>
+                <Setter Property="FontSize" Value="13.5"/>
+                <Setter Property="FontWeight" Value="Medium"/>
                 <Setter Property="MinHeight" Value="36"/>
                 <Setter Property="Padding" Value="14,7"/>
                 <Setter Property="Margin" Value="0,0,8,6"/>
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                 <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
-                    <!-- 1px 常驻边框 + 透明刷子：悬停/选中只换颜色，厚度不变，避免切换时整行重排。
-                         之前写 BorderThickness="0"，所有 BorderBrush 触发器都不产生像素，
-                         页签与预设卡在悬停时毫无反馈，选中也没有预期描边。 -->
-                    <Border x:Name="Choice" Background="{DynamicResource SurfaceAltBrush}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="{DynamicResource RadiusControl}" Padding="{TemplateBinding Padding}">
+                    <Border x:Name="Choice" Background="{DynamicResource ConsoleActionBrush}" BorderBrush="{DynamicResource ConsoleActionBorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusControl}" Padding="{TemplateBinding Padding}">
                         <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="True"/>
                     </Border>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>
-                        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Choice" Property="Background" Value="{DynamicResource AccentSoftBrush}"/><Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/><Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/></Trigger>
+                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/><Setter TargetName="Choice" Property="Background" Value="{DynamicResource ConsoleHoverBrush}"/></Trigger>
+                        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Choice" Property="Background" Value="{DynamicResource ConsoleSelectedBrush}"/><Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource ConsoleAccentBrush}"/><Setter Property="Foreground" Value="{DynamicResource ConsoleAccentBrush}"/></Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
                     </ControlTemplate.Triggers>
@@ -192,34 +186,43 @@
             </Style>
             <Style x:Key="SectionNavigationStyle" TargetType="RadioButton">
                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-                <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}"/>
-                <Setter Property="FontFamily" Value="{StaticResource FontBody}"/>
+                <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+                <Setter Property="FontFamily" Value="{StaticResource ConsoleFont}"/>
                 <Setter Property="FontSize" Value="14"/>
-                <Setter Property="MinHeight" Value="44"/>
+                <Setter Property="FontWeight" Value="Medium"/>
+                <Setter Property="MinHeight" Value="42"/>
                 <Setter Property="Margin" Value="0,0,0,6"/>
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="SectionBorder" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="{DynamicResource RadiusControl}" Padding="16,12">
-                        <ContentPresenter VerticalAlignment="Center"/>
-                    </Border>
+                    <Grid>
+                        <Border x:Name="SectionBorder" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusControl}" Padding="16,10">
+                            <ContentPresenter VerticalAlignment="Center"/>
+                        </Border>
+                        <Border x:Name="ActiveBar" Width="3" Height="18" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0,0,0"
+                                Background="{DynamicResource ConsoleAccentBrush}" Visibility="Collapsed"/>
+                    </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{DynamicResource AccentSoftBrush}"/><Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/><Setter TargetName="SectionBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>
+                        <Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{DynamicResource ConsoleSelectedBrush}"/><Setter Property="Foreground" Value="{DynamicResource ConsoleAccentBrush}"/><Setter TargetName="SectionBorder" Property="BorderBrush" Value="{DynamicResource ConsoleAccentBrush}"/><Setter TargetName="ActiveBar" Property="Visibility" Value="Visible"/></Trigger>
                         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="SectionBorder" Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/></Trigger>
-                        <!-- 键盘焦点只换颜色、不改厚度：改厚度会让整条导航在 Tab 时上下跳 1px。 -->
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="SectionBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate></Setter.Value></Setter>
             </Style>
+            <Style x:Key="PageHeaderBarStyle" TargetType="Border">
+                <Setter Property="BorderBrush" Value="{DynamicResource ConsoleLineBrush}"/>
+                <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                <Setter Property="Padding" Value="0,0,0,12"/>
+                <Setter Property="Margin" Value="0,0,0,18"/>
+            </Style>
             <Style x:Key="PageTitleStyle" TargetType="TextBlock">
-                <Setter Property="FontFamily" Value="{StaticResource FontDisplay}"/>
-                <Setter Property="FontSize" Value="24"/>
-                <!-- YaHei has no SemiBold face: it resolves to full Bold for CJK. -->
-                <Setter Property="FontWeight" Value="{DynamicResource SmallEmphasisWeight}"/>
+                <Setter Property="FontFamily" Value="{StaticResource ConsoleFont}"/>
+                <Setter Property="FontSize" Value="26"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
                 <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
                 <Setter Property="TextOptions.TextRenderingMode" Value="ClearType"/>
                 <Setter Property="TextOptions.TextHintingMode" Value="Fixed"/>
-                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource ConsoleTextBrush}"/>
             </Style>
 
             <!-- 分区标题与页面标题使用一致的比例字体和明确字号层级。 -->
@@ -260,7 +263,7 @@
                 <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
                 <Setter Property="BorderThickness" Value="1"/>
                 <Setter Property="CornerRadius" Value="{DynamicResource RadiusCard}"/>
-                <Setter Property="Padding" Value="14"/>
+                <Setter Property="Padding" Value="18,16"/>
                 <Setter Property="SnapsToDevicePixels" Value="True"/>
                 <Setter Property="Effect" Value="{DynamicResource CardShadowEffect}"/>
             </Style>
@@ -492,15 +495,15 @@
                 </Setter>
             </Style>
 
-            <!-- ============ 下拉框 ============ -->
+            <!-- ============ 下拉框（与首页 1px 清晰边框统一） ============ -->
             <Style x:Key="SelectComboBoxStyle" TargetType="ComboBox">
                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                 <Setter Property="FontFamily" Value="{StaticResource FontBody}"/>
-                <Setter Property="Height" Value="30"/>
+                <Setter Property="Height" Value="34"/>
                 <Setter Property="FontSize" Value="14"/>
                 <Setter Property="Background" Value="{DynamicResource InputBackgroundBrush}"/>
-                <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
-                <Setter Property="Padding" Value="11,0,28,0"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ConsoleActionBorderBrush}"/>
+                <Setter Property="Padding" Value="12,0,30,0"/>
                 <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                 <Setter Property="Template">
                     <Setter.Value>
@@ -511,7 +514,7 @@
                                     <ToggleButton.Template>
                                         <ControlTemplate TargetType="ToggleButton">
                                             <Border x:Name="Bd" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
-                                                    BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}" BorderThickness="0"
+                                                    BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}" BorderThickness="1"
                                                     CornerRadius="{DynamicResource RadiusControl}">
                                                 <Path Data="M0 0 L4 4 L8 0" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.4"
                                                       HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"/>
@@ -654,34 +657,37 @@
             </Style>
 
             <!-- ============ 按钮 ============ -->
-            <!-- 主按钮：实心青色块 + 深字，控制台的动作出口 -->
+            <!-- 主按钮：与首页 ConsoleStartStyle 同源（实心钴蓝 + 1px 钴蓝描边 + 清晰白字） -->
             <Style x:Key="PrimaryButtonStyle" TargetType="Button">
                 <Setter Property="controls:UiMotion.ButtonFeedback" Value="True"/>
-                <Setter Property="Foreground" Value="{DynamicResource OnPrimaryBrush}"/>
-                <Setter Property="Background" Value="{DynamicResource AccentBrush}"/>
-                <Setter Property="FontFamily" Value="{StaticResource FontBody}"/>
-                <Setter Property="FontSize" Value="13"/>
-                <Setter Property="FontWeight" Value="{DynamicResource SmallEmphasisWeight}"/>
+                <Setter Property="Foreground" Value="{DynamicResource ConsoleStartTextBrush}"/>
+                <Setter Property="Background" Value="{DynamicResource ConsoleStartBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ConsoleStartBorderBrush}"/>
+                <Setter Property="FontFamily" Value="{StaticResource ConsoleFont}"/>
+                <Setter Property="FontSize" Value="13.5"/>
+                <Setter Property="FontWeight" Value="SemiBold"/>
                 <Setter Property="Cursor" Value="Hand"/>
-                <Setter Property="Height" Value="34"/>
-                <Setter Property="Padding" Value="16,0"/>
+                <Setter Property="Height" Value="36"/>
+                <Setter Property="Padding" Value="18,0"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
                             <Border x:Name="Root"
                                     CornerRadius="{DynamicResource RadiusControl}"
-                                    Background="{TemplateBinding Background}">
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="1">
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"/>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource PrimaryHoverBrush}"/>
+                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource ConsoleStartHoverBrush}"/>
                                 </Trigger>
                                 <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Root" Property="Opacity" Value="0.8"/>
+                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource ConsoleStartPressedBrush}"/>
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
-                                    <Setter TargetName="Root" Property="Opacity" Value="0.35"/>
+                                    <Setter TargetName="Root" Property="Opacity" Value="0.38"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -691,33 +697,34 @@
 
             <Style x:Key="SecondaryButtonStyle" TargetType="Button">
                 <Setter Property="controls:UiMotion.ButtonFeedback" Value="True"/>
-                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-                <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}"/>
-                <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
-                <Setter Property="FontFamily" Value="{StaticResource FontBody}"/>
-                <Setter Property="FontSize" Value="13"/>
+                <Setter Property="Foreground" Value="{DynamicResource ConsoleTextBrush}"/>
+                <Setter Property="Background" Value="{DynamicResource ConsoleActionBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ConsoleActionBorderBrush}"/>
+                <Setter Property="FontFamily" Value="{StaticResource ConsoleFont}"/>
+                <Setter Property="FontSize" Value="13.5"/>
+                <Setter Property="FontWeight" Value="Medium"/>
                 <Setter Property="Cursor" Value="Hand"/>
-                <Setter Property="Height" Value="32"/>
-                <Setter Property="Padding" Value="14,0"/>
+                <Setter Property="Height" Value="34"/>
+                <Setter Property="Padding" Value="15,0"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
                             <Border x:Name="Root" CornerRadius="{DynamicResource RadiusControl}"
                                     Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
-                                    BorderThickness="0">
+                                    BorderThickness="1">
                                 <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"/>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
                                     <Setter TargetName="Root" Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
-                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource ElevatedBrush}"/>
+                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource ConsoleHoverBrush}"/>
                                 </Trigger>
                                 <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Root" Property="Opacity" Value="0.8"/>
+                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource ConsolePressedBrush}"/>
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
-                                    <Setter TargetName="Root" Property="Opacity" Value="0.35"/>
+                                    <Setter TargetName="Root" Property="Opacity" Value="0.4"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -769,19 +776,19 @@
                 </Setter>
             </Style>
 
-            <!-- ============ 输入框 ============ -->
+            <!-- ============ 输入框（与首页 1px 清晰边框统一） ============ -->
             <Style x:Key="InputTextBoxStyle" TargetType="TextBox">
                 <Setter Property="Background" Value="{DynamicResource InputBackgroundBrush}"/>
                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                 <Setter Property="CaretBrush" Value="{DynamicResource AccentBrush}"/>
-                <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}"/>
-                <Setter Property="BorderThickness" Value="0"/>
-                <Setter Property="Padding" Value="10,0"/>
-                <!-- 横向留白、纵向不占位：与 SelectComboBoxStyle 同为 30px，定高时也不会把文字裁掉 -->
-                <Setter Property="MinHeight" Value="30"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ConsoleActionBorderBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="Padding" Value="12,0"/>
+                <!-- 横向留白、纵向不占位：与 SelectComboBoxStyle 同为 34px，定高时也不会把文字裁掉 -->
+                <Setter Property="MinHeight" Value="34"/>
                 <Setter Property="VerticalContentAlignment" Value="Center"/>
                 <Setter Property="FontFamily" Value="{StaticResource FontBody}"/>
-                <Setter Property="FontSize" Value="13"/>
+                <Setter Property="FontSize" Value="13.5"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="TextBox">
@@ -1132,12 +1139,13 @@
                 </Setter>
             </Style>
 
-            <!-- ============ 列表行（控制台行式：悬停提亮、选中青底+左线） ============ -->
+            <!-- ============ 列表行（现代钴蓝行式：悬停提亮、选中圆角浅蓝+左竖条） ============ -->
             <Style x:Key="CardListItemStyle" TargetType="ListBoxItem">
                 <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusStyle}"/>
                 <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                <Setter Property="Padding" Value="10,9"/>
+                <Setter Property="Padding" Value="12,10"/>
+                <Setter Property="Margin" Value="0,1"/>
                 <Setter Property="SnapsToDevicePixels" Value="True"/>
                 <Setter Property="Template">
                     <Setter.Value>
@@ -1145,10 +1153,12 @@
                             <Grid>
                                 <Border x:Name="Bg" Background="Transparent"
                                         BorderBrush="Transparent" BorderThickness="1"
+                                        CornerRadius="{DynamicResource RadiusControl}"
                                         Padding="{TemplateBinding Padding}" SnapsToDevicePixels="True">
                                     <ContentPresenter/>
                                 </Border>
-                                <Border x:Name="Sel" Width="2" HorizontalAlignment="Left"
+                                <Border x:Name="Sel" Width="3" Height="22" CornerRadius="1.5"
+                                        HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0,0,0"
                                         Background="{DynamicResource AccentBrush}"
                                         Visibility="Collapsed"/>
                             </Grid>

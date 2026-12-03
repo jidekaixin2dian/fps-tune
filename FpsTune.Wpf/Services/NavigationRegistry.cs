@@ -3,8 +3,12 @@ using FpsTune.Wpf.Views;
 
 namespace FpsTune.Wpf.Services;
 
-/// <summary>页面构造及搜索入口。侧栏顺序和分组由 XAML 定义。</summary>
+/// <summary>页面构造、搜索入口与底部 6 钮 Dock 分组。</summary>
 internal sealed record NavPage(string Key, Func<UserControl> Create, string? TitleKey = null, string SearchAlias = "");
+
+internal sealed record SubNavItem(string Route, string LabelKey, bool IncludeCatalogCount = false);
+
+internal sealed record DockSection(string Key, string DefaultRoute, IReadOnlyList<SubNavItem> SubItems);
 
 internal static class NavigationRegistry
 {
@@ -26,6 +30,52 @@ internal static class NavigationRegistry
         new("settings", () => new SettingsView(), "Str.NavSettings", "Str.CommandAliasSettings"),
     ];
 
+    internal static readonly IReadOnlyList<DockSection> DockSections =
+    [
+        new("home", "home", []),
+        new("games", "games",
+        [
+            new("games", "Str.SubNavGameList"),
+            new("deltafix", "Str.SubNavDeltaFix"),
+        ]),
+        new("system", "quick",
+        [
+            new("quick", "Str.NavQuickOpt"),
+            new("detect", "Str.SubNavBottleneck"),
+            new("opt", "Str.SubNavAllOptCount", IncludeCatalogCount: true),
+            new("startup", "Str.NavStartup"),
+        ]),
+        new("visual", "display",
+        [
+            new("display", "Str.SubNavDisplayGpu"),
+            new("filters", "Str.SubNavFilters"),
+            new("crosshair", "Str.CrosshairTitle"),
+        ]),
+        new("session", "session", []),
+        new("maintain", "backup",
+        [
+            new("backup", "Str.SubNavBackupRestore"),
+            new("tools", "Str.SubNavTools"),
+        ]),
+    ];
+
+    internal static IReadOnlyDictionary<string, DockSection> DockByKey { get; } =
+        DockSections.ToDictionary(s => s.Key, StringComparer.Ordinal);
+
+    internal static IReadOnlyDictionary<string, DockSection> DockByRoute { get; } = BuildDockByRoute();
+
     internal static IReadOnlyDictionary<string, Func<UserControl>> Factories { get; } =
         Pages.ToDictionary(p => p.Key, p => p.Create, StringComparer.Ordinal);
+
+    private static Dictionary<string, DockSection> BuildDockByRoute()
+    {
+        var map = new Dictionary<string, DockSection>(StringComparer.Ordinal);
+        foreach (var section in DockSections)
+        {
+            map[section.DefaultRoute] = section;
+            foreach (var item in section.SubItems)
+                map[item.Route] = section;
+        }
+        return map;
+    }
 }
