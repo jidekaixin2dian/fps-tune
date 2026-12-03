@@ -60,7 +60,7 @@
           静默降级记进 failure-log 随诊断包导出、方案扩 ICC 滤色与数字振动、优化项 48→49 并区分「缺硬件就跳过」、
           测试分 Fast/Slow 两层（0.7.0 已发布，不再覆盖同名产物） -->
     <!-- 0.9.0 = 控制台改版、三角洲掉帧缓存恢复和实测调校 -->
-    <VersionPrefix>0.9.0</VersionPrefix>
+    <VersionPrefix>0.9.1</VersionPrefix>
     <VersionSuffix></VersionSuffix>
     <Product>FPS 帧律</Product>
     <Description>通用 FPS · Windows 系统层帧率优化工具</Description>

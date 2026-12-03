@@ -82,11 +82,14 @@ public sealed class Round2PolishUiTests
             {
                 foreach (var (w, h, tag) in new[] { (1360, 860, "std"), (1920, 1080, "full"), (2560, 1440, "2k") })
                 {
-                    main.Width = w;
-                    main.Height = h;
                     main.NavigateTo("home");
-                    Pump(40);
+                    var root = Assert.IsType<Border>(main.Content);
+                    // Fix the size of the layout surface, not the HWND, which can be clamped by the runner's display.
+                    root.Width = w;
+                    root.Height = h;
                     main.UpdateLayout();
+                    Assert.Equal(w, root.ActualWidth, 1);
+                    Assert.Equal(h, root.ActualHeight, 1);
 
                     var console = Assert.IsType<ConsoleView>(((ContentControl)main.FindName("PageHost")).Content);
                     var deck = Assert.IsType<Border>(console.FindName("ConsoleQuickDeck"));

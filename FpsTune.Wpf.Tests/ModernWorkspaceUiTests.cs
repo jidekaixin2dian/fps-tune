@@ -573,7 +573,7 @@ public sealed class ModernWorkspaceUiTests
         RunUi((app, _) =>
         {
             SettingsService.Current.ThemeMode = "dark"; ThemeManager.SetMode("dark");
-            DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)app.FindResource("AppBackdropBrush")).Color == Color.FromRgb(0x0C, 0x10, 0x15));
+            DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)app.FindResource("AppBackdropBrush")).Color == Color.FromRgb(0x0E, 0x13, 0x1D));
             var panel = new DpcLatencyPanel { Width = 760 };
             var window = new Window { Width = 800, Height = 620, Content = panel };
             app.MainWindow = window; DlssFeedbackTests.PrepareBackgroundWindow(window); window.Show();
@@ -606,7 +606,7 @@ public sealed class ModernWorkspaceUiTests
         RunUi((app, _) =>
         {
             SettingsService.Current.ThemeMode = "dark"; ThemeManager.SetMode("dark");
-            DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)app.FindResource("AppBackdropBrush")).Color == Color.FromRgb(0x0C, 0x10, 0x15));
+            DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)app.FindResource("AppBackdropBrush")).Color == Color.FromRgb(0x0E, 0x13, 0x1D));
             IccAppRuleStore.Invalidate();
             IccAppRuleStore.Save([new FilterAppRule("fixture.exe", "generated:Vivid", 60, true)]);
             var page = new FilterView();
@@ -628,7 +628,7 @@ public sealed class ModernWorkspaceUiTests
                 DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)app.FindResource("AppBackdropBrush")).Color == Color.FromRgb(0xF7, 0xF9, 0xFC));
                 window.UpdateLayout(); Render(page, "filter-workspace-screen-light");
                 SettingsService.Current.ThemeMode = "dark"; ThemeManager.SetMode("dark");
-                DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)app.FindResource("AppBackdropBrush")).Color == Color.FromRgb(0x0C, 0x10, 0x15));
+                DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)app.FindResource("AppBackdropBrush")).Color == Color.FromRgb(0x0E, 0x13, 0x1D));
                 window.UpdateLayout();
 
                 ((RadioButton)page.FindName("ModePerApp")).IsChecked = true;
@@ -654,7 +654,7 @@ public sealed class ModernWorkspaceUiTests
                 Render(page, "filter-workspace-perapp-narrow");
                 window.Width = 1440; window.Height = 900;
                 SettingsService.Current.ThemeMode = "dark"; ThemeManager.SetMode("dark");
-                DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)app.FindResource("AppBackdropBrush")).Color == Color.FromRgb(0x0C, 0x10, 0x15));
+                DlssFeedbackTests.PumpUntil(() => ((SolidColorBrush)app.FindResource("AppBackdropBrush")).Color == Color.FromRgb(0x0E, 0x13, 0x1D));
                 window.UpdateLayout();
 
                 ((RadioButton)page.FindName("ModeScreen")).IsChecked = true;

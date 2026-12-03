@@ -57,7 +57,10 @@ public sealed class InterfacePolishUiTests
                 Assert.NotNull(main.FindName("GuideMenuItem")); Assert.NotNull(main.FindName("FeedbackMenuItem"));
                 Assert.NotEmpty(((TextBlock)main.FindName("AdminStatusText")).Text);
                 ((MenuItem)main.FindName("GuideMenuItem")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                Assert.Equal(Visibility.Visible, ((ScrollViewer)main.FindName("NotificationArea")).Visibility);
+                var tour = Assert.IsType<FpsTune.Wpf.Views.Controls.OnboardingTourOverlay>(main.FindName("TourOverlay"));
+                Assert.True(tour.IsActive);
+                tour.Close(completed: false);
+                Assert.False(tour.IsActive);
                 main.NavigateTo("settings"); main.UpdateLayout();
                 var settings = (FrameworkElement)((ContentControl)main.FindName("PageHost")).Content;
                 ((RadioButton)settings.FindName("SettingsNav4")).IsChecked = true; main.UpdateLayout();
