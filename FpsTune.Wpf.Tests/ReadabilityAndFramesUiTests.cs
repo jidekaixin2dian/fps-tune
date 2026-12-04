@@ -919,7 +919,19 @@ public sealed class ReadabilityAndFramesUiTests
             catch (Exception ex) { error = ex; }
             finally
             {
-                app?.Shutdown(); DisplayQualityService.ApiOverride = null; DisplayQualityService.BackupDirOverride = null;
+                try
+                {
+                    if (app is not null)
+                    {
+                        // Drain the queued App shutdown before the STA exits and releases native input services.
+                        app.Shutdown();
+                        app.Dispatcher.BeginInvokeShutdown(DispatcherPriority.Normal);
+                        Dispatcher.Run();
+                    }
+                }
+                catch (Exception ex) { error = error is null ? ex : new AggregateException(error, ex); }
+
+                DisplayQualityService.ApiOverride = null; DisplayQualityService.BackupDirOverride = null;
                 DisplayTopology.Override = null; DialogService.PrepareWindowForTest = null; UserDataPaths.RootOverride = null;
                 AppState.GamePath = oldGame; AppState.Items = oldItems; UiPerformance.LowSpec = oldSpec;
             }
