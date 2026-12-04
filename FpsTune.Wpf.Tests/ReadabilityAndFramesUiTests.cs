@@ -925,7 +925,7 @@ public sealed class ReadabilityAndFramesUiTests
                     {
                         // Drain the queued App shutdown before the STA exits and releases native input services.
                         app.Shutdown();
-                        app.Dispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+                        app.Dispatcher.BeginInvokeShutdown(DispatcherPriority.Normal);
                         Dispatcher.Run();
                     }
                 }
