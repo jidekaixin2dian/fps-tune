@@ -27,12 +27,16 @@ internal static class PresentMonSampler
         public static implicit operator bool(CaptureOutcome outcome) => outcome.Sampled;
     }
 
+    internal enum CsvContentState { EmptyOrHeaderOnly, HasValidFrames, UnknownColumns }
+
+    // Real fatal permission denials from PresentMon (never match the benign Performance-Log-Users warning
+    // "warning: PresentMon requires elevated privilege..." or generic session-already-exists errors).
     private static readonly string[] PermissionMarkers =
     [
-        "failed to start trace session",
+        "failed to start trace session: access denied",
         "access denied",
-        "requires elevated privilege",
         "administrative privilege",
+        "permission denied",
     ];
 
     /// <summary>PresentMon 丢事件的告警形如 <c>warning: 56414 ETW events were lost.</c>。</summary>
@@ -54,13 +58,50 @@ internal static class PresentMonSampler
             : ArgsFamily.V1;
 
     private static readonly ConcurrentDictionary<string, string> HelpCache = new(StringComparer.OrdinalIgnoreCase);
+    private static int _captureSessionSeq;
+
+    /// <summary>Generates a unique ETW session name so parallel -Capture and UI runs never cancel each other.</summary>
+    internal static string NextCaptureSessionName()
+        => $"FpsTune-Cap-{Environment.ProcessId}-{Interlocked.Increment(ref _captureSessionSeq)}";
 
     /// <summary>测试注入：替换 <c>--help</c> 探测（返回帮助文本，null = 探测失败）。</summary>
     internal static Func<string, string?>? HelpProbeOverride;
 
+    /// <summary>Test hook to replace process invocation inside <see cref="CaptureAsync"/>.</summary>
+    internal static Func<string, string[], CancellationToken, Task<(int Code, string[] Output, string[] Errors)>>? ProcessRunnerOverride;
+
+    /// <summary>
+    /// Classifies PresentMon CSV lines so header-only or empty outputs do not abort fallback attempts early,
+    /// while unrecognized columns still surface cleanly as IncompatibleSampler.
+    /// </summary>
+    internal static CsvContentState ClassifyCsvOutput(IEnumerable<string> lines)
+    {
+        var column = -1;
+        var isFps = false;
+        var sawHeader = false;
+        foreach (var raw in lines)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+                continue;
+            if (!sawHeader)
+            {
+                sawHeader = true;
+                var header = FrameTimeStats.ReadHeader(raw);
+                column = FrameTimeStats.FindColumn(header);
+                if (column < 0)
+                    return CsvContentState.UnknownColumns;
+                isFps = header[column].Equals("FPS", StringComparison.OrdinalIgnoreCase);
+                continue;
+            }
+            if (FrameTimeStats.TryReadFrame(raw, column, isFps, out _))
+                return CsvContentState.HasValidFrames;
+        }
+        return CsvContentState.EmptyOrHeaderOnly;
+    }
+
     /// <summary>
     /// 采样一次，落盘 csvOut。总预算 = <paramref name="seconds"/> + 45 秒；
-    /// PresentMon 明确报「无法启动 trace 会话 / 拒绝访问」时按权限不足分类（需要管理员或 Performance Log Users 组）。
+    /// PresentMon 明确报「拒绝访问 / 管理员权限」时按权限不足分类（需要管理员或 Performance Log Users 组）。
     /// </summary>
     internal static async Task<CaptureOutcome> CaptureAsync(
         string presentMon, int? pid, string processName, int seconds, string csvOut, CancellationToken ct,
@@ -72,16 +113,23 @@ internal static class PresentMonSampler
         var family = await Task.Run(() => DetectFamily(presentMon), ct).ConfigureAwait(false);
         var frameTypes = trackFrameTypes && family == ArgsFamily.V2 && SupportsV2Option(presentMon, "--track_frame_type");
         var qpcTime = useQpcTime && family == ArgsFamily.V2 && SupportsV2Option(presentMon, "--qpc_time_ms");
-        var attempts = BuildAttempts(family, pid, processName, seconds, csvOut, requirePid, frameTypes, qpcTime);
+        var sessionName = NextCaptureSessionName();
+        var attempts = BuildAttempts(family, pid, processName, seconds, csvOut, requirePid, frameTypes, qpcTime, sessionName);
 
         var permissionDenied = false;
         long lostEvents = 0;
+        var runner = ProcessRunnerOverride ?? RunProcessAsync;
+        var attemptIndex = 0;
         foreach (var args in attempts)
         {
             ct.ThrowIfCancellationRequested();
             var remaining = budget - clock.Elapsed;
-            if (remaining <= TimeSpan.FromSeconds(2))
-                break;                      // 预算已用尽：不再起新的尝试，交给调用方给出失败原因
+            var minNeeded = attemptIndex > 0 && args.Contains("--timed")
+                ? TimeSpan.FromSeconds(seconds + 3)
+                : TimeSpan.FromSeconds(2);
+            if (remaining <= minNeeded)
+                break;                      // 预算不足以跑完本次回退窗口：不再空等，直接交由调用方报告原因
+            attemptIndex++;
             if (File.Exists(csvOut))
                 File.Delete(csvOut);
 
@@ -89,35 +137,50 @@ internal static class PresentMonSampler
             timeout.CancelAfter(remaining);
             var startedAt = DateTimeOffset.UtcNow;
             var attemptClock = Stopwatch.StartNew();
-            var (code, output, errors) = await RunProcessAsync(presentMon, args, timeout.Token).ConfigureAwait(false);
-            var attemptLoss = MaxLostEvents(errors.Concat(output));
+            int code;
+            string[] output;
+            string[] errors;
+            try
+            {
+                (code, output, errors) = await runner(presentMon, args, timeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                // Internal sampling budget expired; do not masquerade as user cancellation.
+                break;
+            }
+            var combined = errors.Concat(output).ToArray();
+            var attemptLoss = MaxLostEvents(combined);
             lostEvents = Math.Max(lostEvents, attemptLoss);
+            if (combined.Any(HasPermissionError))
+                permissionDenied = true;
             var success = new CaptureOutcome(true, LostEvents: attemptLoss)
             {
                 SampleStartedAt = startedAt,
                 SampleElapsedMs = attemptClock.Elapsed.TotalMilliseconds,
             };
             if (code != 0)
-            {
-                if (errors.Concat(output).Any(HasPermissionError))
-                    permissionDenied = true;
                 continue;
-            }
+
             if (args.Contains("--output_stdout"))
             {
-                if (output.Length == 0)
+                var nonEmpty = output.Where(l => l.Length > 0).ToArray();
+                var state = ClassifyCsvOutput(nonEmpty);
+                if (state == CsvContentState.EmptyOrHeaderOnly)
                     continue;
                 var directory = Path.GetDirectoryName(csvOut);
                 if (directory is { Length: > 0 })
                     Directory.CreateDirectory(directory);
-                await File.WriteAllLinesAsync(csvOut, output.Where(l => l.Length > 0), ct).ConfigureAwait(false);
+                await File.WriteAllLinesAsync(csvOut, nonEmpty, ct).ConfigureAwait(false);
                 var fi = new FileInfo(csvOut);
                 if (fi.Exists && fi.Length > 0)
                     return success;
             }
             else if (File.Exists(csvOut))
             {
-                return success;
+                var state = ClassifyCsvOutput(File.ReadLines(csvOut));
+                if (state != CsvContentState.EmptyOrHeaderOnly)
+                    return success;
             }
         }
         if (permissionDenied)
@@ -149,7 +212,8 @@ internal static class PresentMonSampler
 
     /// <summary>按参数族与目标生成尝试顺序：先 stdout（由本进程落盘），再落文件。</summary>
     internal static string[][] BuildAttempts(ArgsFamily family, int? pid, string processName, int seconds,
-        string csvOut, bool requirePid = false, bool trackFrameTypes = false, bool useQpcTime = false)
+        string csvOut, bool requirePid = false, bool trackFrameTypes = false, bool useQpcTime = false,
+        string? sessionName = null)
     {
         if (requirePid && !pid.HasValue)
             return [];
@@ -162,23 +226,27 @@ internal static class PresentMonSampler
                 : [[ "--process-name", processName, "--duration", seconds.ToString(CultureInfo.InvariantCulture), "--output-file", csvOut ]];
         }
 
+        var session = string.IsNullOrWhiteSpace(sessionName) ? NextCaptureSessionName() : sessionName;
         var attempts = new List<string[]>
         {
-            BuildV2Arguments("FpsTune", pid, processName, seconds, trackFrameTypes: trackFrameTypes, useQpcTime: useQpcTime)
+            BuildV2Arguments(session, pid, processName, seconds, trackFrameTypes: trackFrameTypes, useQpcTime: useQpcTime)
         };
         if (pid.HasValue && !requirePid)
-            attempts.Add(BuildV2Arguments("FpsTune", null, processName, seconds, trackFrameTypes: trackFrameTypes, useQpcTime: useQpcTime));
-        attempts.Add(BuildV2Arguments("FpsTune", pid, processName, seconds, csvOut, trackFrameTypes, useQpcTime));
+            attempts.Add(BuildV2Arguments(session, null, processName, seconds, trackFrameTypes: trackFrameTypes, useQpcTime: useQpcTime));
+        attempts.Add(BuildV2Arguments(session, pid, processName, seconds, csvOut, trackFrameTypes, useQpcTime));
         return attempts.ToArray();
     }
 
     internal static string[] BuildV2Arguments(string session, int? pid, string processName,
-        int? seconds = null, string? csvOut = null, bool trackFrameTypes = false, bool useQpcTime = false)
+        int? seconds = null, string? csvOut = null, bool trackFrameTypes = false, bool useQpcTime = false,
+        bool lightLiveMode = false)
     {
-        var args = new List<string> { "--session_name", session };
+        var args = new List<string> { "--session_name", session, "--stop_existing_session" };
         if (seconds is { } duration)
             args.AddRange(["--timed", duration.ToString(CultureInfo.InvariantCulture), "--terminate_after_timed"]);
         args.Add("--no_console_stats");
+        if (lightLiveMode)
+            args.AddRange(["--no_track_input", "--no_track_gpu"]);
         if (trackFrameTypes) args.Add("--track_frame_type");
         if (useQpcTime) args.Add("--qpc_time_ms");
         if (pid is { } processId)
@@ -264,7 +332,15 @@ internal static class PresentMonSampler
             try { await proc.WaitForExitAsync(ct).ConfigureAwait(false); }
             catch (OperationCanceledException)
             {
-                try { if (!proc.HasExited) proc.Kill(entireProcessTree: true); } catch { }
+                try
+                {
+                    var sessionIdx = Array.IndexOf(args, "--session_name");
+                    if (sessionIdx >= 0 && sessionIdx + 1 < args.Length)
+                        NativeEtwControl.StopSession(args[sessionIdx + 1]);
+                    if (!proc.HasExited && !proc.WaitForExit(1000))
+                        proc.Kill(entireProcessTree: true);
+                }
+                catch { }
                 throw;
             }
             var stdout = await outTask.ConfigureAwait(false);

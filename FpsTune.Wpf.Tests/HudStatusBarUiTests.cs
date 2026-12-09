@@ -155,4 +155,97 @@ public sealed class HudStatusBarUiTests
             }
         });
     }
+
+    [Fact]
+    public void Compact_hud_labels_desktop_present_fps_and_session_view_reads_live_fps_without_hud()
+    {
+        if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(HudStatusBarUiTests)); return; }
+        ReadabilityAndFramesUiTests.RunUi((app, _) =>
+        {
+            var fakeDesktop = new DesktopPresentFakeMonitor();
+            SessionFpsRecorder? createdRecorder = null;
+            var rows = new[] { "FrameTime" }.Concat(Enumerable.Repeat("8", 40)).ToArray();
+            var session = new PerformanceSessionService(
+                (interval, capacity) => new MetricsSampler(interval, capacity,
+                    () => new MetricSample(DateTime.Now, 30, 50, 70, 2UL << 30, 8UL << 30)),
+                () =>
+                {
+                    createdRecorder = new SessionFpsRecorder(
+                        findPresentMon: () => "pm.exe",
+                        findGameProcess: _ => System.Diagnostics.Process.GetCurrentProcess(),
+                        startProcess: _ => new System.Diagnostics.Process(),
+                        readOutput: _ => Task.FromResult(rows),
+                        kill: _ => { });
+                    return createdRecorder;
+                },
+                () => fakeDesktop,
+                autoAttachEnabled: false);
+            using var metrics = new MetricsSampler(TimeSpan.FromSeconds(1), 60,
+                () => new MetricSample(DateTime.Now, 30, 50, 70, 2UL << 30, 8UL << 30));
+
+            // 1. Compact click-through HUD must clearly label desktop-present FPS beside the number and omit synthetic 1% Low.
+            var hud = new PerformanceHudWindow(session, metrics);
+            DlssFeedbackTests.PrepareBackgroundWindow(hud);
+            try
+            {
+                hud.RecoveryAvailableOverride = () => true;
+                hud.Show();
+                hud.ApplyAppearance(new HudAppearance("compact", 100, "top-right"));
+                Assert.True(hud.SetClickThrough(true));
+                hud.Refresh();
+                Assert.Equal(Str.T("Str.HudDesktopFpsCompact"), ((TextBlock)hud.FindName("FpsLabel")!).Text);
+                Assert.Equal("120", ((TextBlock)hud.FindName("FpsText")!).Text);
+                Assert.Equal("—", ((TextBlock)hud.FindName("LowText")!).Text);
+            }
+            finally
+            {
+                hud.Close();
+            }
+
+            // 2. With HUD closed, SessionView holds its own session live-FPS subscription, exposes accessible toggle name,
+            //    has no hidden 60s default limit, and wraps VramTotalText cleanly.
+            var page = new SessionView(session);
+            var host = new Window { Width = 1180, Height = 720, Content = page };
+            app.MainWindow = host;
+            DlssFeedbackTests.PrepareBackgroundWindow(host);
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+                var toggle = (System.Windows.Controls.Primitives.ToggleButton)page.FindName("ConditionsExpander")!;
+                var peer = new System.Windows.Automation.Peers.ToggleButtonAutomationPeer(toggle);
+                Assert.False(string.IsNullOrWhiteSpace(peer.GetName()));
+                Assert.Equal("", ((TextBox)page.FindName("TargetSecondsBox")!).Text);
+                Assert.Equal(TextWrapping.Wrap, ((TextBlock)page.FindName("VramTotalText")!).TextWrapping);
+
+                Assert.True(session.Start("HUD 关闭实时帧率"));
+                Assert.NotNull(createdRecorder);
+                for (var i = 0; i < 40; i++)
+                    createdRecorder!.ObserveFrame(8.0);
+                DlssFeedbackTests.PumpUntil(() => ((TextBlock)page.FindName("LiveFpsNowText")!).Text == "125");
+                Assert.Equal("125", ((TextBlock)page.FindName("LiveFpsNowText")!).Text);
+                session.Stop(save: false);
+            }
+            finally
+            {
+                host.Close();
+                session.Dispose();
+            }
+        });
+    }
+
+    private sealed class DesktopPresentFakeMonitor : ILiveHudFpsMonitor
+    {
+        public bool Running { get; private set; }
+        public LiveFpsSource Source => Running ? LiveFpsSource.DesktopPresent : LiveFpsSource.None;
+        public string? TargetName => null;
+        public string? UnavailableReasonKey => null;
+        public event Action<double>? FrameObserved;
+        public event Action? SourceReset;
+        public event Action? StateChanged;
+        public void Start() { Running = true; StateChanged?.Invoke(); }
+        public void Stop() { Running = false; SourceReset?.Invoke(); StateChanged?.Invoke(); }
+        public LiveFpsSnapshot? ReadLive() => Running ? new LiveFpsSnapshot(60, 0.5, 120, 0, HasPerFrameMetrics: false) : null;
+        public void Dispose() { Running = false; _ = FrameObserved; }
+    }
 }

@@ -29,6 +29,12 @@ public partial class ConsoleView
     private async void StartPreparation_Click(object sender, RoutedEventArgs e)
     {
         if (_preparing || _refreshing || _locating) return;
+        if (string.IsNullOrWhiteSpace(AppState.GamePath))
+        {
+            if (Window.GetWindow(this) is MainWindow main) main.NavigateTo("games");
+            else LocateDelta_Click(sender, e);
+            return;
+        }
         if (!TryGetPreparation(out var options)) return;
         if (!options.Configured) await ConfigurePreparationAsync();
         else await RunPreparationAsync();

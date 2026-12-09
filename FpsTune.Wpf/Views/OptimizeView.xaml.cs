@@ -53,7 +53,6 @@ public partial class OptimizeView : UserControl
         SetCustomMode();
         var selected = ids.ToHashSet(StringComparer.Ordinal);
         foreach (var item in Items) item.IsChecked = selected.Contains(item.Id);
-        ConsentCheck.IsChecked = false;
         AllGroups.IsChecked = true;
         SearchBox.Clear();
         ScopeFilter.SelectedIndex = 2; // Show the actual recommendations, regardless of earlier filters.
@@ -78,7 +77,6 @@ public partial class OptimizeView : UserControl
     private void SelectionChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(OptimizationItemViewModel.IsChecked)) return;
-        ConsentCheck.IsChecked = false;
         if (_scopeFilter == "selected") { ItemsView.Refresh(); UpdateFilterSummary(); }
         UpdateSelectionSummary();
     }
@@ -304,11 +302,6 @@ public partial class OptimizeView : UserControl
     private async void OneClickButton_Click(object sender, RoutedEventArgs e)
     {
         if (_operationBusy) return;
-        if (ConsentCheck.IsChecked != true)
-        {
-            DialogService.Warning(Str.T("Str.Unconfirmed"), Str.T("Str.ConsentOneClick"));
-            return;
-        }
 
         if (OptimizationCatalog.ResolvePreset("balanced").Any(id =>
                 AppState.Items.FirstOrDefault(i => i.Id == id)?.RequiresAdmin == true)

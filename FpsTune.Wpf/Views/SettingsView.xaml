@@ -92,33 +92,114 @@
             <StackPanel><TextBlock Text="{DynamicResource Str.NavSettings}" Style="{StaticResource PageTitleStyle}"/>
                 <TextBlock Text="{DynamicResource Str.SettingsIntro}" Style="{StaticResource MutedTextStyle}" Margin="0,5,0,0"/></StackPanel>
         </Border>
-        <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="232"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <StackPanel x:Name="SettingsSectionButtons" Margin="0,0,24,0"><RadioButton x:Name="SettingsNav0" Content="{DynamicResource Str.SettingsAppearance}" GroupName="settingsSection" Tag="appearance" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}" IsChecked="True"/>
-<RadioButton x:Name="SettingsNav4" Content="{DynamicResource Str.Wallpaper}" GroupName="settingsSection" Tag="wallpaper" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
-<RadioButton x:Name="SettingsNav1" Content="{DynamicResource Str.SettingsStartup}" GroupName="settingsSection" Tag="startup" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
-<RadioButton x:Name="SettingsNav2" Content="{DynamicResource Str.SettingsGame}" GroupName="settingsSection" Tag="game" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
-<RadioButton x:Name="SettingsNav3" Content="{DynamicResource Str.SettingsData}" GroupName="settingsSection" Tag="data" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
-<RadioButton x:Name="SettingsNav5" Content="{DynamicResource Str.SectionAbout}" GroupName="settingsSection" Tag="about" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/></StackPanel>
+        <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="224"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Border BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,1,0" Padding="0,2,16,0" Margin="0,0,22,0">
+                <StackPanel x:Name="SettingsSectionButtons">
+                    <RadioButton x:Name="SettingsNav0" Content="{DynamicResource Str.SettingsAppearance}" GroupName="settingsSection" Tag="appearance" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}" IsChecked="True"/>
+                    <RadioButton x:Name="SettingsNav4" Content="{DynamicResource Str.Wallpaper}" GroupName="settingsSection" Tag="wallpaper" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
+                    <RadioButton x:Name="SettingsNav1" Content="{DynamicResource Str.SettingsStartup}" GroupName="settingsSection" Tag="startup" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
+                    <RadioButton x:Name="SettingsNav2" Content="{DynamicResource Str.SettingsGame}" GroupName="settingsSection" Tag="game" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
+                    <RadioButton x:Name="SettingsNav3" Content="{DynamicResource Str.SettingsData}" GroupName="settingsSection" Tag="data" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
+                    <RadioButton x:Name="SettingsNav5" Content="{DynamicResource Str.SectionAbout}" GroupName="settingsSection" Tag="about" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
+                </StackPanel>
+            </Border>
             <Grid x:Name="SettingsSections" Grid.Column="1" MaxWidth="1160" HorizontalAlignment="Stretch"><ScrollViewer x:Name="Section0" Tag="appearance" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Visible"><StackPanel Margin="0,0,14,0">
-<Border Style="{StaticResource CardStyle}"><StackPanel>                    <TextBlock Text="{DynamicResource Str.ThemeLabel}" Style="{StaticResource MutedTextStyle}" FontSize="13"/>
+<Border Style="{StaticResource CardStyle}" Padding="22,20"><StackPanel>
+                    <TextBlock Text="{DynamicResource Str.ThemeLabel}" Style="{StaticResource CardTitleStyle}" Margin="0,0,0,12"/>
 
-                    <UniformGrid Columns="3" Margin="0,12,0,20">
-                        <RadioButton x:Name="ThemeDarkRadio" GroupName="defaultTheme" Style="{StaticResource SettingsChoice}" AutomationProperties.Name="{DynamicResource Str.ThemeDark}">
-                            <StackPanel><Border Height="26" Background="#0E131D" CornerRadius="{DynamicResource RadiusControl}" Margin="0,0,0,10"/>
-                                <TextBlock Text="{DynamicResource Str.ThemeDarkShort}" FontSize="16" FontWeight="{DynamicResource SmallEmphasisWeight}"/>
-                                <TextBlock Text="{DynamicResource Str.ThemeDarkDesc}" TextWrapping="Wrap" FontSize="13" Margin="0,5,0,0"/>
+                    <!-- 迷你精密蓝图窗口预览主题卡（深色 / 浅色 / 跟随系统） -->
+                    <UniformGrid Columns="3" Margin="0,0,0,18">
+                        <RadioButton x:Name="ThemeDarkRadio" GroupName="defaultTheme" Style="{StaticResource SettingsChoice}" Padding="14" AutomationProperties.Name="{DynamicResource Str.ThemeDark}">
+                            <StackPanel>
+                                <Border Height="74" Background="#0E131D" BorderBrush="#283652" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,12">
+                                    <Grid>
+                                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                                                <Ellipse Width="5" Height="5" Fill="#5B92FF" Margin="0,0,4,0"/>
+                                                <Border Width="28" Height="4" CornerRadius="2" Background="#2D3E60" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <Border DockPanel.Dock="Right" Width="22" Height="10" CornerRadius="4" Background="#2557E5"/>
+                                        </DockPanel>
+                                        <Grid Grid.Row="1">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Border Background="#131A29" BorderBrush="#1F2B42" BorderThickness="1" CornerRadius="5" Padding="6,5">
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <Border Width="34" Height="4" CornerRadius="2" Background="#EEF3FC" HorizontalAlignment="Left" Margin="0,0,0,5"/>
+                                                    <Border Width="52" Height="3" CornerRadius="1.5" Background="#5B92FF" HorizontalAlignment="Left"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Grid.Column="2" Background="#131A29" BorderBrush="#1F2B42" BorderThickness="1" CornerRadius="5" Padding="6,5">
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <Border Width="22" Height="4" CornerRadius="2" Background="#7E90B0" HorizontalAlignment="Left" Margin="0,0,0,5"/>
+                                                    <Border Width="32" Height="3" CornerRadius="1.5" Background="#38BDF8" HorizontalAlignment="Left"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                                <TextBlock Text="{DynamicResource Str.ThemeDarkShort}" FontSize="15.5" FontWeight="SemiBold"/>
+                                <TextBlock Text="{DynamicResource Str.SettingsThemeDarkSub}" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0"/>
                             </StackPanel>
                         </RadioButton>
-                        <RadioButton x:Name="ThemeLightRadio" GroupName="defaultTheme" Style="{StaticResource SettingsChoice}" AutomationProperties.Name="{DynamicResource Str.ThemeLight}">
-                            <StackPanel><Border Height="26" Background="#F7F9FC" CornerRadius="{DynamicResource RadiusControl}" Margin="0,0,0,10"/>
-                                <TextBlock Text="{DynamicResource Str.ThemeLightShort}" FontSize="16" FontWeight="{DynamicResource SmallEmphasisWeight}"/>
-                                <TextBlock Text="{DynamicResource Str.ThemeLightDesc}" TextWrapping="Wrap" FontSize="13" Margin="0,5,0,0"/>
+                        <RadioButton x:Name="ThemeLightRadio" GroupName="defaultTheme" Style="{StaticResource SettingsChoice}" Padding="14" AutomationProperties.Name="{DynamicResource Str.ThemeLight}">
+                            <StackPanel>
+                                <Border Height="74" Background="#F7F9FC" BorderBrush="#CFD9EA" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,12">
+                                    <Grid>
+                                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                                                <Ellipse Width="5" Height="5" Fill="#183FB9" Margin="0,0,4,0"/>
+                                                <Border Width="28" Height="4" CornerRadius="2" Background="#C8D4E8" VerticalAlignment="Center"/>
+                                            </StackPanel>
+                                            <Border DockPanel.Dock="Right" Width="22" Height="10" CornerRadius="4" Background="#183FB9"/>
+                                        </DockPanel>
+                                        <Grid Grid.Row="1">
+                                            <Grid.ColumnDefinitions><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="6"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                            <Border Background="#FFFFFF" BorderBrush="#E2E8F3" BorderThickness="1" CornerRadius="5" Padding="6,5">
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <Border Width="34" Height="4" CornerRadius="2" Background="#111B33" HorizontalAlignment="Left" Margin="0,0,0,5"/>
+                                                    <Border Width="52" Height="3" CornerRadius="1.5" Background="#183FB9" HorizontalAlignment="Left"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <Border Grid.Column="2" Background="#FFFFFF" BorderBrush="#E2E8F3" BorderThickness="1" CornerRadius="5" Padding="6,5">
+                                                <StackPanel VerticalAlignment="Center">
+                                                    <Border Width="22" Height="4" CornerRadius="2" Background="#5E6D8C" HorizontalAlignment="Left" Margin="0,0,0,5"/>
+                                                    <Border Width="32" Height="3" CornerRadius="1.5" Background="#0D8A72" HorizontalAlignment="Left"/>
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
+                                    </Grid>
+                                </Border>
+                                <TextBlock Text="{DynamicResource Str.ThemeLightShort}" FontSize="15.5" FontWeight="SemiBold"/>
+                                <TextBlock Text="{DynamicResource Str.SettingsThemeLightSub}" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0"/>
                             </StackPanel>
                         </RadioButton>
-                        <RadioButton x:Name="ThemeSystemRadio" GroupName="defaultTheme" Style="{StaticResource SettingsChoice}" AutomationProperties.Name="{DynamicResource Str.ThemeSystem}">
-                            <StackPanel><Border Height="26" Background="#64748B" CornerRadius="{DynamicResource RadiusControl}" Margin="0,0,0,10"/>
-                                <TextBlock Text="{DynamicResource Str.ThemeSystemShort}" FontSize="16" FontWeight="{DynamicResource SmallEmphasisWeight}"/>
-                                <TextBlock Text="{DynamicResource Str.ThemeSystemDesc}" TextWrapping="Wrap" FontSize="13" Margin="0,5,0,0"/>
+                        <RadioButton x:Name="ThemeSystemRadio" GroupName="defaultTheme" Style="{StaticResource SettingsChoice}" Padding="14" Margin="0" AutomationProperties.Name="{DynamicResource Str.ThemeSystem}">
+                            <StackPanel>
+                                <Border Height="74" BorderBrush="{DynamicResource ConsoleRuleBrush}" BorderThickness="1" CornerRadius="8" ClipToBounds="True" Margin="0,0,0,12">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                        <Border Grid.Column="0" Background="#0E131D" Padding="8,8,4,8">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <Border Width="28" Height="4" CornerRadius="2" Background="#EEF3FC" HorizontalAlignment="Left" Margin="0,0,0,6"/>
+                                                <Border Height="26" Background="#131A29" BorderBrush="#283652" BorderThickness="1" CornerRadius="4" Padding="5">
+                                                    <Border Width="20" Height="3" CornerRadius="1.5" Background="#5B92FF" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Grid.Column="1" Background="#F7F9FC" Padding="4,8,8,8">
+                                            <StackPanel VerticalAlignment="Center">
+                                                <Border Width="28" Height="4" CornerRadius="2" Background="#111B33" HorizontalAlignment="Left" Margin="0,0,0,6"/>
+                                                <Border Height="26" Background="#FFFFFF" BorderBrush="#CFD9EA" BorderThickness="1" CornerRadius="4" Padding="5">
+                                                    <Border Width="20" Height="3" CornerRadius="1.5" Background="#183FB9" HorizontalAlignment="Left" VerticalAlignment="Center"/>
+                                                </Border>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+                                <TextBlock Text="{DynamicResource Str.ThemeSystemShort}" FontSize="15.5" FontWeight="SemiBold"/>
+                                <TextBlock Text="{DynamicResource Str.SettingsThemeSystemSub}" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0"/>
                             </StackPanel>
                         </RadioButton>
                     </UniformGrid>

@@ -25,7 +25,8 @@ public sealed record PerformanceSession(
     double? VramTotalMib = null,
     SessionFpsStats? Fps = null,
     string? FpsNote = null,
-    SessionConditions? Conditions = null);
+    SessionConditions? Conditions = null,
+    DateTime? FpsStartedAt = null);
 
 /// <summary>单指标的摘要统计。</summary>
 public sealed record MetricStats(int Count, double Avg, double Peak, double LowP5, double HighP95);

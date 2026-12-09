@@ -38,53 +38,47 @@
             </Grid>
         </Border>
 
-        <!-- 目录信息 -->
-        <Grid Grid.Row="1" Margin="0,0,0,20">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="12"/>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="12"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-            <Border Grid.Column="0" Style="{StaticResource CardStyle}">
-                <StackPanel>
-                    <TextBlock Text="{DynamicResource Str.BackupDir}" Style="{StaticResource SectionLabelStyle}"/>
-                    <TextBlock x:Name="BackupDirText" Text="--"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               FontFamily="{StaticResource FontBody}" FontSize="13"
-                               TextWrapping="Wrap" Margin="0,6,0,0"/>
-                    <Button Content="{DynamicResource Str.OpenArrow}"
-                            Style="{StaticResource GhostButtonStyle}"
-                            MinWidth="60" Height="26" Padding="8,0"
-                            HorizontalAlignment="Left" Margin="0,8,0,0"
-                            Click="OpenBackup_Click"/>
-                </StackPanel>
-            </Border>
-            <Border Grid.Column="2" Style="{StaticResource CardStyle}">
-                <StackPanel>
-                    <TextBlock Text="{DynamicResource Str.GuiTempDir}" Style="{StaticResource SectionLabelStyle}"/>
-                    <TextBlock x:Name="TempDirText" Text="--"
-                               Foreground="{DynamicResource TextPrimaryBrush}"
-                               FontFamily="{StaticResource FontBody}" FontSize="13"
-                               TextWrapping="Wrap" Margin="0,6,0,0"/>
-                    <Button Content="{DynamicResource Str.OpenArrow}"
-                            Style="{StaticResource GhostButtonStyle}"
-                            MinWidth="60" Height="26" Padding="8,0"
-                            HorizontalAlignment="Left" Margin="0,8,0,0"
-                            Click="OpenTemp_Click"/>
-                </StackPanel>
-            </Border>
-            <Border Grid.Column="4" Style="{StaticResource CardStyle}">
-                <StackPanel>
-                    <TextBlock Text="{DynamicResource Str.CurrentStatus}" Style="{StaticResource SectionLabelStyle}"/>
-                    <TextBlock x:Name="StatusText" Text="{DynamicResource Str.WaitingAction}"
-                               Foreground="{DynamicResource AccentBrush}"
-                               FontFamily="{StaticResource FontBody}"
-                               FontSize="14" FontWeight="{DynamicResource SmallEmphasisWeight}" TextWrapping="Wrap" Margin="0,8,0,0"/>
-                </StackPanel>
-            </Border>
-        </Grid>
+        <!-- 目录与状态：发丝分隔 3 列蓝图摘要带（与首页硬件带、检测页通栏完全一致） -->
+        <Border Grid.Row="1" Style="{StaticResource CardStyle}" Padding="0" Margin="0,0,0,18">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Border Grid.Column="0" Padding="18,14" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,1,0">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="{DynamicResource Str.OpenArrow}" Style="{StaticResource GhostButtonStyle}"
+                                    MinWidth="56" Height="26" Padding="8,0" Click="OpenBackup_Click"/>
+                            <TextBlock Text="{DynamicResource Str.BackupDir}" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <TextBlock x:Name="BackupDirText" Text="--" Foreground="{DynamicResource TextPrimaryBrush}"
+                                   FontFamily="{StaticResource FontBody}" FontSize="13" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Padding="18,14" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,1,0">
+                    <StackPanel>
+                        <DockPanel>
+                            <Button DockPanel.Dock="Right" Content="{DynamicResource Str.OpenArrow}" Style="{StaticResource GhostButtonStyle}"
+                                    MinWidth="56" Height="26" Padding="8,0" Click="OpenTemp_Click"/>
+                            <TextBlock Text="{DynamicResource Str.GuiTempDir}" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/>
+                        </DockPanel>
+                        <TextBlock x:Name="TempDirText" Text="--" Foreground="{DynamicResource TextPrimaryBrush}"
+                                   FontFamily="{StaticResource FontBody}" FontSize="13" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="2" Padding="18,14">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Str.CurrentStatus}" Style="{StaticResource SectionLabelStyle}"/>
+                        <TextBlock x:Name="StatusText" Text="{DynamicResource Str.WaitingAction}"
+                                   Foreground="{DynamicResource ConsoleAccentBrush}"
+                                   FontFamily="{StaticResource FontBody}"
+                                   FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Border>
 
         <!-- 备份文件列表：区分"还能还原"与"已消费的 .restored 审计文件"（P2-11） -->
 

@@ -37,7 +37,7 @@ public sealed class ShaderCacheTests : IDisposable
     public void Cannot_delete_an_entry_forged_outside_the_allowlist_or_from_another_scan_owner()
     {
         var personal = Create("personal.txt"); var service = new ShaderCacheService(_root); var preview = service.Scan();
-        var forged = preview with { Entries = new[] { new ShaderCacheService.Entry(personal, _root, 5, 0, 0, 0) } };
+        var forged = preview with { Entries = new[] { new ShaderCacheService.Entry(personal, _root, 5, 0) } };
         Assert.Equal(0, service.Clean(forged).Deleted); Assert.True(File.Exists(personal));
         Assert.Throws<InvalidOperationException>(() => new ShaderCacheService(_root).Clean(preview));
     }

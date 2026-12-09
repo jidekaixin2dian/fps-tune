@@ -10,6 +10,7 @@ namespace FpsTune.Wpf.Services;
 public static class ThemeManager
 {
     public static string CurrentMode { get; private set; } = "dark";
+    internal static event Action? ThemeApplied;
 
     private static bool _hooked;
     private static readonly ConditionalWeakTable<SolidColorBrush, SolidColorBrush> ColorSources = new();
@@ -100,6 +101,7 @@ public static class ThemeManager
         Application.Current.Resources["AccentColor"] = t.Accent;
         CornerPreferences.Apply();
         ApplyBackdrop(t.AppBackground, animate);
+        ThemeApplied?.Invoke();
     }
 
     // 精密钴蓝（Cobalt Blueprint）：纸白底 + 钴蓝动作（浅色），深蓝黑底 + 提亮钴蓝（深色）。

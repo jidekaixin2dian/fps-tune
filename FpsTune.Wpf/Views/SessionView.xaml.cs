@@ -67,18 +67,46 @@ public partial class SessionView : UserControl
         }
     }
 
-    /// <summary>最近一次定量采样的多列序列（captures 目录按时间取最新的 frames.csv）。</summary>
-    private static FpsTune.Wpf.Core.FrameColumnSeries? LoadLatestCaptureSeries()
+    /// <summary>最近一次成功定量采样的多列序列（验证配对 run.json 无错误后再读 frames.csv）。</summary>
+    internal static FpsTune.Wpf.Core.FrameColumnSeries? LoadLatestCaptureSeries()
     {
         var root = Path.Combine(UserDataPaths.Root, "captures");
         if (!Directory.Exists(root)) return null;
-        var latest = Directory.GetDirectories(root)
-            .Select(d => Path.Combine(d, "frames.csv"))
-            .Where(File.Exists)
-            .Select(f => new FileInfo(f))
-            .OrderByDescending(f => f.LastWriteTime)
-            .FirstOrDefault();
-        return latest is null ? null : FrameTimeColumns.Read(File.ReadLines(latest.FullName));
+        var candidates = Directory.GetDirectories(root)
+            .Select(d => (Dir: d, Csv: Path.Combine(d, "frames.csv"), Json: Path.Combine(d, "run.json")))
+            .Where(x => File.Exists(x.Csv))
+            .Select(x => (x.Dir, x.Csv, x.Json, Modified: File.GetLastWriteTimeUtc(x.Csv)))
+            .OrderByDescending(x => x.Modified);
+
+        foreach (var item in candidates)
+        {
+            if (!File.Exists(item.Json) || !IsSuccessfulCaptureRun(item.Json))
+                continue;
+            var series = FrameTimeColumns.Read(File.ReadLines(item.Csv));
+            if (series is not null)
+                return series;
+        }
+        return null;
+    }
+
+    private static bool IsSuccessfulCaptureRun(string runJsonPath)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(runJsonPath));
+            var root = doc.RootElement;
+            if (root.TryGetProperty("error", out var err) && err.ValueKind == System.Text.Json.JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(err.GetString()))
+                return false;
+            if (root.TryGetProperty("frames", out var frames) && frames.ValueKind == System.Text.Json.JsonValueKind.Number
+                && frames.GetInt32() <= 0)
+                return false;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
     }
     internal SessionView(PerformanceSessionService service, AutoPerformanceSessionService? automation = null)
     {
@@ -88,7 +116,11 @@ public partial class SessionView : UserControl
         _ticker.Tick += (_, _) => UpdateRunState();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        IsVisibleChanged += (_, _) => SyncSessionLiveFps();
     }
+
+    private void SyncSessionLiveFps()
+        => Service.SetLiveFpsSubscription("session-view", IsLoaded && IsVisible, includeStandalone: false);
 
     private PerformanceSessionService Service => _service;
 
@@ -122,6 +154,8 @@ public partial class SessionView : UserControl
         InitializeAutoRecording();
         UpdateConditionGame();
         if (Service.IsRunning) FillConditions(Service.Conditions);
+        SyncSessionLiveFps();
+        UpdateConditionsTimerBadge();
         RefreshAll();
         if (Service.IsRunning)
             _ticker.Start();
@@ -129,6 +163,7 @@ public partial class SessionView : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        Service.SetLiveFpsSubscription("session-view", false, includeStandalone: false);
         Service.Sampled -= Service_Sampled;
         Service.StateChanged -= Service_StateChanged;
         Service.AutomaticStopFailed -= Service_AutomaticStopFailed;
@@ -186,12 +221,14 @@ public partial class SessionView : UserControl
             return;
         }
         UpdateTiles(sample);
+        UpdateLiveFpsTile();
         DrawCharts();
     }
 
     private void UpdateRunState()
     {
         if (!IsVisible || Window.GetWindow(this)?.WindowState == WindowState.Minimized) return;
+        UpdateLiveFpsTile();
         if (Service.IsStopping)
             RunStateText.Text = Str.T("Str.SessionSaving");
         else if (Service.IsRunning)
@@ -200,12 +237,58 @@ public partial class SessionView : UserControl
             var missing = unavailable.Count == 0 ? Str.T("Str.None") : string.Join(Str.T("Str.ListSeparatorSemicolon"), unavailable.Keys);
             RunStateText.Text = Str.T("Str.SessionRunningLine", Service.SessionName, FormatDuration(Service.Elapsed),
                 Service.RunningBuffer.Count, Service.SampleIntervalSeconds, missing);
-            if (Service.CurrentFpsUnavailableReasonKey is { } fpsKey)
+            if (Service.Conditions?.TargetSeconds is { } targetSeconds)
+                RunStateText.Text += " · " + Str.T("Str.SessionTargetShort", targetSeconds);
+            if (Service.IsWaitingForGameAttach)
+                RunStateText.Text += " · " + Str.T("Str.SessionWaitingGameHint");
+            else if (string.IsNullOrWhiteSpace(Service.ActiveSessionGamePath)
+                && Service.CurrentFpsUnavailableReasonKey == "Str.FpsReasonNoGameProcess")
+                RunStateText.Text += " · " + Str.T("Str.SessionNoGameSelectedHint");
+            else if (Service.CurrentFpsUnavailableReasonKey is { } fpsKey)
                 RunStateText.Text += " · " + Str.T("Str.FpsUnavailableShort", Str.T(fpsKey));
         }
         else
         {
             RunStateText.Text = _preparationHint ?? Str.T("Str.SessionReady");
+        }
+    }
+
+    private void UpdateLiveFpsTile()
+    {
+        if (LiveFpsNowText is null || LiveFpsSubText is null) return;
+        if (Service.IsRunning)
+        {
+            var fps = Service.CurrentLiveFps;
+            if (fps is not null)
+            {
+                LiveFpsNowText.Text = fps.Fps.ToString("F0");
+                LiveFpsSubText.Text = fps.HasPerFrameMetrics
+                    ? $"1% Low {fps.P1Low:F0} · {fps.Samples}"
+                    : Str.T("Str.HudLiveDesktop");
+            }
+            else if (Service.IsWaitingForGameAttach)
+            {
+                LiveFpsNowText.Text = "—";
+                LiveFpsSubText.Text = Str.T("Str.HudWaitingGameLaunch");
+            }
+            else if (string.IsNullOrWhiteSpace(Service.ActiveSessionGamePath)
+                && Service.CurrentFpsUnavailableReasonKey == "Str.FpsReasonNoGameProcess")
+            {
+                LiveFpsNowText.Text = "—";
+                LiveFpsSubText.Text = Str.T("Str.ConditionsUnknown");
+            }
+            else
+            {
+                LiveFpsNowText.Text = "—";
+                LiveFpsSubText.Text = Service.CurrentFpsUnavailableReasonKey is null
+                    ? Str.T("Str.HudWaitingFrames")
+                    : Str.T("Str.Unavailable");
+            }
+        }
+        else
+        {
+            LiveFpsNowText.Text = "—";
+            LiveFpsSubText.Text = Str.T("Str.WaitingAction");
         }
     }
 
@@ -340,6 +423,18 @@ public partial class SessionView : UserControl
             Str.T("Str.NavSession"),
             Str.T("Str.SessionArchived", Path.GetFileName(archived)));
         return Service.Start(name, conditions);
+    }
+
+    private void TargetSecondsBox_TextChanged(object sender, TextChangedEventArgs e)
+        => UpdateConditionsTimerBadge();
+
+    private void UpdateConditionsTimerBadge()
+    {
+        if (ConditionsExpander is null || TargetSecondsBox is null) return;
+        var raw = TargetSecondsBox.Text?.Trim();
+        ConditionsExpander.Tag = int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds) && seconds > 0
+            ? Str.T("Str.SessionConditionsTimerTag", seconds)
+            : "";
     }
 
     internal bool TryReadConditions(out SessionConditions conditions)

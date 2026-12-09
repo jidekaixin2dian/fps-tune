@@ -166,16 +166,21 @@ internal static partial class ResolutionService
         if (Api.Read(display) != expected) throw new InvalidOperationException(Str.T("Str.Resolution.ResolutionService.28"));
         if (scaling is not null && Nvidia.ReadScaling(display) != scaling) throw new InvalidOperationException(Str.T("Str.Resolution.ResolutionService.29"));
     }
+    internal static TimeSpan? ModeWaitTimeoutOverride { get; set; }
+    internal static int? GuardPollIntervalMsOverride { get; set; }
+
     private static void WaitForMode(IccDisplayInfo display, DisplayMode expected, uint? scaling)
     {
         // NVAPI may return before Windows finishes rebuilding its display state.
         // A mode switch can legitimately change SDR/WCG; retain every physical identity check.
         // Color tools continue using ValidateConnection, including its color-mode guard.
+        var timeout = ModeWaitTimeoutOverride ?? TimeSpan.FromSeconds(3);
+        var stepMs = Math.Clamp((int)(timeout.TotalMilliseconds / 4), 5, 100);
         var elapsed = Stopwatch.StartNew();
         while (true)
         {
             try { Verify(display, expected, scaling); return; }
-            catch (InvalidOperationException) when (elapsed.Elapsed < TimeSpan.FromSeconds(3)) { Thread.Sleep(100); }
+            catch (InvalidOperationException) when (elapsed.Elapsed < timeout) { Thread.Sleep(stepMs); }
         }
     }
     internal static void Confirm(string id, string token)
@@ -280,7 +285,7 @@ internal static partial class ResolutionService
         Exception? failure = null;
         for (var i = 0; i < Math.Clamp(attempts, 1, 70); i++)
         {
-            Thread.Sleep(1000);
+            Thread.Sleep(GuardPollIntervalMsOverride ?? 1000);
             var current = Load(r.Identity);
             if (current is null || !current.Pending || current.Token != token) return 0;
             if (DateTimeOffset.UtcNow < current.Deadline) continue;

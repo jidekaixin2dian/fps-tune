@@ -12,7 +12,10 @@ public partial class QuickOptimizeView : UserControl
     /// <summary>首页大卡/方案 chips 跳入时预选的方案档位（消费一次）。</summary>
     internal static string? PendingPreset;
 
-    private sealed record ResultRow(string Name, bool Ok, string StateText, string Message);
+    private sealed record ResultRow(string Name, bool Ok, bool Skipped, string StateText, string Message)
+    {
+        public bool Failed => !Ok && !Skipped;
+    }
 
     /// <summary>带负载的下拉项（DLSS 档位等）。</summary>
     private sealed record ComboPreset<T>(string Label, T Value)
@@ -101,9 +104,22 @@ public partial class QuickOptimizeView : UserControl
             var current = AppState.GamePath;
             GameBox.SelectedItem = games.FirstOrDefault(g =>
                 string.Equals(g.ExePath, current, StringComparison.OrdinalIgnoreCase)) ?? games.FirstOrDefault();
-            if (games.Count == 0) RunStatus.Text = Str.T("Str.QuickOptNoGame");
+            if (games.Count == 0)
+            {
+                RunStatus.Text = Str.T("Str.QuickOptNoGame");
+                if (AddGameShortcutButton is not null) AddGameShortcutButton.Visibility = Visibility.Visible;
+            }
+            else if (AddGameShortcutButton is not null)
+            {
+                AddGameShortcutButton.Visibility = Visibility.Collapsed;
+            }
         }
         catch (Exception ex) { RunStatus.Text = PrivacyScrub.Sanitize(ex.Message); }
+    }
+
+    private void OpenGames_Click(object sender, RoutedEventArgs e)
+    {
+        if (Window.GetWindow(this) is MainWindow main) main.NavigateTo("games");
     }
 
     private void GameBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -252,7 +268,7 @@ public partial class QuickOptimizeView : UserControl
             var receipt = await NativeOptimizationEngine.ApplyItemsWithReceiptAsync(ids, game.ExePath);
             var rows = receipt.Results
                 .Select(r => new ResultRow(
-                    r.Name, r.Ok && !r.Skipped,
+                    r.Name, r.Ok && !r.Skipped, r.Skipped,
                     r.Skipped ? Str.T("Str.ResultSkipped") : r.Ok ? Str.T("Str.ResultOk") : Str.T("Str.ResultFailed"),
                     r.Message))
                 .ToList();
@@ -264,12 +280,12 @@ public partial class QuickOptimizeView : UserControl
                 {
                     var exe = Path.GetFileName(game.ExePath);
                     await Task.Run(() => DisplayQualityService.ApplyDlssPreset(exe, dlss.Value).RequireApplied());
-                    rows.Add(new ResultRow(Str.T("Str.QuickOptDlssLabel") + "：" + dlss.Label, true,
+                    rows.Add(new ResultRow(Str.T("Str.QuickOptDlssLabel") + "：" + dlss.Label, true, false,
                         Str.T("Str.ResultOk"), Str.T("Str.QuickOptDlssDoneFmt", dlss.Label)));
                 }
                 catch (Exception ex)
                 {
-                    rows.Add(new ResultRow(Str.T("Str.QuickOptDlssLabel") + "：" + dlss.Label, false,
+                    rows.Add(new ResultRow(Str.T("Str.QuickOptDlssLabel") + "：" + dlss.Label, false, false,
                         Str.T("Str.ResultFailed"), PrivacyScrub.Sanitize(ex.Message)));
                 }
             }
@@ -280,12 +296,12 @@ public partial class QuickOptimizeView : UserControl
                 try
                 {
                     var applied = await ApplyResolutionAsync();
-                    rows.Add(new ResultRow(Str.T("Str.QuickOptResolutionLabel") + "：" + applied, true,
+                    rows.Add(new ResultRow(Str.T("Str.QuickOptResolutionLabel") + "：" + applied, true, false,
                         Str.T("Str.ResultOk"), Str.T("Str.QuickOptResolutionDoneFmt", applied)));
                 }
                 catch (Exception ex)
                 {
-                    rows.Add(new ResultRow(Str.T("Str.QuickOptResolutionLabel") + "：" + resolution.Label, false,
+                    rows.Add(new ResultRow(Str.T("Str.QuickOptResolutionLabel") + "：" + resolution.Label, false, false,
                         Str.T("Str.ResultFailed"), PrivacyScrub.Sanitize(ex.Message)));
                 }
             }
@@ -331,12 +347,12 @@ public partial class QuickOptimizeView : UserControl
                             note += " " + Str.T("Str.QuickOptVibranceFailedFmt", PrivacyScrub.Sanitize(ex.Message));
                         }
                     }
-                    rows.Add(new ResultRow(Str.T("Str.QuickOptFilterLabel") + "：" + filterLabel, true,
+                    rows.Add(new ResultRow(Str.T("Str.QuickOptFilterLabel") + "：" + filterLabel, true, false,
                         Str.T("Str.ResultOk"), note));
                 }
                 catch (Exception ex)
                 {
-                    rows.Add(new ResultRow(Str.T("Str.QuickOptFilterLabel") + "：" + filterLabel, false,
+                    rows.Add(new ResultRow(Str.T("Str.QuickOptFilterLabel") + "：" + filterLabel, false, false,
                         Str.T("Str.ResultFailed"), PrivacyScrub.Sanitize(ex.Message)));
                 }
                 finally
@@ -347,8 +363,8 @@ public partial class QuickOptimizeView : UserControl
             }
 
             var ok = rows.Count(r => r.Ok);
-            var failed = receipt.Results.Count(r => !r.Ok && !r.Skipped);
-            var skipped = receipt.Results.Count(r => r.Skipped);
+            var failed = rows.Count(r => r.Failed);
+            var skipped = rows.Count(r => r.Skipped);
             SummaryText.Text = Str.T("Str.QuickOptSummaryFmt", ok, failed, skipped);
             ResultList.ItemsSource = rows;
             ResultCard.Visibility = Visibility.Visible;

@@ -132,7 +132,11 @@ public sealed class HudAutomationUiTests
                 Assert.False(hud.Topmost); DlssFeedbackTests.AssertBackgroundWindow(hud);
                 Assert.True(GetWindowRect(handle, out var restored));
                 Assert.InRange(restored.Left, -24000, -22001); Assert.Equal(-22016, restored.Right); Assert.Equal(-23984, restored.Top);
-                hud.Hide(); Assert.Null(session.CurrentLiveFps);
+                hud.Hide();
+                // SessionView is still mounted and holds its own session live-FPS subscription until navigated away.
+                Assert.NotNull(session.CurrentLiveFps);
+                main.NavigateTo("home"); main.UpdateLayout();
+                Assert.Null(session.CurrentLiveFps);
                 ((Button)main.FindName("RestoreHudButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); Feed();
                 Assert.True(hud.IsVisible); Assert.False(hud.IsActive);
                 Assert.Equal("125", ((TextBlock)hud.FindName("FpsText")).Text);
@@ -148,6 +152,7 @@ public sealed class HudAutomationUiTests
                 Wait(session.StopAsync(false)); Assert.Equal("—", ((TextBlock)hud.FindName("FpsText")).Text);
                 ((Button)hud.FindName("CloseHudButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.Null(controller.Window); Assert.False(metrics.HasSubscribers);
+                Assert.Equal(DependencyProperty.UnsetValue, ((Button)main.FindName("HudEntryButton")).ReadLocalValue(Control.BackgroundProperty));
             }
             finally { controller.Close(); main.Close(); }
         });

@@ -222,17 +222,35 @@ public sealed class CrosshairUiTests
         host.Measure(new Size(width, probe));
         host.Arrange(new Rect(0, 0, width, probe));
         host.UpdateLayout();
-        // 页面根是 XAML 里那个 Grid：第 1 行标题、第 2 行纵向 ScrollViewer（离屏时视觉树还没挂上去，走逻辑树）。
-        var scroller = (page.Content as Grid)?.Children.OfType<ScrollViewer>().FirstOrDefault();
-        Assert.NotNull(scroller);
-        var header = page.ActualHeight - scroller!.ActualHeight;
-        var height = Math.Ceiling(header + scroller.ExtentHeight + 4);
+        // 双栏布局包含左右两个独立 ScrollViewer（离屏时视觉树未挂载，沿逻辑树收集全部滚动区）。
+        var scrollers = FindScrollViewers(page.Content).ToArray();
+        Assert.NotEmpty(scrollers);
+        var maxViewport = scrollers.Max(s => s.ActualHeight);
+        var maxExtent = scrollers.Max(s => s.ExtentHeight);
+        var header = Math.Max(0, page.ActualHeight - maxViewport);
+        var height = Math.Ceiling(header + maxExtent + 8);
         host.Measure(new Size(width, height));
         host.Arrange(new Rect(0, 0, width, height));
         host.UpdateLayout();
-        var missing = scroller.ExtentHeight - scroller.ViewportHeight;
-        Assert.True(missing <= 1, $"{name} 整页没排开，仍差 {missing:0} 逻辑像素");
+        foreach (var scroller in scrollers)
+        {
+            var missing = scroller.ExtentHeight - scroller.ViewportHeight;
+            Assert.True(missing <= 1, $"{name} 整页没排开，仍差 {missing:0} 逻辑像素");
+        }
         return Render(host, name);
+    }
+
+    private static IEnumerable<ScrollViewer> FindScrollViewers(object? root)
+    {
+        if (root is not DependencyObject dep) yield break;
+        if (dep is ScrollViewer sv)
+        {
+            yield return sv;
+            yield break;
+        }
+        foreach (var child in LogicalTreeHelper.GetChildren(dep))
+            foreach (var found in FindScrollViewers(child))
+                yield return found;
     }
 
     private static bool IsChild() => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";

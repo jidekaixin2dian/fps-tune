@@ -73,30 +73,62 @@ public partial class PerformanceHudWindow : Window
         App.UpdateLiveMetrics();
     }
 
-    /// <summary>折线数据流：HUD 可见时才订阅逐帧钩子（关闭即零采样），并清空缓冲。</summary>
+    /// <summary>折线数据流：HUD 可见时才订阅逐帧钩子（关闭即零采样），并在来源切换时清空旧缓冲。</summary>
     private void ObserveFrames(bool visible)
     {
-        if (visible) _session.FrameObserved += OnFrame;
-        else _session.FrameObserved -= OnFrame;
+        if (visible)
+        {
+            _session.FrameObserved += OnFrame;
+            _session.LiveFpsReset += OnLiveFpsReset;
+        }
+        else
+        {
+            _session.FrameObserved -= OnFrame;
+            _session.LiveFpsReset -= OnLiveFpsReset;
+        }
         _timeline.Clear();
         RenderTimeline(null);
     }
 
     private void OnFrame(double ms) => _timeline.Append(ms);
+
+    private void OnLiveFpsReset()
+    {
+        _timeline.Clear();
+        if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke(() => { RenderTimeline(null); Refresh(); }); return; }
+        RenderTimeline(null);
+        Refresh();
+    }
     private void Observe(bool visible)
     {
         if (_observing == visible) return;
         _observing = visible;
         if (visible)
         {
-            _metrics.Sampled += OnSample; _session.StateChanged += Refresh;
+            _metrics.Sampled += OnSample; _session.StateChanged += Refresh; ThemeManager.ThemeApplied += OnThemeApplied;
             if (_metrics.Buffer.LastOrDefault() is { } latest)
             {
                 var age = DateTime.Now - latest.Timestamp;
                 if (age >= TimeSpan.Zero && age.TotalMilliseconds <= Math.Max(5000, _metrics.Interval.TotalMilliseconds * 2)) OnSample(latest);
             }
         }
-        else { _metrics.Sampled -= OnSample; _session.StateChanged -= Refresh; _sample = null; }
+        else { _metrics.Sampled -= OnSample; _session.StateChanged -= Refresh; ThemeManager.ThemeApplied -= OnThemeApplied; _sample = null; }
+    }
+
+    private void OnThemeApplied()
+    {
+        if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke(OnThemeApplied); return; }
+        // Layered (AllowsTransparency=True) windows can retain stale visual caches when DynamicResource SolidColorBrush
+        // mutates in-place without layout changes; force child visuals to re-rasterize with the updated theme brushes.
+        InvalidateSubtree(HudRoot);
+        Refresh();
+    }
+
+    private static void InvalidateSubtree(DependencyObject root)
+    {
+        if (root is UIElement ui) ui.InvalidateVisual();
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            InvalidateSubtree(VisualTreeHelper.GetChild(root, i));
     }
     private void OnSample(MetricSample sample)
     {
@@ -112,27 +144,61 @@ public partial class PerformanceHudWindow : Window
         var vram = current?.VramUsedBytes is { } bytes ? $"{bytes / (1024d * 1024 * 1024):F1} GiB" : "—";
         MemoryText.Text = Str.T("Str.HudRam", Percent(current?.MemoryPercent));
         VramText.Text = Str.T("Str.HudVram", vram);
-        var fps = _session.CurrentLiveFps;
-        FpsText.Text = fps is null ? "—" : fps.Fps.ToString("F0");
-        LowText.Text = fps is null ? "—" : fps.P1Low.ToString("F0");
-        RenderTimeline(_timeline.Analyze());
-        ScopeText.Text = _interactionError ?? (_through ? Str.T("Str.HudLocked") : _session.IsRunning
-            ? Str.T("Str.HudRecording", _session.Conditions?.GameName ?? _session.SessionName) : Str.T("Str.HudIdle"));
-        ScopeText.Visibility = _appearance.Layout != "card" && _interactionError is null ? Visibility.Collapsed : Visibility.Visible;
-        var reason = _session.CurrentFpsUnavailableReasonKey;
-        // 采样失败单独占一行（原因可能很长），第一行只留短细节；没录制时右侧不重复提示。
-        CaptureReason.Text = reason is { } reasonKey ? Str.T(reasonKey) : "";
-        CaptureStatus.Text = !_session.IsRunning ? ""
-            : reason is not null ? ""
-            : fps is null ? Str.T("Str.HudWaitingFrames")
-            : Str.T("Str.HudWindowShort", fps.WindowSeconds, fps.Samples);
         var compact = HudLayout.For(_appearance.Layout).Compact;
+        var fps = _session.CurrentLiveFps;
+        var source = _session.CurrentLiveFpsSource;
+        FpsLabel.Text = source switch
+        {
+            LiveFpsSource.DesktopPresent => Str.T(compact ? "Str.HudDesktopFpsCompact" : "Str.HudDesktopFpsLabel"),
+            LiveFpsSource.LiveRender or LiveFpsSource.SessionRender => compact ? "FPS" : Str.T("Str.HudRenderFpsLabel"),
+            _ => "FPS",
+        };
+        FpsText.Text = fps is null ? "—" : fps.Fps.ToString("F0");
+        LowText.Text = fps is { HasPerFrameMetrics: true } ? fps.P1Low.ToString("F0") : "—";
+        RenderTimeline(_timeline.Analyze());
+
+        var waitingAttach = _session.IsWaitingForGameAttach;
+        var noGameSelected = _session.IsRunning && !waitingAttach
+            && string.IsNullOrWhiteSpace(_session.ActiveSessionGamePath)
+            && _session.CurrentFpsUnavailableReasonKey == "Str.FpsReasonNoGameProcess";
+        var reason = waitingAttach ? null : _session.CurrentFpsUnavailableReasonKey;
+
+        if (_interactionError is not null)
+            ScopeText.Text = _interactionError;
+        else if (_through)
+            ScopeText.Text = Str.T("Str.HudLocked");
+        else if (_session.IsRunning)
+            ScopeText.Text = Str.T("Str.HudRecording", _session.Conditions?.GameName ?? _session.SessionName);
+        else if (source == LiveFpsSource.LiveRender)
+            ScopeText.Text = Str.T("Str.HudLiveRender", _session.CurrentLiveFpsTargetName ?? Str.T("Str.AppNameShort"));
+        else if (source == LiveFpsSource.DesktopPresent)
+            ScopeText.Text = fps is not null ? Str.T("Str.HudLiveDesktop") : Str.T("Str.HudLiveDesktopIdle");
+        else if (_session.CurrentStandaloneUnavailableReasonKey is { } unavailKey)
+            ScopeText.Text = Str.T(unavailKey);
+        else
+            ScopeText.Text = Str.T("Str.HudIdle");
+
+        ScopeText.Visibility = _appearance.Layout != "card" && _interactionError is null ? Visibility.Collapsed : Visibility.Visible;
+        // 采样失败单独占一行（原因可能很长），第一行只留短细节；没录制且无独立监视时右侧不重复提示。
+        CaptureReason.Text = noGameSelected
+            ? Str.T("Str.SessionNoGameSelectedHint")
+            : reason is { } reasonKey ? Str.T(reasonKey) : "";
+        CaptureStatus.Text = _session.IsRunning
+            ? (waitingAttach ? Str.T("Str.HudWaitingGameLaunch")
+                : reason is not null ? ""
+                : fps is null ? Str.T("Str.HudWaitingFrames")
+                : Str.T("Str.HudWindowShort", fps.WindowSeconds, fps.Samples))
+            : (source == LiveFpsSource.None ? ""
+                : fps is not null ? Str.T("Str.HudWindowShort", fps.WindowSeconds, fps.Samples)
+                : source == LiveFpsSource.LiveRender ? Str.T("Str.HudWaitingFrames") : "");
+
         CaptureStatus.Visibility = compact || CaptureStatus.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         CaptureReason.Visibility = compact || CaptureReason.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        // 状态点一眼区分三种状态：出错红、录制中强调色、其余中性；配色跟随主题资源。
+        // 状态点一眼区分三种状态：出错红、录制中或实时有帧为强调色、其余中性；配色跟随主题资源。
+        var activeLive = _session.IsRunning || source == LiveFpsSource.LiveRender || (source == LiveFpsSource.DesktopPresent && fps is not null);
         StatusDot.Fill = (Brush)FindResource(
             _interactionError is not null || reason is not null ? "DangerBrush"
-            : _session.IsRunning ? "AccentBrush" : "TextMutedBrush");
+            : activeLive ? "AccentBrush" : "TextMutedBrush");
         HudRoot.ToolTip = _interactionError ?? (CaptureStatus.Text + "\n" + ScopeText.Text);
     }
     private static string Percent(double? value) => value is { } number && double.IsFinite(number) ? $"{number:F0}%" : "—";
@@ -190,16 +256,20 @@ public partial class PerformanceHudWindow : Window
         EvidenceButton.IsEnabled = false;
         try
         {
-            var snapshot = _timeline.Analyze();
+            var (gameName, sourceTag, targetProc, hasPerFrame) = _session.ResolveEvidenceAttribution();
+            var live = _session.CurrentLiveFps;
+            var snapshot = hasPerFrame ? _timeline.Analyze() : null;
             var stutters = snapshot is null
                 ? Array.Empty<double>()
                 : snapshot.StutterIndices.Select(i => snapshot.Frames[i]).ToArray();
             var path = await StutterEvidence.CaptureAsync(new StutterEvidenceContext(
-                _session.Conditions?.GameName ?? _session.SessionName,
+                gameName,
                 stutters,
                 snapshot?.MedianMs ?? 0,
-                _session.CurrentLiveFps?.Fps ?? 0,
-                _session.CurrentLiveFps?.P1Low ?? 0)).ConfigureAwait(true);
+                live?.Fps ?? 0,
+                live is { HasPerFrameMetrics: true } ? live.P1Low : 0,
+                sourceTag,
+                targetProc)).ConfigureAwait(true);
             CaptureNote.Text = path is null
                 ? Str.T("Str.HudEvidenceFailed", "")
                 : Str.T("Str.HudEvidenceTaken", path);

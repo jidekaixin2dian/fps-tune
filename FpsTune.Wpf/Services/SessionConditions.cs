@@ -61,9 +61,24 @@ public static class SessionConditionRules
             if (x?.TargetSeconds is { } at && Math.Abs(ad - at) > Math.Max(2, at * 0.05)
                 || y?.TargetSeconds is { } bt && Math.Abs(bd - bt) > Math.Max(2, bt * 0.05))
                 issues.Add(Str.T("Str.ConditionTargetMissed"));
+            if (a.Fps is { Samples: > 0 } && b.Fps is { Samples: > 0 }
+                && (HasDelayedFpsAttach(a, ae, x) || HasDelayedFpsAttach(b, be, y)))
+            {
+                var fa = a.FpsStartedAt is { } sa && sa > a.StartedAt ? Math.Max(0, (ae - sa).TotalSeconds) : ad;
+                var fb = b.FpsStartedAt is { } sb && sb > b.StartedAt ? Math.Max(0, (be - sb).TotalSeconds) : bd;
+                var coverageDiff = Math.Abs(fa - fb) > Math.Max(2, Math.Max(fa, fb) * 0.05);
+                var missedTarget = (x?.TargetSeconds is { } fat && Math.Abs(fa - fat) > Math.Max(2, fat * 0.05))
+                    || (y?.TargetSeconds is { } fbt && Math.Abs(fb - fbt) > Math.Max(2, fbt * 0.05));
+                if (coverageDiff || missedTarget)
+                    issues.Add(Str.T("Str.ConditionFpsPartialCoverage"));
+            }
         }
         if (a.Fps is not { Samples: > 0 } || b.Fps is not { Samples: > 0 }) issues.Add(Str.T("Str.ConditionFpsMissing"));
         return issues;
+
+        static bool HasDelayedFpsAttach(PerformanceSession s, DateTime endedAt, SessionConditions? cond)
+            => s.FpsStartedAt is { } fpsStart && (fpsStart - s.StartedAt).TotalSeconds > 2 && fpsStart <= endedAt
+                && (cond is null || true);
 
         void Check(string label, string? av, string? bv)
         {

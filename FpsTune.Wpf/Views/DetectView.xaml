@@ -31,11 +31,13 @@
         </Border>
 
 
-        <WrapPanel Grid.Row="1" Margin="0,0,0,16">
-            <RadioButton Content="{DynamicResource Str.DetectOverview}" Tag="overview" GroupName="detectSection" IsChecked="True" Checked="DetectSection_Checked" Style="{StaticResource SectionNavigationStyle}" Margin="0,0,10,0"/>
-            <RadioButton Content="{DynamicResource Str.ItemsOverview}" Tag="items" GroupName="detectSection" Checked="DetectSection_Checked" Style="{StaticResource SectionNavigationStyle}" Margin="0,0,10,0"/>
-            <RadioButton Content="{DynamicResource Str.DetectDetails}" Tag="report" GroupName="detectSection" Checked="DetectSection_Checked" Style="{StaticResource SectionNavigationStyle}" Margin="0"/>
-        </WrapPanel>
+        <Border Grid.Row="1" Style="{StaticResource BlueprintSegmentedRailStyle}" HorizontalAlignment="Left" Margin="0,0,0,16">
+            <StackPanel Orientation="Horizontal">
+                <RadioButton Content="{DynamicResource Str.DetectOverview}" Tag="overview" GroupName="detectSection" IsChecked="True" Checked="DetectSection_Checked" Style="{StaticResource BlueprintSegmentRadioStyle}" MinWidth="104"/>
+                <RadioButton Content="{DynamicResource Str.ItemsOverview}" Tag="items" GroupName="detectSection" Checked="DetectSection_Checked" Style="{StaticResource BlueprintSegmentRadioStyle}" MinWidth="112"/>
+                <RadioButton Content="{DynamicResource Str.DetectDetails}" Tag="report" GroupName="detectSection" Checked="DetectSection_Checked" Style="{StaticResource BlueprintSegmentRadioStyle}" MinWidth="104" Margin="0"/>
+            </StackPanel>
+        </Border>
         <Grid Grid.Row="2">
             <ScrollViewer x:Name="RootScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="0,0,12,0">
         <views:GpuLivePanel Margin="0,0,0,20"/>

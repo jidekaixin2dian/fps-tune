@@ -4,9 +4,12 @@
     Background="{DynamicResource AppBackgroundBrush}">
     <UserControl.Resources>
         <Style x:Key="PresetCardStyle" TargetType="RadioButton" BasedOn="{StaticResource ChoiceTabStyle}">
-            <Setter Property="Margin" Value="0,0,10,10"/>
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="10,4"/>
+            <Setter Property="Margin" Value="0,0,6,6"/>
         </Style>
-        <!-- 滤镜行：参考实现的 .icc-filter-item —— 一条一行、整行吃满、无边框，悬停浅底、选中强调底 + 强调文字。 -->
+        <!-- 滤镜行：精密蓝图整行选中（悬停柔亮，选中浅蓝底 + 左侧 3px 钴蓝竖条） -->
         <Style x:Key="FilterRowStyle" TargetType="RadioButton">
             <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
             <Setter Property="HorizontalAlignment" Value="Stretch"/>
@@ -14,19 +17,25 @@
             <Setter Property="Background" Value="Transparent"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
-            <Setter Property="Margin" Value="0,0,0,1"/>
+            <Setter Property="Margin" Value="0,0,0,2"/>
             <Setter Property="Template"><Setter.Value>
                 <ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Row" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource RadiusControl}" Padding="8,6">
-                        <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
-                    </Border>
+                    <Grid>
+                        <Border x:Name="Row" Background="{TemplateBinding Background}" CornerRadius="{DynamicResource RadiusControl}" Padding="10,7">
+                            <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+                        </Border>
+                        <Border x:Name="SelMark" Width="3" Height="16" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0,0,0"
+                                Background="{DynamicResource ConsoleAccentBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                    </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource SurfaceAltBrush}"/>
+                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource ConsoleHoverBrush}"/>
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
-                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="Row" Property="Background" Value="{DynamicResource ConsoleSelectedBrush}"/>
+                            <Setter TargetName="SelMark" Property="Visibility" Value="Visible"/>
+                            <Setter Property="Foreground" Value="{DynamicResource ConsoleAccentBrush}"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -41,13 +50,12 @@
             </Style.Triggers>
         </Style>
     </UserControl.Resources>
-    <Grid Margin="0,0,14,0">
+    <Grid Margin="0,0,4,0">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel Grid.Row="0">
             <TextBlock Text="{DynamicResource Str.FilterPickerTitle}" Style="{StaticResource SectionLabelStyle}"/>
-            <!-- 搜索：预设多起来以后按名字/适用场景直接找，不用一屏屏翻。
-                 占位文字叠在输入框内部、有输入即隐藏（与优化页搜索框同一写法）。 -->
-            <Grid Width="300" Height="32" HorizontalAlignment="Left" Margin="0,8,0,8">
+            <!-- 搜索框铺满整列，不硬写固定宽度 -->
+            <Grid Height="34" HorizontalAlignment="Stretch" Margin="0,8,0,10">
                 <TextBox x:Name="SearchBox" Style="{StaticResource InputTextBoxStyle}"
                          VerticalContentAlignment="Center" FontSize="13"
                          TextChanged="Search_Changed" AutomationProperties.Name="{DynamicResource Str.FilterSearchHint}"/>
@@ -65,10 +73,8 @@
                     </TextBlock.Style>
                 </TextBlock>
             </Grid>
-            <!-- 分类：单行（放不下就横向滚动），不折行占掉半个面板 -->
-            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,0,0,6">
-                <StackPanel x:Name="CategoryList" Orientation="Horizontal"/>
-            </ScrollViewer>
+            <!-- 分类标签自然换行，不再被横向裁剪 -->
+            <WrapPanel x:Name="CategoryList" Margin="0,0,0,8"/>
             <!-- 滤镜列表：参考实现的一条一行，整行可点，右对齐分类标签 -->
             <StackPanel x:Name="PresetList" Margin="0,0,0,8"/>
             <Button x:Name="ShowAllButton" Style="{StaticResource GhostButtonStyle}" HorizontalAlignment="Left"

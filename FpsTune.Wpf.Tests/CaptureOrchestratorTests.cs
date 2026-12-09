@@ -22,11 +22,13 @@ public sealed class CaptureOrchestratorTests : IDisposable
     {
         Directory.CreateDirectory(_root);
         UserDataPaths.RootOverride = _root;
+        CaptureOrchestrator.GpuDurationSecondsOverride = 0.04;
     }
 
     public void Dispose()
     {
         UserDataPaths.RootOverride = null;
+        CaptureOrchestrator.GpuDurationSecondsOverride = null;
         CaptureOrchestrator.PresentMonOverride = null;
         CaptureOrchestrator.SamplerOverride = null;
         CaptureOrchestrator.FindProcessOverride = null;
@@ -110,16 +112,26 @@ public sealed class CaptureOrchestratorTests : IDisposable
     {
         UseDefaultInjection();
         var observedAt = DateTimeOffset.UtcNow;
-        CaptureOrchestrator.GpuReadOverride = GpuSnapshot;
+        var gpuReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bgReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CaptureOrchestrator.GpuReadOverride = () =>
+        {
+            gpuReady.TrySetResult();
+            return GpuSnapshot();
+        };
         CaptureOrchestrator.MetricsFactoryOverride = () =>
             new MetricsSampler(TimeSpan.FromMilliseconds(20), capacity: 64,
-                readOverride: () => new MetricSample(DateTime.Now, 15, 50, 90, 1000, 2000));
+                readOverride: () =>
+                {
+                    bgReady.TrySetResult();
+                    return new MetricSample(DateTime.Now, 15, 50, 90, 1000, 2000);
+                });
         CaptureOrchestrator.ForegroundOverride = _ => true;
         CaptureOrchestrator.SamplerOverride = async (_, _, _, _, csv, ct) =>
         {
             WriteFrameCsv(csv);
-            // Leave one sampling interval for the independent GPU and system probes.
-            await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            // Deterministically wait for both independent GPU and background probes to record their first sample.
+            await Task.WhenAll(gpuReady.Task, bgReady.Task).WaitAsync(TimeSpan.FromSeconds(5), ct);
             return new PresentMonSampler.CaptureOutcome(true, LostEvents: 21)
             {
                 SampleStartedAt = observedAt,

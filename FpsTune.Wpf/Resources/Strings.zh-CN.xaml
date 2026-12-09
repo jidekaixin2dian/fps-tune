@@ -3295,5 +3295,33 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.TourStep6Body">「性能会话」记录优化前后真实帧率与卡顿现场；「维护备份」随时一键还原所有改动，并内置 DPC、内存、网络排查工具。</s:String>
     <s:String x:Key="Str.TourStep7Title">顶栏快捷工具与每页提示</s:String>
     <s:String x:Key="Str.TourStep7Body">右上角随时开悬浮窗、搜功能（Ctrl+K）、看本页提示、切深浅主题或进设置；点「更多 → 新手教程」随时重看本引导。</s:String>
+    <s:String x:Key="Str.HudLiveRender">实时监视 · {0}（渲染帧率）</s:String>
+    <s:String x:Key="Str.HudLiveDesktop">实时监视 · 上屏帧率</s:String>
+    <s:String x:Key="Str.HudLiveDesktopIdle">实时监视 · 等待画面刷新</s:String>
+    <s:String x:Key="Str.HudWaitingGameLaunch">等待游戏启动自动接管…</s:String>
+    <s:String x:Key="Str.HudElevateForRender">以管理员重启（读取游戏渲染帧率）</s:String>
+    <s:String x:Key="Str.HudNonAdminHint">当前为普通权限：悬浮窗显示桌面实时上屏帧率；如需读取精确游戏渲染帧率，请以管理员身份重启。</s:String>
+    <s:String x:Key="Str.SessionNamePlaceholder">留空自动命名，直接点「开始记录」即可</s:String>
+    <s:String x:Key="Str.SessionAdvancedConditions">记录条件与模板（可选）</s:String>
+    <s:String x:Key="Str.SessionWaitingGameHint">已开始记录硬件指标，等待游戏启动后自动接管帧率采集…</s:String>
+    <s:String x:Key="Str.OptBalancedPreset">推荐均衡方案</s:String>
+    <s:String x:Key="Str.OptDirectReviewHint">勾选优化项后直接点「审阅并应用」，会在确认弹窗里展示每一项变动并自动备份。</s:String>
+    <s:String x:Key="Str.GameLibraryEmptyTitle">还没有添加游戏</s:String>
+    <s:String x:Key="Str.GameLibraryEmptyDesc">先扫描本机已安装的 FPS 游戏，或手动指定主程序路径；添加后即可配置专属开局方案、调校和收益档案。</s:String>
+    <s:String x:Key="Str.QuickNoGameAction">先扫描并添加游戏</s:String>
+    <s:String x:Key="Str.QuickSummaryCounts">共处理 {0} 项：成功 {1}、跳过 {2}、失败 {3}</s:String>
+    <s:String x:Key="Str.SettingsThemeLightSub">明净浅色 · 蓝图高亮</s:String>
+    <s:String x:Key="Str.SettingsThemeDarkSub">深邃暗色 · 柔和蓝图</s:String>
+    <s:String x:Key="Str.SettingsThemeSystemSub">随 Windows 自动切换</s:String>
+    <s:String x:Key="Str.HudDesktopFpsLabel">上屏 FPS</s:String>
+    <s:String x:Key="Str.HudDesktopFpsCompact">上屏</s:String>
+    <s:String x:Key="Str.HudRenderFpsLabel">渲染 FPS</s:String>
+    <s:String x:Key="Str.HudDesktopSourceName">桌面（上屏帧率）</s:String>
+    <s:String x:Key="Str.StutterSourceLiveRender">{0}（实时监视）</s:String>
+    <s:String x:Key="Str.SessionTargetShort">目标 {0} 秒</s:String>
+    <s:String x:Key="Str.SessionNoGameSelectedHint">未选择游戏，当前仅记录硬件指标；先到游戏库选定游戏即可自动采帧</s:String>
+    <s:String x:Key="Str.HudDesktopUnavailable">实时监视 · 上屏采集不可用</s:String>
+    <s:String x:Key="Str.ConditionFpsPartialCoverage">至少一个会话在游戏启动前即开始记录，采帧时段不一致，不建议直接对比 FPS</s:String>
+    <s:String x:Key="Str.SessionConditionsTimerTag">已设时长 {0} 秒</s:String>
 </ResourceDictionary>
 

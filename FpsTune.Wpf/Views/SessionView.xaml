@@ -16,7 +16,7 @@
         </Grid.RowDefinitions>
 
         <!-- 页头 -->
-        <Grid Grid.Row="0" Margin="0,0,0,16">
+        <Grid Grid.Row="0" Margin="0,0,0,14">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <Border Grid.ColumnSpan="2" Style="{StaticResource PageHeaderBarStyle}" Margin="0">
@@ -32,121 +32,174 @@
                             Click="StutterHistory_Click"/>
                 </Grid>
             </Border>
-            <Border Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource CardStyle}" Margin="0,18,0,0">
-                    <Expander x:Name="GettingStarted" Header="{DynamicResource Str.SessionGuideTitle}" IsExpanded="True" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="14">
-                        <StackPanel Margin="0,16,0,0">
-                            <TextBlock Text="{DynamicResource Str.SessionGuideSteps}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" LineHeight="23"/>
-                            <TextBlock Text="{DynamicResource Str.SessionChartGuide}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,10,0,0" LineHeight="22"/>
-                        </StackPanel>
-                    </Expander>
-                </Border>
+            <Border Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource CardStyle}" Padding="16,10" Margin="0,12,0,0">
+                <Expander x:Name="GettingStarted" Header="{DynamicResource Str.SessionGuideTitle}" IsExpanded="False" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="13.5">
+                    <StackPanel Margin="0,10,0,4">
+                        <TextBlock Text="{DynamicResource Str.SessionGuideSteps}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" LineHeight="22"/>
+                        <TextBlock Text="{DynamicResource Str.SessionChartGuide}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13" TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="21"/>
+                    </StackPanel>
+                </Expander>
+            </Border>
         </Grid>
 
-        <!-- 采样控制 -->
-        <Border x:Name="SamplingCard" Grid.Row="1" Style="{StaticResource CardStyle}" Margin="0,0,0,20">
+        <!-- 采样控制：顶部一行直达开始/停止；条件模板与自动录制收在折叠区，首屏零繁琐 -->
+        <Border x:Name="SamplingCard" Grid.Row="1" Style="{StaticResource CardStyle}" Padding="20,18" Margin="0,0,0,16">
             <StackPanel>
-                <TextBlock Text="{DynamicResource Str.SamplingControl}" Style="{StaticResource CardTitleStyle}"/>
-                <Grid Margin="0,2,0,0">
+                <DockPanel Margin="0,0,0,12">
+                    <Border DockPanel.Dock="Left" Style="{StaticResource BlueprintIconBadgeStyle}" Margin="0,0,10,0">
+                        <Path Data="{StaticResource ConsolePulseIcon}" Width="14" Height="14" Stretch="Uniform"
+                              Stroke="{DynamicResource ConsoleAccentBrush}" StrokeThickness="1.5"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="{DynamicResource Str.SamplingControl}" Style="{StaticResource CardTitleStyle}" Margin="0" VerticalAlignment="Center"/>
+                </DockPanel>
+                <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <TextBox x:Name="SessionNameBox"
-                             Style="{StaticResource InputTextBoxStyle}"
-                             AutomationProperties.Name="{DynamicResource Str.SessionName}"
-                             VerticalContentAlignment="Center"
-                             MaxLength="60"/>
+                    <Grid>
+                        <TextBox x:Name="SessionNameBox"
+                                 Style="{StaticResource InputTextBoxStyle}"
+                                 Height="38"
+                                 AutomationProperties.Name="{DynamicResource Str.SessionName}"
+                                 VerticalContentAlignment="Center"
+                                 MaxLength="60"/>
+                        <TextBlock Text="{DynamicResource Str.SessionNamePlaceholder}" Foreground="{DynamicResource TextMutedBrush}"
+                                   FontSize="13" Margin="14,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                            <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=SessionNameBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="10,0,0,0">
                         <Button x:Name="StartButton" Content="{DynamicResource Str.StartSession}"
                                 Style="{StaticResource PrimaryButtonStyle}"
-                                MinWidth="110" Margin="0,0,8,0"
+                                Height="38" MinWidth="118" Margin="0,0,8,0"
                                 Click="Start_Click"/>
                         <Button x:Name="StopButton" Content="{DynamicResource Str.StopAndSave}"
                                 Style="{StaticResource SecondaryButtonStyle}"
-                                MinWidth="110" Margin="0,0,8,0" IsEnabled="False"
+                                Height="38" MinWidth="110" Margin="0,0,8,0" IsEnabled="False"
                                 Click="Stop_Click"/>
                         <Button x:Name="CancelButton" Content="{DynamicResource Str.Cancel}"
                                 Style="{StaticResource GhostButtonStyle}"
-                                MinWidth="64" IsEnabled="False"
+                                Height="38" MinWidth="64" IsEnabled="False"
                                 Click="Cancel_Click"/>
                     </StackPanel>
                 </Grid>
-                <StackPanel x:Name="ConditionsPanel" Margin="0,18,0,0">
-                    <TextBlock Text="{DynamicResource Str.ConditionTitle}" Style="{StaticResource SectionLabelStyle}"/>
-                    <TextBlock x:Name="ConditionGameText" Style="{StaticResource MutedTextStyle}" Margin="0,5,0,6"/>
-                    <UniformGrid Columns="3">
-                        <StackPanel Margin="0,0,12,0">
-                            <TextBlock Text="{DynamicResource Str.ConditionResolution}" Style="{StaticResource MutedTextStyle}"/>
-                            <Grid Margin="0,5,0,0">
-                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                                <TextBox x:Name="ResolutionWidthBox" MaxLength="5" Style="{StaticResource InputTextBoxStyle}"
-                                         AutomationProperties.Name="{DynamicResource Str.ConditionResolutionWidth}"/>
-                                <TextBlock Grid.Column="1" Text="×" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                <TextBox x:Name="ResolutionHeightBox" Grid.Column="2" MaxLength="5" Style="{StaticResource InputTextBoxStyle}"
-                                         AutomationProperties.Name="{DynamicResource Str.ConditionResolutionHeight}"/>
-                            </Grid>
-                        </StackPanel>
-                        <StackPanel Margin="0,0,12,0">
-                            <TextBlock Text="{DynamicResource Str.ConditionQuality}" Style="{StaticResource MutedTextStyle}"/>
-                            <TextBox x:Name="QualityBox" MaxLength="120" Margin="0,5,0,0" Style="{StaticResource InputTextBoxStyle}"
-                                     AutomationProperties.Name="{DynamicResource Str.ConditionQuality}"/>
-                        </StackPanel>
-                        <StackPanel>
-                            <TextBlock Text="{DynamicResource Str.ConditionScene}" Style="{StaticResource MutedTextStyle}"/>
-                            <TextBox x:Name="SceneBox" MaxLength="160" Margin="0,5,0,0" Style="{StaticResource InputTextBoxStyle}"
-                                     AutomationProperties.Name="{DynamicResource Str.ConditionScene}"/>
-                        </StackPanel>
-                    </UniformGrid>
-                    <WrapPanel Margin="0,10,0,0">
-                        <TextBlock Text="{DynamicResource Str.ConditionTarget}" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                        <TextBox x:Name="TargetSecondsBox" Text="60" Width="80" MaxLength="5" Style="{StaticResource InputTextBoxStyle}"
-                                 AutomationProperties.Name="{DynamicResource Str.ConditionTarget}"/>
-                        <Button x:Name="ReuseConditionsButton" Content="{DynamicResource Str.ConditionReuse}" Style="{StaticResource SecondaryButtonStyle}" Margin="12,0,0,0" Click="ReuseConditions_Click"/>
-                    </WrapPanel>
-                    <TextBlock Text="{DynamicResource Str.ConditionInputHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" FontSize="13" Margin="0,8,0,0"/>
-                    <WrapPanel Margin="0,16,0,0">
-                        <Button x:Name="SaveTemplateButton" Content="{DynamicResource Str.SessionTemplateSave}" Style="{StaticResource SecondaryButtonStyle}" Click="SaveTemplate_Click" Margin="0,0,8,6" controls:UiMotion.Character="Spring"/>
-                        <Button x:Name="LoadTemplateButton" Content="{DynamicResource Str.SessionTemplateLoad}" Style="{StaticResource SecondaryButtonStyle}" Click="LoadTemplate_Click" Margin="0,0,8,6"/>
-                        <Button x:Name="DeleteTemplateButton" Content="{DynamicResource Str.SessionTemplateDelete}" Style="{StaticResource GhostButtonStyle}" Click="DeleteTemplate_Click" Margin="0,0,0,6"/>
-                    </WrapPanel>
-                    <TextBlock Text="{DynamicResource Str.SessionTemplateHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" FontSize="13"/>
-                    <TextBlock x:Name="TemplateStatus" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
-                </StackPanel>
                 <TextBlock x:Name="RunStateText"
                            Text="{DynamicResource Str.SessionReady}"
                            Style="{StaticResource MutedTextStyle}" FontSize="13" TextWrapping="Wrap"
                            Margin="0,10,0,0"/>
-                <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Margin="0,16,0,0" Padding="0,14,0,0"><StackPanel>
-                    <Expander x:Name="AutoRecordOptions" Header="{DynamicResource Str.AutoRecordTitle}" Margin="0,18,0,0"><StackPanel Margin="0,10,0,0">
-                        <TextBlock Text="{DynamicResource Str.AutoRecordHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap"/>
-                        <CheckBox x:Name="AutoRecordEnabled" Content="{DynamicResource Str.AutoRecordEnable}" Margin="0,12,0,8"/>
-                        <ItemsControl x:Name="AutoRecordGames"><ItemsControl.ItemTemplate><DataTemplate>
-                            <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" Margin="0,6"><StackPanel>
-                                <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="14"/>
-                                <controls:FileNameLabel Text="{Binding Path}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13" MaxWidth="680" HorizontalAlignment="Left"/>
-                            </StackPanel></CheckBox>
-                        </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
-                        <TextBlock x:Name="AutoRecordEmpty" Text="{DynamicResource Str.AutoRecordEmpty}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap"/>
-                        <WrapPanel Margin="0,16,0,0">
-                            <Button x:Name="AutoRecordSave" Content="{DynamicResource Str.Save}" Style="{StaticResource SecondaryButtonStyle}" Click="AutoRecordSave_Click" Margin="0,0,8,0"/>
-                            <Button Content="{DynamicResource Str.AutoRecordRefresh}" Style="{StaticResource GhostButtonStyle}" Click="AutoGamesRefresh_Click"/>
-                        </WrapPanel>
-                    </StackPanel></Expander>
-                    <TextBlock x:Name="AutoRecordStatus" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,0" AutomationProperties.LiveSetting="Polite"/>
-                </StackPanel></Border>
+                <Border BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,1,0,0" Margin="0,14,0,0" Padding="0,10,0,0">
+                    <StackPanel>
+                        <ToggleButton x:Name="ConditionsExpander" AutomationProperties.Name="{DynamicResource Str.SessionAdvancedConditions}" HorizontalContentAlignment="Left" Cursor="Hand" MinHeight="32" Background="Transparent" BorderThickness="0">
+                            <ToggleButton.Template>
+                                <ControlTemplate TargetType="ToggleButton">
+                                    <Border x:Name="Bd" Background="Transparent" CornerRadius="{DynamicResource RadiusControl}" Padding="4,6">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Path x:Name="Chevron" Data="M 0 0 L 4 4 L 0 8" Stroke="{DynamicResource ConsoleLabelBrush}" StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Width="6" Height="9" VerticalAlignment="Center" Margin="2,0,10,0" RenderTransformOrigin="0.5,0.5"/>
+                                            <TextBlock Text="{DynamicResource Str.SessionAdvancedConditions}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="13.5" FontWeight="Medium" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{TemplateBinding Tag}" Foreground="{DynamicResource ConsoleAccentBrush}" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" Margin="10,0,0,0"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsChecked" Value="True">
+                                            <Setter TargetName="Chevron" Property="RenderTransform"><Setter.Value><RotateTransform Angle="90"/></Setter.Value></Setter>
+                                        </Trigger>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="{DynamicResource ConsoleHoverBrush}"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </ToggleButton.Template>
+                        </ToggleButton>
+                        <StackPanel x:Name="ConditionsPanel" Margin="20,10,0,4" Visibility="{Binding IsChecked, ElementName=ConditionsExpander, Converter={StaticResource BoolToVis}}">
+                            <TextBlock Text="{DynamicResource Str.ConditionTitle}" Style="{StaticResource SectionLabelStyle}"/>
+                            <TextBlock x:Name="ConditionGameText" Style="{StaticResource MutedTextStyle}" Margin="0,5,0,6"/>
+                            <UniformGrid Columns="3">
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="{DynamicResource Str.ConditionResolution}" Style="{StaticResource MutedTextStyle}"/>
+                                    <Grid Margin="0,5,0,0">
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                        <TextBox x:Name="ResolutionWidthBox" MaxLength="5" Style="{StaticResource InputTextBoxStyle}"
+                                                 AutomationProperties.Name="{DynamicResource Str.ConditionResolutionWidth}"/>
+                                        <TextBlock Grid.Column="1" Text="×" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        <TextBox x:Name="ResolutionHeightBox" Grid.Column="2" MaxLength="5" Style="{StaticResource InputTextBoxStyle}"
+                                                 AutomationProperties.Name="{DynamicResource Str.ConditionResolutionHeight}"/>
+                                    </Grid>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,12,0">
+                                    <TextBlock Text="{DynamicResource Str.ConditionQuality}" Style="{StaticResource MutedTextStyle}"/>
+                                    <TextBox x:Name="QualityBox" MaxLength="120" Margin="0,5,0,0" Style="{StaticResource InputTextBoxStyle}"
+                                             AutomationProperties.Name="{DynamicResource Str.ConditionQuality}"/>
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock Text="{DynamicResource Str.ConditionScene}" Style="{StaticResource MutedTextStyle}"/>
+                                    <TextBox x:Name="SceneBox" MaxLength="160" Margin="0,5,0,0" Style="{StaticResource InputTextBoxStyle}"
+                                             AutomationProperties.Name="{DynamicResource Str.ConditionScene}"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <WrapPanel Margin="0,10,0,0">
+                                <TextBlock Text="{DynamicResource Str.ConditionTarget}" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <TextBox x:Name="TargetSecondsBox" Text="" Width="80" MaxLength="5" Style="{StaticResource InputTextBoxStyle}"
+                                         TextChanged="TargetSecondsBox_TextChanged"
+                                         AutomationProperties.Name="{DynamicResource Str.ConditionTarget}"/>
+                                <Button x:Name="ReuseConditionsButton" Content="{DynamicResource Str.ConditionReuse}" Style="{StaticResource SecondaryButtonStyle}" Margin="12,0,0,0" Click="ReuseConditions_Click"/>
+                            </WrapPanel>
+                            <TextBlock Text="{DynamicResource Str.ConditionInputHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" FontSize="13" Margin="0,8,0,0"/>
+                            <WrapPanel Margin="0,14,0,0">
+                                <Button x:Name="SaveTemplateButton" Content="{DynamicResource Str.SessionTemplateSave}" Style="{StaticResource SecondaryButtonStyle}" Click="SaveTemplate_Click" Margin="0,0,8,6" controls:UiMotion.Character="Spring"/>
+                                <Button x:Name="LoadTemplateButton" Content="{DynamicResource Str.SessionTemplateLoad}" Style="{StaticResource SecondaryButtonStyle}" Click="LoadTemplate_Click" Margin="0,0,8,6"/>
+                                <Button x:Name="DeleteTemplateButton" Content="{DynamicResource Str.SessionTemplateDelete}" Style="{StaticResource GhostButtonStyle}" Click="DeleteTemplate_Click" Margin="0,0,0,6"/>
+                            </WrapPanel>
+                            <TextBlock Text="{DynamicResource Str.SessionTemplateHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" FontSize="13"/>
+                            <TextBlock x:Name="TemplateStatus" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" FontSize="13" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <Border BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,1,0,0" Margin="0,10,0,0" Padding="0,10,0,0">
+                    <StackPanel>
+                        <Expander x:Name="AutoRecordOptions" Header="{DynamicResource Str.AutoRecordTitle}">
+                            <StackPanel Margin="0,10,0,0">
+                                <TextBlock Text="{DynamicResource Str.AutoRecordHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap"/>
+                                <CheckBox x:Name="AutoRecordEnabled" Content="{DynamicResource Str.AutoRecordEnable}" Margin="0,12,0,8"/>
+                                <ItemsControl x:Name="AutoRecordGames"><ItemsControl.ItemTemplate><DataTemplate>
+                                    <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}" Margin="0,6"><StackPanel>
+                                        <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="14"/>
+                                        <controls:FileNameLabel Text="{Binding Path}" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13" MaxWidth="680" HorizontalAlignment="Left"/>
+                                    </StackPanel></CheckBox>
+                                </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+                                <TextBlock x:Name="AutoRecordEmpty" Text="{DynamicResource Str.AutoRecordEmpty}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap"/>
+                                <WrapPanel Margin="0,14,0,0">
+                                    <Button x:Name="AutoRecordSave" Content="{DynamicResource Str.Save}" Style="{StaticResource SecondaryButtonStyle}" Click="AutoRecordSave_Click" Margin="0,0,8,0"/>
+                                    <Button Content="{DynamicResource Str.AutoRecordRefresh}" Style="{StaticResource GhostButtonStyle}" Click="AutoGamesRefresh_Click"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Expander>
+                        <TextBlock x:Name="AutoRecordStatus" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                </Border>
             </StackPanel>
         </Border>
 
-        <!-- 实时指标：发丝分隔通栏 -->
-        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0" Margin="0,0,0,20">
+        <!-- 实时指标：5 列蓝图遥测通栏（实时帧率 + CPU / 内存 / GPU / 显存） -->
+        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0" Margin="0,0,0,16">
             <Grid>
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="1.1*"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
-                <Border Grid.Column="0" Padding="14,12" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
+                <Border Grid.Column="0" Padding="16,14" Background="{DynamicResource ConsoleSelectedBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,1,0" CornerRadius="9,0,0,9">
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="FPS" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource ConsoleAccentBrush}"/>
+                        <TextBlock x:Name="LiveFpsNowText" Text="—" Style="{StaticResource StatValueStyle}" FontSize="30" Foreground="{DynamicResource ConsoleAccentBrush}" Margin="0,4,0,2"/>
+                        <TextBlock x:Name="LiveFpsSubText" Text="" Style="{StaticResource MutedTextStyle}" FontSize="13" TextWrapping="Wrap" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                    </StackPanel>
+                </Border>
+                <Border Grid.Column="1" Padding="14,12" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,1,0">
                     <StackPanel>
                         <Grid>
                             <TextBlock Text="CPU" Style="{StaticResource SectionLabelStyle}"/>
@@ -156,7 +209,7 @@
                         <Canvas x:Name="CpuChart" Height="60" Margin="0,8,0,0"/>
                     </StackPanel>
                 </Border>
-                <Border Grid.Column="1" Padding="14,12" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
+                <Border Grid.Column="2" Padding="14,12" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,1,0">
                     <StackPanel>
                         <Grid>
                             <TextBlock Text="{DynamicResource Str.Memory}" Style="{StaticResource SectionLabelStyle}"/>
@@ -166,7 +219,7 @@
                         <Canvas x:Name="MemChart" Height="60" Margin="0,8,0,0"/>
                     </StackPanel>
                 </Border>
-                <Border Grid.Column="2" Padding="14,12" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,1,0">
+                <Border Grid.Column="3" Padding="14,12" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,1,0">
                     <StackPanel>
                         <Grid>
                             <TextBlock Text="GPU" Style="{StaticResource SectionLabelStyle}"/>
@@ -176,7 +229,7 @@
                         <Canvas x:Name="GpuChart" Height="60" Margin="0,8,0,0"/>
                     </StackPanel>
                 </Border>
-                <Border Grid.Column="3" Padding="14,12" ToolTipService.ShowOnDisabled="True">
+                <Border Grid.Column="4" Padding="14,12" ToolTipService.ShowOnDisabled="True">
                     <StackPanel>
                         <Grid>
                             <TextBlock Text="{DynamicResource Str.VramDedicatedShort}" Style="{StaticResource SectionLabelStyle}"/>
@@ -184,7 +237,7 @@
                                        FontSize="20" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                         </Grid>
                         <Canvas x:Name="VramChart" Height="60" Margin="0,8,0,0"/>
-                        <TextBlock x:Name="VramTotalText" Text="" Style="{StaticResource MutedTextStyle}" FontSize="13"/>
+                        <TextBlock x:Name="VramTotalText" Text="" Style="{StaticResource MutedTextStyle}" FontSize="13" TextWrapping="Wrap" Margin="0,4,0,0" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                     </StackPanel>
                 </Border>
             </Grid>

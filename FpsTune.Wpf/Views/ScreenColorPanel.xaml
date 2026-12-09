@@ -22,12 +22,12 @@
        窄窗口（< 980）收起预设列，改成一列滚动，避免把实拍图压扁。 -->
   <Grid x:Name="WorkspaceGrid" MaxWidth="2400" HorizontalAlignment="Stretch" SizeChanged="Workspace_SizeChanged">
    <Grid.ColumnDefinitions>
-    <ColumnDefinition x:Name="PresetColumn" Width="380"/>
+    <ColumnDefinition x:Name="PresetColumn" Width="340"/>
     <ColumnDefinition x:Name="PreviewColumn" Width="*"/>
    </Grid.ColumnDefinitions>
 
    <!-- 左：预设滤镜（分类 / 搜索 / 收藏 + 自定义滤镜入口） -->
-   <Border x:Name="PresetPane" Grid.Column="0" Style="{StaticResource CardStyle}" Padding="18,16" Margin="0,0,16,0" VerticalAlignment="Top">
+   <Border x:Name="PresetPane" Grid.Column="0" Style="{StaticResource CardStyle}" Padding="16,14" Margin="0,0,14,0" VerticalAlignment="Top">
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
      <ContentControl x:Name="FilterHost"/>
     </ScrollViewer>
@@ -131,11 +131,11 @@
      </StackPanel>
     </ScrollViewer>
 
-    <!-- 底部常驻应用栏（参考实现：先调参数，再决定怎么应用） -->
-    <Border x:Name="ActionBar" Grid.Row="1" Background="{DynamicResource SurfaceBrush}" CornerRadius="{DynamicResource RadiusControl}" Padding="14,12" Margin="0,12,0,0">
+    <!-- 底部常驻应用栏（蓝图精致浮栏：清晰操作区 + 方案管理） -->
+    <Border x:Name="ActionBar" Grid.Row="1" Background="{DynamicResource ConsolePanelBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusCard}" Padding="16,12" Margin="0,12,0,0">
      <StackPanel Grid.IsSharedSizeScope="True">
       <DockPanel>
-       <TextBlock DockPanel.Dock="Left" Text="{DynamicResource Str.ColorApplyBarTitle}" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/>
+       <TextBlock DockPanel.Dock="Left" Text="{DynamicResource Str.ColorApplyBarTitle}" Style="{StaticResource SectionLabelStyle}" FontWeight="Medium" VerticalAlignment="Center"/>
        <WrapPanel HorizontalAlignment="Right">
         <Button x:Name="ColorApplyButton" Content="{DynamicResource Str.FilterApplyAll}" Style="{StaticResource PrimaryButtonStyle}" Click="Apply_Click" Margin="0,0,8,0"/>
         <Button x:Name="ColorRestoreButton" Content="{DynamicResource Str.FilterRestoreAll}" Style="{StaticResource SecondaryButtonStyle}" Click="Restore_Click" Margin="0,0,8,0"/>
@@ -143,29 +143,29 @@
        </WrapPanel>
       </DockPanel>
       <!-- 应用到：桌面 / 全部游戏（全自动模板）/ 进游戏时·xxx.exe -->
-      <Grid Margin="0,12,0,0">
+      <Grid Margin="0,10,0,0">
        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" SharedSizeGroup="applyBarLabel"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
        <TextBlock Text="{DynamicResource Str.ColorApplyTarget}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-       <ComboBox x:Name="ApplyTargetCombo" Grid.Column="1" MinWidth="240" MaxWidth="340"
+       <ComboBox x:Name="ApplyTargetCombo" Grid.Column="1" MinWidth="230" MaxWidth="320"
                  Style="{StaticResource SelectComboBoxStyle}" SelectionChanged="ApplyTarget_Changed" DropDownOpened="ApplyTarget_DropDownOpened"
                  AutomationProperties.Name="{DynamicResource Str.ColorApplyTarget}"/>
-       <Button x:Name="SaveSchemeButton" Grid.Column="2" Content="{DynamicResource Str.FilterSchemeSave}" Style="{StaticResource GhostButtonStyle}"
-               Margin="12,0,0,0" Click="SaveScheme_Click"/>
+       <Button x:Name="SaveSchemeButton" Grid.Column="2" Content="{DynamicResource Str.FilterSchemeSave}" Style="{StaticResource SecondaryButtonStyle}"
+               Height="32" Margin="10,0,0,0" Click="SaveScheme_Click"/>
       </Grid>
       <!-- 存下来的滤镜方案：载入回来继续调，或直接删掉；可整体导出/导入备份 -->
       <Grid Margin="0,8,0,0">
        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" SharedSizeGroup="applyBarLabel"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
        <TextBlock Text="{DynamicResource Str.FilterSchemeTitle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
-       <ComboBox x:Name="SchemeCombo" Grid.Column="1" MinWidth="240" MaxWidth="340"
+       <ComboBox x:Name="SchemeCombo" Grid.Column="1" MinWidth="230" MaxWidth="320"
                  Style="{StaticResource SelectComboBoxStyle}" AutomationProperties.Name="{DynamicResource Str.FilterSchemeTitle}"/>
-       <Button x:Name="LoadSchemeButton" Grid.Column="2" Content="{DynamicResource Str.FilterSchemeLoad}" Style="{StaticResource GhostButtonStyle}"
-               Margin="12,0,0,0" Click="LoadScheme_Click"/>
+       <Button x:Name="LoadSchemeButton" Grid.Column="2" Content="{DynamicResource Str.FilterSchemeLoad}" Style="{StaticResource SecondaryButtonStyle}"
+               Height="32" Margin="10,0,0,0" Click="LoadScheme_Click"/>
        <Button x:Name="DeleteSchemeButton" Grid.Column="3" Content="{DynamicResource Str.FilterSchemeDelete}" Style="{StaticResource GhostButtonStyle}"
-               Margin="8,0,0,0" Click="DeleteScheme_Click"/>
+               Margin="6,0,0,0" Click="DeleteScheme_Click"/>
        <Button x:Name="ExportSchemesButton" Grid.Column="4" Content="{DynamicResource Str.FilterSchemeExport}" Style="{StaticResource GhostButtonStyle}"
-               Margin="8,0,0,0" Click="ExportSchemes_Click"/>
+               Margin="4,0,0,0" Click="ExportSchemes_Click"/>
        <Button x:Name="ImportSchemesButton" Grid.Column="5" Content="{DynamicResource Str.FilterSchemeImport}" Style="{StaticResource GhostButtonStyle}"
-               Margin="8,0,0,0" Click="ImportSchemes_Click"/>
+               Margin="4,0,0,0" Click="ImportSchemes_Click" HorizontalAlignment="Left"/>
       </Grid>
       <TextBlock x:Name="ColorStatus" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,0"/>
      </StackPanel>

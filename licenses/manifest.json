@@ -149,6 +149,20 @@
           "Sha256": "6c6ad02d2b3c2e299782c245893524d0333b76112a29a2959bcdc1385a0f613b"
         }
       ]
+    },
+    {
+      "Name": "Lucide Icons",
+      "Version": "0.511.0",
+      "License": "ISC",
+      "Directory": "lucide",
+      "Source": "https://github.com/lucide-icons/lucide",
+      "Scope": "Standard 24x24 UI vector icon geometries embedded in FpsTune.Wpf/Resources/ConsoleStyles.xaml",
+      "Files": [
+        {
+          "Path": "licenses/lucide/LICENSE.txt",
+          "Sha256": "c059ec5ba27c5876963f0678f63d2182a6fb6ce97d45ed8b6472ec0c2ec189bf"
+        }
+      ]
     }
   ],
   "RuntimeVersion": "10.0.12",

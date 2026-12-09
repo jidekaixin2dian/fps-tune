@@ -5,16 +5,18 @@
     AllowsTransparency="True" Background="Transparent" ShowActivated="False" ShowInTaskbar="False" Topmost="True"
     Style="{StaticResource WindowTypographyStyle}" TextOptions.TextRenderingMode="Grayscale" WindowStartupLocation="Manual">
     <Grid x:Name="HudRoot">
-        <Border x:Name="HudBackdrop" Background="{DynamicResource NotificationBackgroundBrush}" BorderBrush="{DynamicResource WindowBorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusCard}" IsHitTestVisible="False"/>
+        <Border x:Name="HudBackdrop" Background="{DynamicResource ConsolePanelBrush}" BorderBrush="{DynamicResource ConsoleRuleBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusCard}" IsHitTestVisible="False">
+            <Border Height="2" VerticalAlignment="Top" Margin="12,0,12,0" CornerRadius="1" Background="{DynamicResource ConsoleAccentBrush}" Opacity="0.85" IsHitTestVisible="False"/>
+        </Border>
         <StackPanel x:Name="HudBody" Margin="8">
-            <Border x:Name="InteractionBar" Background="{DynamicResource NotificationBackgroundBrush}" CornerRadius="{DynamicResource RadiusControl}" Padding="4,0">
+            <Border x:Name="InteractionBar" Background="{DynamicResource ConsoleStripBrush}" CornerRadius="{DynamicResource RadiusControl}" Padding="6,1">
             <Grid x:Name="DragArea" Background="Transparent" MouseLeftButtonDown="DragArea_MouseLeftButtonDown"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <TextBlock x:Name="HudCaption" Text="{DynamicResource Str.AppNameShort}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="14" FontWeight="{DynamicResource SmallEmphasisWeight}" VerticalAlignment="Center" Cursor="SizeAll"/>
                 <StackPanel x:Name="HudActions" Grid.Column="1" Orientation="Horizontal">
                     <CheckBox x:Name="Pin" Content="{DynamicResource Str.HudPin}" IsChecked="True" Checked="Pin_Changed" Unchecked="Pin_Changed" Margin="0,0,8,0"/>
                     <Button x:Name="EvidenceButton" Content="{DynamicResource Str.HudEvidence}" Style="{StaticResource GhostButtonStyle}" Padding="8,0" Height="26" MinHeight="26" Click="Evidence_Click" Focusable="False" Visibility="Collapsed"/>
                     <Button x:Name="ThroughButton" Content="{DynamicResource Str.HudThrough}" Style="{StaticResource GhostButtonStyle}" Padding="8,0" Height="26" MinHeight="26" Click="Through_Click" Focusable="False"/>
-                    <Button x:Name="CloseHudButton" Content="{DynamicResource Str.Close}" Style="{StaticResource GhostButtonStyle}" Background="{DynamicResource NotificationBackgroundBrush}" Padding="8,0" Height="26" MinHeight="26" Click="Close_Click" Focusable="False"/>
+                    <Button x:Name="CloseHudButton" Content="{DynamicResource Str.Close}" Style="{StaticResource GhostButtonStyle}" Padding="8,0" Height="26" MinHeight="26" Click="Close_Click" Focusable="False"/>
                 </StackPanel>
                 <TextBlock x:Name="LockedHint" Grid.Column="1" Text="{DynamicResource Str.HudLockedShort}" Visibility="Collapsed" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13" VerticalAlignment="Center"/>
             </Grid>

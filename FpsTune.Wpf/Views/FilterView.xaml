@@ -14,20 +14,30 @@
                     <TextBlock Text="{DynamicResource Str.NavFilters}" Style="{StaticResource PageTitleStyle}"/>
                     <TextBlock Text="{DynamicResource Str.FilterPageIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,5,0,0"/>
                 </StackPanel>
-                <WrapPanel Grid.Column="1" VerticalAlignment="Center" Margin="20,0,0,0">
-                    <RadioButton x:Name="ModeScreen" GroupName="filterWorkspaceMode" Style="{StaticResource ChoiceTabStyle}"
-                                 Content="{DynamicResource Str.FilterModeScreen}" IsChecked="True" Checked="Mode_Changed" Margin="0,0,8,0"/>
-                    <RadioButton x:Name="ModePerApp" GroupName="filterWorkspaceMode" Style="{StaticResource ChoiceTabStyle}"
-                                 Content="{DynamicResource Str.FilterModePerApp}" Checked="Mode_Changed"/>
-                </WrapPanel>
+                <Border Grid.Column="1" Style="{StaticResource BlueprintSegmentedRailStyle}" VerticalAlignment="Center" Margin="20,0,0,0">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="ModeScreen" GroupName="filterWorkspaceMode" Style="{StaticResource BlueprintSegmentRadioStyle}"
+                                     Content="{DynamicResource Str.FilterModeScreen}" IsChecked="True" Checked="Mode_Changed"/>
+                        <RadioButton x:Name="ModePerApp" GroupName="filterWorkspaceMode" Style="{StaticResource BlueprintSegmentRadioStyle}"
+                                     Content="{DynamicResource Str.FilterModePerApp}" Checked="Mode_Changed" Margin="0"/>
+                    </StackPanel>
+                </Border>
             </Grid>
         </Border>
 
         <!-- 目标显示器与当前游戏是整页上下文；切换应用范围不丢失它。 -->
-        <Border x:Name="CardDisplayTarget" Grid.Row="1" Style="{StaticResource CardStyle}" Padding="24,20" Margin="0,0,0,20">
+        <Border x:Name="CardDisplayTarget" Grid.Row="1" Style="{StaticResource CardStyle}" Padding="16,12" Margin="0,0,0,14">
             <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="360"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                <TextBlock Text="{DynamicResource Str.DisplayTarget}" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="340"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
+                    <Border Style="{StaticResource BlueprintIconBadgeStyle}" Width="24" Height="24" CornerRadius="6" Margin="0,0,8,0">
+                        <Path Data="{StaticResource ConsoleMonitorIcon}" Width="12" Height="12" Stretch="Uniform"
+                              Stroke="{DynamicResource ConsoleAccentBrush}" StrokeThickness="1.5"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                              HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Border>
+                    <TextBlock Text="{DynamicResource Str.DisplayTarget}" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="Medium" VerticalAlignment="Center"/>
+                </StackPanel>
                 <ComboBox x:Name="DisplayTargetCombo" Grid.Column="1" DisplayMemberPath="Label" Style="{StaticResource SelectComboBoxStyle}"
                           AutomationProperties.Name="{DynamicResource Str.DisplayTarget}" SelectionChanged="DisplayTarget_Changed"/>
                 <Button x:Name="DisplayRefreshButton" Grid.Column="2" Content="{DynamicResource Str.DisplayRefresh}" Margin="10,0,0,0"

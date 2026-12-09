@@ -447,8 +447,11 @@ public static class CaptureOrchestrator
 
     private sealed record GpuCapture(IReadOnlyList<TimedGpuReading> Readings, bool MatchesTarget);
 
+    internal static double? GpuDurationSecondsOverride { get; set; }
+
     private static async Task<GpuCapture> CollectGpuAsync(int seconds, int? targetPid, Task? traceFinished, CancellationToken ct)
     {
+        var windowSeconds = GpuDurationSecondsOverride ?? seconds;
         var readings = new List<TimedGpuReading>();
         var sw = Stopwatch.StartNew();
         var adapter = targetPid is { } pid && GpuReadOverride is null ? GpuTelemetryService.FindGraphicsAdapter(pid) : null;
@@ -459,7 +462,7 @@ public static class CaptureOrchestrator
             var snapshot = GpuReadOverride?.Invoke() ?? GpuTelemetryService.Read(allowCache: false, adapter: adapter);
             if (snapshot.Reading is { } reading)
                 readings.Add(new(ProbeTime.ReadCompleted(snapshot.At, startedAtMs), reading));
-            var remaining = seconds - sw.Elapsed.TotalSeconds;
+            var remaining = windowSeconds - sw.Elapsed.TotalSeconds;
             if (traceFinished is null)
             {
                 if (remaining <= 0) break;
@@ -470,7 +473,7 @@ public static class CaptureOrchestrator
                 if (traceFinished.IsCompleted) break;
                 await Task.WhenAny(Task.Delay(TimeSpan.FromSeconds(2), ct), traceFinished).ConfigureAwait(false);
             }
-        } while (!(traceFinished?.IsCompleted ?? sw.Elapsed.TotalSeconds >= seconds));
+        } while (!(traceFinished?.IsCompleted ?? sw.Elapsed.TotalSeconds >= windowSeconds));
         ct.ThrowIfCancellationRequested();
         var matches = adapter is not null && targetPid is { } verifiedPid &&
             adapter.Equals(GpuTelemetryService.FindGraphicsAdapter(verifiedPid), StringComparison.Ordinal);
@@ -512,31 +515,44 @@ public static class CaptureOrchestrator
             _loop = Task.Run(async () =>
             {
                 var memory = includeDetails ? new MemoryCleanupService() : null;
-                using var pages = includeDetails ? OpenPageCounter() : null;
-                var sampleClock = Stopwatch.StartNew();
-                TimeSpan? lastProcessTime = null;
-                var lastTick = TimeSpan.Zero;
-                for (var i = 0; i < MaxSamples && !_cts.IsCancellationRequested; i++)
+                PerformanceCounter? pages = null;
+                try
                 {
-                    try
+                    var sampleClock = Stopwatch.StartNew();
+                    TimeSpan? lastProcessTime = null;
+                    var lastTick = TimeSpan.Zero;
+                    for (var i = 0; i < MaxSamples && !_cts.IsCancellationRequested; i++)
                     {
-                        var startedAtMs = QpcMilliseconds;
-                        var sample = sampler.SampleOnce();
-                        var readAt = DateTimeOffset.UtcNow;
-                        var available = ReadAvailable(memory);
-                        var rate = ReadPages(pages, i);
-                        var tick = sampleClock.Elapsed;
-                        var processTime = includeDetails ? ReadProcessCpu(target) : null;
-                        var otherCpu = EstimateOtherCpu(sample.CpuPercent, lastProcessTime, processTime,
-                            tick - lastTick, Environment.ProcessorCount);
-                        _readings.Enqueue((ProbeTime.ReadCompleted(readAt, startedAtMs), new(0, sample.CpuPercent, sample.MemoryPercent, sample.GpuPercent,
-                            sample.VramUsedBytes, sample.VramTotalBytes, available, rate, otherCpu)));
-                        lastProcessTime = processTime;
-                        lastTick = tick;
+                        try
+                        {
+                            var startedAtMs = QpcMilliseconds;
+                            var sample = sampler.SampleOnce();
+                            var readAt = DateTimeOffset.UtcNow;
+                            var available = ReadAvailable(memory);
+                            var rate = i > 0 ? ReadPages(pages, i) : null;
+                            var tick = sampleClock.Elapsed;
+                            var processTime = includeDetails ? ReadProcessCpu(target) : null;
+                            var otherCpu = EstimateOtherCpu(sample.CpuPercent, lastProcessTime, processTime,
+                                tick - lastTick, Environment.ProcessorCount);
+                            _readings.Enqueue((ProbeTime.ReadCompleted(readAt, startedAtMs), new(0, sample.CpuPercent, sample.MemoryPercent, sample.GpuPercent,
+                                sample.VramUsedBytes, sample.VramTotalBytes, available, rate, otherCpu)));
+                            lastProcessTime = processTime;
+                            lastTick = tick;
+                            // Prime PerformanceCounter after enqueueing sample 0 (which always has rate=null) so cold-start perf counter init never delays t=0.
+                            if (i == 0 && includeDetails && !_cts.IsCancellationRequested)
+                            {
+                                pages = OpenPageCounter();
+                                _ = ReadPages(pages, 0);
+                            }
+                        }
+                        catch { /* The optional context can be unavailable independently of the frame trace. */ }
+                        try { await Task.Delay(TimeSpan.FromSeconds(2), _cts.Token).ConfigureAwait(false); }
+                        catch (OperationCanceledException) { break; }
                     }
-                    catch { /* The optional context can be unavailable independently of the frame trace. */ }
-                    try { await Task.Delay(TimeSpan.FromSeconds(2), _cts.Token).ConfigureAwait(false); }
-                    catch (OperationCanceledException) { break; }
+                }
+                finally
+                {
+                    pages?.Dispose();
                 }
             }, CancellationToken.None);
         }

@@ -41,7 +41,7 @@ public partial class StutterHistoryWindow : Window
             if (!IsVisible) return;
             var selected = (HistoryList.SelectedItem as HistoryRow)?.Snapshot.At;
             var rows = history.Records.Select(snapshot => new HistoryRow(snapshot,
-                string.IsNullOrWhiteSpace(snapshot.GameName) ? Str.T("Str.StutterUnknownGame") : snapshot.GameName,
+                FormatTargetLabel(snapshot),
                 snapshot.At.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss"))).ToArray();
             HistoryList.ItemsSource = rows;
             HistoryList.SelectedItem = rows.FirstOrDefault(row => row.Snapshot.At == selected) ?? rows.FirstOrDefault();
@@ -78,6 +78,16 @@ public partial class StutterHistoryWindow : Window
         var background = record.BackgroundTop.Where(item => !string.IsNullOrWhiteSpace(item)).Take(3).ToArray();
         BackgroundText.Text = background.Length == 0 ? Str.T("Str.StutterNoBackground") : string.Join("\n", background);
         Details.Visibility = Visibility.Visible;
+    }
+
+    private static string FormatTargetLabel(StutterEvidenceSnapshot snapshot)
+    {
+        if (snapshot.Source == "desktop-present")
+            return string.IsNullOrWhiteSpace(snapshot.GameName) ? Str.T("Str.HudDesktopSourceName") : snapshot.GameName;
+        var baseName = string.IsNullOrWhiteSpace(snapshot.GameName) ? Str.T("Str.StutterUnknownGame") : snapshot.GameName;
+        return snapshot.Source == "live-render"
+            ? Str.T("Str.StutterSourceLiveRender", baseName)
+            : baseName;
     }
 
     private static string Format(double? value, string unit, string format = "0")

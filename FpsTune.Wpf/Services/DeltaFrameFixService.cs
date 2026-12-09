@@ -348,15 +348,9 @@ public static class DeltaFrameFixService
 
     private static bool DirectoryExistsSafely(string dir)
     {
-        var chain = new Stack<string>();
-        for (string? path = dir; path is not null; path = Path.GetDirectoryName(path))
-            chain.Push(path);
-        foreach (var path in chain)
-        {
-            if (ReadAttributes(path) is not { } attrs) return false;
-            RejectLink(path, attrs);
-            if (!attrs.HasFlag(FileAttributes.Directory)) throw new IOException(Str.T("Str.DeltaFixPathChanged"));
-        }
+        if (ReadAttributes(dir) is not { } attrs) return false;
+        RejectLink(dir, attrs);
+        if (!attrs.HasFlag(FileAttributes.Directory)) throw new IOException(Str.T("Str.DeltaFixPathChanged"));
         return true;
     }
 

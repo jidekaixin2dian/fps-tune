@@ -27,11 +27,11 @@
                 <Border Width="36" Height="36" CornerRadius="{DynamicResource RadiusControl}"
                         Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBrush}"
                         BorderThickness="1" VerticalAlignment="Center">
-                    <!-- 电源细项图标：矢量闪电，不用字符/emoji -->
-                    <Viewbox Width="21" Height="21">
+                    <!-- 电源细项图标：Lucide zap -->
+                    <Viewbox Width="20" Height="20">
                         <Canvas Width="24" Height="24">
-                            <Path Data="M 13.6,3.2 L 6.2,13.4 H 11.2 L 10.4,20.8 L 17.8,10.6 H 12.8 Z"
-                                  Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.7"
+                            <Path Data="{StaticResource ConsoleBoltIcon}"
+                                  Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.75"
                                   StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                         </Canvas>
                     </Viewbox>

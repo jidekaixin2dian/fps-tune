@@ -27,6 +27,8 @@ public sealed class ResolutionTests
             Directory.CreateDirectory(Root); UserDataPaths.RootOverride = Root;
             DisplayTopology.Override = () => Connected ? [Display, Second] : [Second];
             ResolutionService.ApiOverride = this; ResolutionService.NvidiaOverride = this;
+            ResolutionService.ModeWaitTimeoutOverride = TimeSpan.FromMilliseconds(40);
+            ResolutionService.GuardPollIntervalMsOverride = 10;
             ResolutionService.GuardOverride = _ => { if (FailGuard) throw new InvalidOperationException("guard refused"); };
         }
         public DisplayMode Read(IccDisplayInfo display)
@@ -54,6 +56,7 @@ public sealed class ResolutionTests
         public void Dispose()
         {
             DisplayTopology.Override = null; ResolutionService.ApiOverride = null; ResolutionService.NvidiaOverride = null;
+            ResolutionService.ModeWaitTimeoutOverride = null; ResolutionService.GuardPollIntervalMsOverride = null;
             ResolutionService.GuardOverride = null; UserDataPaths.RootOverride = null;
         }
     }

@@ -42,6 +42,7 @@ public partial class MainWindow : Window
         InitializeDockNavigation();
         InitializeCommandPalette();
         HookGameContextService();
+        HookHudController();
 
         SwitchPage("home", GetPage("home"));
         // 托盘图标随应用启动常驻(与最小化设置无关); 设置只控制最小化行为
@@ -64,6 +65,7 @@ public partial class MainWindow : Window
         Closing += OnMainClosing;
         Closed += (_, _) =>
         {
+            UnhookHudController();
             App.AutomaticRecording?.Dispose();
             App.CloseHud();
             _updateLifetime.Cancel();

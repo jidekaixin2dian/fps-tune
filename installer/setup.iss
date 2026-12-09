@@ -101,23 +101,37 @@ var
 function WinGetFileAttributes(FileName: String): LongWord;
   external 'GetFileAttributesW@kernel32.dll stdcall';
 
-function HasLinkedAncestor(Path: String): Boolean;
+{ Check reparse points strictly inside AppDir along RelativePath (never rejecting symlinked ancestors above AppDir). }
+function HasLinkedSegmentUnderAppDir(AppDir, RelativePath: String): Boolean;
 var
+  Current, Rest, Segment: String;
+  SepPos: Integer;
   Attrs: LongWord;
-  Parent: String;
 begin
   Result := False;
-  while Path <> '' do
+  Current := RemoveBackslashUnlessRoot(AppDir);
+  Rest := RelativePath;
+  while Rest <> '' do
   begin
-    Attrs := WinGetFileAttributes(Path);
+    SepPos := Pos('\', Rest);
+    if SepPos > 0 then
+    begin
+      Segment := Copy(Rest, 1, SepPos - 1);
+      Delete(Rest, 1, SepPos);
+    end
+    else
+    begin
+      Segment := Rest;
+      Rest := '';
+    end;
+    if Segment = '' then Continue;
+    Current := AddBackslash(Current) + Segment;
+    Attrs := WinGetFileAttributes(Current);
     if (Attrs <> $FFFFFFFF) and ((Attrs and $400) <> 0) then
     begin
       Result := True;
       Exit;
     end;
-    Parent := ExtractFileDir(Path);
-    if Parent = Path then Exit;
-    Path := Parent;
   end;
 end;
 
@@ -182,7 +196,7 @@ begin
       if ReadPayloadEntry(PreviousPayload[I], RelativePath, Hash) and (CurrentFiles.IndexOf(RelativePath) < 0) then
       begin
         Path := AddBackslash(AppDir) + RelativePath;
-        if HasLinkedAncestor(Path) then
+        if HasLinkedSegmentUnderAppDir(AppDir, RelativePath) then
           Log('Preserved linked path: ' + RelativePath)
         else if FileExists(Path) then
         begin
@@ -300,8 +314,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  I: Integer;
-  AppDir, PreviousManifest, TempManifest, RelativePath, Hash: String;
+  AppDir, PreviousManifest, TempManifest: String;
 begin
   Result := '';
   SetArrayLength(PreviousPayload, 0);
@@ -314,17 +327,6 @@ begin
   end;
   AppDir := ExpandConstant('{app}');
   PreviousManifest := AddBackslash(AppDir) + PayloadManifestName;
-  if HasLinkedAncestor(PreviousManifest) then
-  begin
-    Result := '安装目录或文件清单使用了链接，请选择其他安装位置。';
-    Exit;
-  end;
-  for I := 0 to GetArrayLength(NextPayload) - 1 do
-    if ReadPayloadEntry(NextPayload[I], RelativePath, Hash) and HasLinkedAncestor(AddBackslash(AppDir) + RelativePath) then
-    begin
-      Result := '安装目录中的文件使用了链接，请选择其他安装位置：' + RelativePath;
-      Exit;
-    end;
   if FileExists(PreviousManifest) then
     if not LoadPayload(PreviousManifest, PreviousPayload) then
     begin

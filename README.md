@@ -1,11 +1,11 @@
 # FPS 帧律 · fps-tune
 
-[简体中文](README.md) · [English](README.en.md) · [官方下载](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.0)
+[简体中文](README.md) · [English](README.en.md) · [官方下载](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.2)
 
 面向 Windows 玩家的系统设置调校与性能测量工具：检测 → 审阅 → 应用 → 实测 → 还原。
 提供桌面界面和命令行两种使用方式。
 
-[![release](https://img.shields.io/github/v/release/jidekaixin2dian/fps-tune?style=flat)](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.0)
+[![release](https://img.shields.io/github/v/release/jidekaixin2dian/fps-tune?style=flat)](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.2)
 ![platform](https://img.shields.io/badge/Windows-10%2F11%20x64-blue?style=flat)
 [![license](https://img.shields.io/github/license/jidekaixin2dian/fps-tune?style=flat)](LICENSE)
 [![build](https://img.shields.io/github/actions/workflow/status/jidekaixin2dian/fps-tune/build.yml?branch=main&label=build&style=flat)](https://github.com/jidekaixin2dian/fps-tune/actions/workflows/build.yml)
@@ -13,14 +13,14 @@
 
 ## 版本与下载
 
-**[v0.9.0](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.0)** 适用于支持 .NET 10 的 Windows 10/11 x64。首次安装推荐离线完整版，应用内更新也使用这份安装包。
+**[v0.9.2](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.2)** 适用于支持 .NET 10 的 Windows 10/11 x64。首次安装推荐离线完整版，应用内更新也使用这份安装包。
 
 | 文件 | 用途 |
 |---|---|
-| [FpsTune-Setup-0.9.0.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.0/FpsTune-Setup-0.9.0.exe) | **离线完整版**，自带 .NET 运行库，安装时可断网。 |
-| [FpsTune-Setup-Lite-0.9.0.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.0/FpsTune-Setup-Lite-0.9.0.exe) | **轻量在线版**，缺少运行库时从微软下载。 |
-| [FpsTune-Portable-0.9.0.zip](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.0/FpsTune-Portable-0.9.0.zip) | **便携版**，解压后运行。需预装 [.NET 10 Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)（x64，10.0.12 或同系列更新补丁）。 |
-| [SHA256SUMS-v0.9.0.txt](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.0/SHA256SUMS-v0.9.0.txt) | 用 `Get-FileHash -Algorithm SHA256 <文件>` 核对下载文件。 |
+| [FpsTune-Setup-0.9.2.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.2/FpsTune-Setup-0.9.2.exe) | **离线完整版**，自带 .NET 运行库，安装时可断网。 |
+| [FpsTune-Setup-Lite-0.9.2.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.2/FpsTune-Setup-Lite-0.9.2.exe) | **轻量在线版**，缺少运行库时从微软下载。 |
+| [FpsTune-Portable-0.9.2.zip](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.2/FpsTune-Portable-0.9.2.zip) | **便携版**，解压后运行。需预装 [.NET 10 Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)（x64，10.0.12 或同系列更新补丁）。 |
+| [SHA256SUMS-v0.9.2.txt](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.2/SHA256SUMS-v0.9.2.txt) | 用 `Get-FileHash -Algorithm SHA256 <文件>` 核对下载文件。 |
 
 当前程序未做代码签名，Windows 可能提示未知发布者。运行前核对来源及校验值；校验值用于检查内容一致性，不能替代发布者签名。
 便携包和安装包均包含完整 LICENSE 与第三方声明；软件「设置 → 关于 → 开源许可」和 CLI `-License` 也可查看全文。

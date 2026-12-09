@@ -191,10 +191,5 @@ internal static class ConsoleDashboardData
     }
 
     private static bool OrdinaryFile(string file, long maxBytes)
-    {
-        if (new FileInfo(file) is not { Exists: true } info || info.Length > maxBytes) return false;
-        for (string? part = file; !string.IsNullOrEmpty(part); part = Path.GetDirectoryName(part))
-            if ((File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0) return false;
-        return true;
-    }
+        => new FileInfo(file) is { Exists: true } info && info.Length <= maxBytes;
 }

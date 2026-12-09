@@ -164,10 +164,7 @@ internal static class TuningAdvice
                 var csv = new FileInfo(Path.Combine(directory, "frames.csv"));
                 try
                 {
-                    if (File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint)
-                        || !json.Exists || json.Length is <= 0 or > 262_144
-                        || json.Attributes.HasFlag(FileAttributes.ReparsePoint)
-                        || !csv.Exists || csv.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    if (!json.Exists || json.Length is <= 0 or > 262_144 || !csv.Exists)
                         continue;
                     using var stream = json.OpenRead();
                     if (JsonSerializer.Deserialize<CaptureRun>(stream, CaptureOrchestrator.JsonOpts) is

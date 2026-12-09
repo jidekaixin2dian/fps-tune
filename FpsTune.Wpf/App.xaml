@@ -23,10 +23,10 @@
             <Style x:Key="{x:Static SystemParameters.FocusVisualStyleKey}" TargetType="Control" BasedOn="{StaticResource KeyboardFocusStyle}"/>
             <PopupAnimation x:Key="ComboPopupAnimation">Fade</PopupAnimation>
 
-            <!-- ============ 设计令牌：字体 ============ -->
+            <!-- ============ 设计令牌：字体（内嵌 FpsTune Text = 静态 Noto Sans SC 400/500/600） ============ -->
             <FontFamily x:Key="FontDisplay">Segoe UI, /FpsTune;component/Assets/Fonts/#FpsTune Text, Microsoft YaHei UI</FontFamily>
             <FontFamily x:Key="FontBody">Segoe UI, /FpsTune;component/Assets/Fonts/#FpsTune Text, Microsoft YaHei UI</FontFamily>
-                    <FontFamily x:Key="FontCode">Consolas, Microsoft YaHei UI</FontFamily>
+            <FontFamily x:Key="FontCode">Consolas, Microsoft YaHei UI</FontFamily>
             <FontFamily x:Key="FontStat">Segoe UI, /FpsTune;component/Assets/Fonts/#FpsTune Text, Microsoft YaHei UI</FontFamily>
             <!-- Static Noto Sans SC subsets provide actual 400/500/600 CJK faces.
                  Uncovered user text falls back to the installed system font. -->
@@ -144,34 +144,96 @@
         </Style>
 
             <!-- ============ 文本样式 ============ -->
-            <!-- Shared section navigation for settings and maintenance. -->
+            <!-- Shared segmented pills & blueprint section navigation -->
+            <Style x:Key="BlueprintSegmentedRailStyle" TargetType="Border">
+                <Setter Property="Background" Value="{DynamicResource ConsoleStripBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ConsoleLineBrush}"/>
+                <Setter Property="BorderThickness" Value="1"/>
+                <Setter Property="CornerRadius" Value="10"/>
+                <Setter Property="Padding" Value="3"/>
+                <Setter Property="SnapsToDevicePixels" Value="True"/>
+            </Style>
+            <Style x:Key="BlueprintSegmentRadioStyle" TargetType="RadioButton">
+                <Setter Property="HorizontalContentAlignment" Value="Center"/>
+                <Setter Property="Foreground" Value="{DynamicResource ConsoleLabelBrush}"/>
+                <Setter Property="FontFamily" Value="{StaticResource ConsoleFont}"/>
+                <Setter Property="FontSize" Value="13"/>
+                <Setter Property="FontWeight" Value="Medium"/>
+                <Setter Property="MinHeight" Value="32"/>
+                <Setter Property="Padding" Value="14,6"/>
+                <Setter Property="Margin" Value="0,0,2,0"/>
+                <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="FocusVisualStyle" Value="{StaticResource ConsoleKeyboardRing}"/>
+                <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+                    <Grid>
+                        <Border x:Name="Plate" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                        <Border x:Name="ActiveLine" Width="20" Height="2" CornerRadius="1" Background="{DynamicResource ConsoleAccentBrush}"
+                                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2" Visibility="Collapsed" IsHitTestVisible="False"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Plate" Property="Background" Value="{DynamicResource ConsoleHoverBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource ConsoleTextBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Plate" Property="Background" Value="{DynamicResource ConsolePanelBrush}"/>
+                            <Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource ConsoleLineBrush}"/>
+                            <Setter TargetName="ActiveLine" Property="Visibility" Value="Visible"/>
+                            <Setter Property="Foreground" Value="{DynamicResource ConsoleAccentBrush}"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                        </Trigger>
+                        <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate></Setter.Value></Setter>
+            </Style>
+            <Style x:Key="BlueprintIconBadgeStyle" TargetType="Border">
+                <Setter Property="Width" Value="28"/>
+                <Setter Property="Height" Value="28"/>
+                <Setter Property="CornerRadius" Value="7"/>
+                <Setter Property="Background" Value="{DynamicResource ConsoleSelectedBrush}"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="SnapsToDevicePixels" Value="True"/>
+            </Style>
             <Style x:Key="ChoiceTabStyle" TargetType="RadioButton">
                 <Setter Property="HorizontalContentAlignment" Value="Center"/>
-                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource ConsoleLabelBrush}"/>
                 <Setter Property="FontFamily" Value="{StaticResource ConsoleFont}"/>
-                <Setter Property="FontSize" Value="13.5"/>
+                <Setter Property="FontSize" Value="13"/>
                 <Setter Property="FontWeight" Value="Medium"/>
-                <Setter Property="MinHeight" Value="36"/>
-                <Setter Property="Padding" Value="14,7"/>
-                <Setter Property="Margin" Value="0,0,8,6"/>
+                <Setter Property="MinHeight" Value="34"/>
+                <Setter Property="Padding" Value="13,6"/>
+                <Setter Property="Margin" Value="0,0,6,6"/>
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                 <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
-                    <Border x:Name="Choice" Background="{DynamicResource ConsoleActionBrush}" BorderBrush="{DynamicResource ConsoleActionBorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusControl}" Padding="{TemplateBinding Padding}">
-                        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="True"/>
-                    </Border>
+                    <Grid>
+                        <Border x:Name="Choice" Background="{DynamicResource ConsoleActionBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusControl}" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                        </Border>
+                        <Border x:Name="ActiveLine" Height="2" Margin="10,0,10,1" CornerRadius="1" Background="{DynamicResource ConsoleAccentBrush}"
+                                VerticalAlignment="Bottom" Visibility="Collapsed" IsHitTestVisible="False"/>
+                    </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/><Setter TargetName="Choice" Property="Background" Value="{DynamicResource ConsoleHoverBrush}"/></Trigger>
-                        <Trigger Property="IsChecked" Value="True"><Setter TargetName="Choice" Property="Background" Value="{DynamicResource ConsoleSelectedBrush}"/><Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource ConsoleAccentBrush}"/><Setter Property="Foreground" Value="{DynamicResource ConsoleAccentBrush}"/></Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
+                            <Setter TargetName="Choice" Property="Background" Value="{DynamicResource ConsoleHoverBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource ConsoleTextBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Choice" Property="Background" Value="{DynamicResource ConsoleSelectedBrush}"/>
+                            <Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource ConsoleAccentBrush}"/>
+                            <Setter TargetName="ActiveLine" Property="Visibility" Value="Visible"/>
+                            <Setter Property="Foreground" Value="{DynamicResource ConsoleAccentBrush}"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                        </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate></Setter.Value></Setter>
             </Style>
-            <!-- 预设卡三件套：DisplayQualityView 与 FilterView 的历史模板都引用这三个键。
-                 FilterView 的 ICC 预设列表虽然被写死 Collapsed、目前不会实例化模板，
-                 但键只定义在 DisplayQualityView 的本地资源里，一旦有人把它显示出来就是 XamlParseException。
-                 提到全局后两处都能解析（页面本地定义仍然优先）。 -->
+            <!-- 预设卡三件套：DisplayQualityView 与 FilterView 的历史模板都引用这三个键。 -->
             <Style x:Key="PresetCard" TargetType="RadioButton" BasedOn="{StaticResource ChoiceTabStyle}">
                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="Padding" Value="16,12"/><Setter Property="Margin" Value="0,0,10,10"/>
             </Style>
@@ -184,26 +246,36 @@
                 <Setter Property="Margin" Value="0,3,0,0"/>
                 <Setter Property="TextWrapping" Value="Wrap"/>
             </Style>
+            <!-- 精密蓝图无框侧栏导航：无厚重方框，悬停柔亮，选中浅蓝底 + 左侧 3px 钴蓝指示条 -->
             <Style x:Key="SectionNavigationStyle" TargetType="RadioButton">
-                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-                <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource ConsoleLabelBrush}"/>
+                <Setter Property="Background" Value="Transparent"/>
                 <Setter Property="FontFamily" Value="{StaticResource ConsoleFont}"/>
                 <Setter Property="FontSize" Value="14"/>
                 <Setter Property="FontWeight" Value="Medium"/>
-                <Setter Property="MinHeight" Value="42"/>
-                <Setter Property="Margin" Value="0,0,0,6"/>
+                <Setter Property="MinHeight" Value="40"/>
+                <Setter Property="Margin" Value="0,0,0,4"/>
                 <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="FocusVisualStyle" Value="{StaticResource ConsoleKeyboardRing}"/>
                 <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
                     <Grid>
-                        <Border x:Name="SectionBorder" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusControl}" Padding="16,10">
+                        <Border x:Name="SectionBorder" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="{DynamicResource RadiusNav}" Padding="16,9">
                             <ContentPresenter VerticalAlignment="Center"/>
                         </Border>
-                        <Border x:Name="ActiveBar" Width="3" Height="18" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="2,0,0,0"
-                                Background="{DynamicResource ConsoleAccentBrush}" Visibility="Collapsed"/>
+                        <Border x:Name="ActiveBar" Width="3" Height="18" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0"
+                                Background="{DynamicResource ConsoleAccentBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
                     </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsChecked" Value="True"><Setter Property="Background" Value="{DynamicResource ConsoleSelectedBrush}"/><Setter Property="Foreground" Value="{DynamicResource ConsoleAccentBrush}"/><Setter TargetName="SectionBorder" Property="BorderBrush" Value="{DynamicResource ConsoleAccentBrush}"/><Setter TargetName="ActiveBar" Property="Visibility" Value="Visible"/></Trigger>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="SectionBorder" Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/></Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="SectionBorder" Property="Background" Value="{DynamicResource ConsoleHoverBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource ConsoleTextBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="SectionBorder" Property="Background" Value="{DynamicResource ConsoleSelectedBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource ConsoleAccentBrush}"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                            <Setter TargetName="ActiveBar" Property="Visibility" Value="Visible"/>
+                        </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="SectionBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.4"/></Trigger>
                     </ControlTemplate.Triggers>
@@ -656,8 +728,7 @@
                 </Setter>
             </Style>
 
-            <!-- ============ 按钮 ============ -->
-            <!-- 主按钮：与首页 ConsoleStartStyle 同源（实心钴蓝 + 1px 钴蓝描边 + 清晰白字） -->
+            <!-- ============ 按钮（与首页 ConsoleStartStyle 同源：顶部微光 + 清晰蓝图描边） ============ -->
             <Style x:Key="PrimaryButtonStyle" TargetType="Button">
                 <Setter Property="controls:UiMotion.ButtonFeedback" Value="True"/>
                 <Setter Property="Foreground" Value="{DynamicResource ConsoleStartTextBrush}"/>
@@ -677,7 +748,18 @@
                                     Background="{TemplateBinding Background}"
                                     BorderBrush="{TemplateBinding BorderBrush}"
                                     BorderThickness="1">
-                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"/>
+                                <Grid>
+                                    <Border x:Name="Sheen" CornerRadius="7" IsHitTestVisible="False">
+                                        <Border.Background>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                <GradientStop Color="#2BFFFFFF" Offset="0"/>
+                                                <GradientStop Color="#06FFFFFF" Offset="0.45"/>
+                                                <GradientStop Color="#00000000" Offset="1"/>
+                                            </LinearGradientBrush>
+                                        </Border.Background>
+                                    </Border>
+                                    <ContentPresenter x:Name="Label" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"/>
+                                </Grid>
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
@@ -685,9 +767,11 @@
                                 </Trigger>
                                 <Trigger Property="IsPressed" Value="True">
                                     <Setter TargetName="Root" Property="Background" Value="{DynamicResource ConsoleStartPressedBrush}"/>
+                                    <Setter TargetName="Sheen" Property="Opacity" Value="0"/>
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
                                     <Setter TargetName="Root" Property="Opacity" Value="0.38"/>
+                                    <Setter TargetName="Sheen" Property="Visibility" Value="Collapsed"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -733,24 +817,28 @@
             </Style>
 
             <Style x:Key="DangerButtonStyle" TargetType="Button" BasedOn="{StaticResource SecondaryButtonStyle}">
-                <Setter Property="Foreground" Value="{DynamicResource DangerBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource ConsoleDangerBrush}"/>
+                <Setter Property="Background" Value="{DynamicResource ConsoleDangerActionBrush}"/>
+                <Setter Property="BorderBrush" Value="{DynamicResource ConsoleDangerBorderBrush}"/>
                 <Style.Triggers>
                     <Trigger Property="IsMouseOver" Value="True">
-                        <Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}"/>
+                        <Setter Property="Background" Value="{DynamicResource ConsoleDangerHoverBrush}"/>
+                        <Setter Property="BorderBrush" Value="{DynamicResource ConsoleDangerBrush}"/>
                     </Trigger>
                 </Style.Triggers>
             </Style>
 
-            <!-- 幽灵按钮：纯文本，悬停转青 -->
+            <!-- 幽灵按钮：与首页 ConsoleLinkStyle 对齐，悬停清晰柔蓝底 -->
             <Style x:Key="GhostButtonStyle" TargetType="Button">
                 <Setter Property="controls:UiMotion.ButtonFeedback" Value="True"/>
-                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                <Setter Property="Foreground" Value="{DynamicResource ConsoleLabelBrush}"/>
                 <Setter Property="Background" Value="Transparent"/>
-                <Setter Property="FontFamily" Value="{StaticResource FontBody}"/>
+                <Setter Property="FontFamily" Value="{StaticResource ConsoleFont}"/>
                 <Setter Property="FontSize" Value="13"/>
+                <Setter Property="FontWeight" Value="Medium"/>
                 <Setter Property="Cursor" Value="Hand"/>
-                <Setter Property="Height" Value="30"/>
-                <Setter Property="Padding" Value="10,0"/>
+                <Setter Property="Height" Value="32"/>
+                <Setter Property="Padding" Value="11,0"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Button">
@@ -760,12 +848,11 @@
                             </Border>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
-                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource AccentSoftBrush}"/>
+                                    <Setter Property="Foreground" Value="{DynamicResource ConsoleAccentBrush}"/>
+                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource ConsoleHoverBrush}"/>
                                 </Trigger>
-                                <!-- 幽灵按钮占了全站绝大多数按钮，之前按下没有任何反馈（低配关掉动画时连缩放都没有）。 -->
                                 <Trigger Property="IsPressed" Value="True">
-                                    <Setter TargetName="Root" Property="Opacity" Value="0.75"/>
+                                    <Setter TargetName="Root" Property="Background" Value="{DynamicResource ConsolePressedBrush}"/>
                                 </Trigger>
                                 <Trigger Property="IsEnabled" Value="False">
                                     <Setter TargetName="Root" Property="Opacity" Value="0.35"/>
@@ -1181,15 +1268,32 @@
             <Style TargetType="TextBox" BasedOn="{StaticResource InputTextBoxStyle}"/>
             <Style TargetType="TabControl"><Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/><Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/></Style>
             <Style TargetType="TabItem">
-                <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-                <Setter Property="Padding" Value="16,10"/>
+                <Setter Property="Foreground" Value="{DynamicResource ConsoleLabelBrush}"/>
+                <Setter Property="FontFamily" Value="{StaticResource ConsoleFont}"/>
+                <Setter Property="FontSize" Value="13.5"/>
+                <Setter Property="FontWeight" Value="Medium"/>
+                <Setter Property="Padding" Value="15,8"/>
+                <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TabItem">
-                    <Border x:Name="TabSurface" Background="{DynamicResource SurfaceAltBrush}" CornerRadius="{DynamicResource RadiusControl}" Padding="{TemplateBinding Padding}" Margin="0,0,8,10" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
-                        <ContentPresenter ContentSource="Header"/>
-                    </Border>
+                    <Grid Margin="0,0,6,10">
+                        <Border x:Name="TabSurface" Background="{DynamicResource ConsoleActionBrush}" CornerRadius="{DynamicResource RadiusControl}" Padding="{TemplateBinding Padding}" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="1">
+                            <ContentPresenter ContentSource="Header"/>
+                        </Border>
+                        <Border x:Name="TabBar" Height="2" Margin="10,0,10,1" CornerRadius="1" Background="{DynamicResource ConsoleAccentBrush}" VerticalAlignment="Bottom" Visibility="Collapsed" IsHitTestVisible="False"/>
+                    </Grid>
                     <ControlTemplate.Triggers>
-                        <Trigger Property="IsSelected" Value="True"><Setter TargetName="TabSurface" Property="Background" Value="{DynamicResource AccentSoftBrush}"/><Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/><Setter TargetName="TabSurface" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>
-                        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabSurface" Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/><Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/></Trigger>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="TabSurface" Property="BorderBrush" Value="{DynamicResource BorderHoverBrush}"/>
+                            <Setter TargetName="TabSurface" Property="Background" Value="{DynamicResource ConsoleHoverBrush}"/>
+                            <Setter Property="Foreground" Value="{DynamicResource ConsoleTextBrush}"/>
+                        </Trigger>
+                        <Trigger Property="IsSelected" Value="True">
+                            <Setter TargetName="TabSurface" Property="Background" Value="{DynamicResource ConsoleSelectedBrush}"/>
+                            <Setter TargetName="TabSurface" Property="BorderBrush" Value="{DynamicResource ConsoleAccentBrush}"/>
+                            <Setter TargetName="TabBar" Property="Visibility" Value="Visible"/>
+                            <Setter Property="Foreground" Value="{DynamicResource ConsoleAccentBrush}"/>
+                            <Setter Property="FontWeight" Value="SemiBold"/>
+                        </Trigger>
                         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="TabSurface" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/></Trigger>
                         <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
                     </ControlTemplate.Triggers>

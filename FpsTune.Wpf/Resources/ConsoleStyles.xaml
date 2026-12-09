@@ -2,27 +2,56 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <FontFamily x:Key="ConsoleFont">Noto Sans SC, /FpsTune;component/Assets/Fonts/#FpsTune Text, Microsoft YaHei UI</FontFamily>
     <FontFamily x:Key="ConsoleNumbers">Bahnschrift, Segoe UI</FontFamily>
-    <Geometry x:Key="ConsolePlayIcon">M7,5 L19,12 7,19 Z</Geometry>
-    <Geometry x:Key="ConsoleTimerIcon">M8,3 H16 M12,9 V13 L15,15 M5,13 A7,7 0 1 1 19,13 A7,7 0 1 1 5,13 Z</Geometry>
-    <Geometry x:Key="ConsoleGamesIcon">M3,3 H9 V9 H3 Z M15,3 H21 V9 H15 Z M3,15 H9 V21 H3 Z M15,15 H21 V21 H15 Z</Geometry>
-    <Geometry x:Key="ConsoleSettingsIcon">M3,7 H7 M11,7 H21 M7,7 A2,2 0 1 1 11,7 A2,2 0 1 1 7,7 M3,17 H13 M17,17 H21 M13,17 A2,2 0 1 1 17,17 A2,2 0 1 1 13,17</Geometry>
-    <Geometry x:Key="ConsoleStopIcon">M6,6 H18 V18 H6 Z</Geometry>
-    <Geometry x:Key="ConsoleRestoreIcon">M4,4 V10 H10 M4.5,10 A8,8 0 1 1 5.4,17</Geometry>
-    <Geometry x:Key="ConsoleHomeIcon">M3,5 H21 V19 H3 Z M3,15 H21 M10,5 V15</Geometry>
-    <Geometry x:Key="ConsolePulseIcon">M2,13 H6 L9,6 13,18 16,10 18,13 H22</Geometry>
-    <Geometry x:Key="ConsoleListIcon">M3,5 H21 M3,12 H16 M3,19 H12</Geometry>
-    <Geometry x:Key="ConsoleChipIcon">M7,7 H17 V17 H7 Z M10,2 V7 M14,2 V7 M10,17 V22 M14,17 V22 M2,10 H7 M2,14 H7 M17,10 H22 M17,14 H22</Geometry>
-    <Geometry x:Key="ConsoleGpuIcon">M3,5 H20 V18 H3 Z M20,8 H22 M20,12 H22 M6,18 V20 M10,18 V20 M16,11 A3,3 0 1 1 10,11 A3,3 0 1 1 16,11 Z</Geometry>
-    <Geometry x:Key="ConsoleMemoryIcon">M3,7 H21 V17 H3 Z M6,10 V13 M10,10 V13 M14,10 V13 M18,10 V13 M6,17 V19 M10,17 V19 M14,17 V19 M18,17 V19</Geometry>
-    <Geometry x:Key="ConsoleMonitorIcon">M3,5 H21 V17 H3 Z M8,21 H16 M12,17 V21</Geometry>
-    <Geometry x:Key="ConsoleAlertIcon">M12,3 L21,19 H3 Z M12,9 V13 M12,16.5 V17</Geometry>
-    <Geometry x:Key="ConsoleReportIcon">M3,3 V21 H21 M7,16 L12,11 16,13 21,7</Geometry>
-    <Geometry x:Key="ConsoleGearIcon">M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915 M9.0 12.0A3.0 3.0 0 1 0 15.0 12.0A3.0 3.0 0 1 0 9.0 12.0</Geometry>
-    <Geometry x:Key="ConsoleHelpIcon">M12,2 A10,10 0 1 0 12,22 A10,10 0 1 0 12,2 M9.3,9.2 A2.8,2.8 0 0 1 14.8,10 C14.8,11.6 12,12.2 12,14 M12,17.4 V17.5</Geometry>
-    <Geometry x:Key="ConsoleBoltIcon">M13,2 L4,14 H11 L10,22 L20,10 H13 Z</Geometry>
-    <Geometry x:Key="ConsoleFilterIcon">M12,3 A6,6 0 1 0 12,15 A6,6 0 1 0 12,3 M7.5,11 A5.5,5.5 0 1 0 13,20 M16.5,11 A5.5,5.5 0 1 1 11,20</Geometry>
-    <Geometry x:Key="ConsoleCrosshairIcon">M12,4 A8,8 0 1 0 12,20 A8,8 0 1 0 12,4 M12,2 V6 M12,18 V22 M2,12 H6 M18,12 H22</Geometry>
-    <Geometry x:Key="ConsoleToolIcon">M14.7,6.3 A4.5,4.5 0 0 0 9,12 L4,17 L7,20 L12,15 A4.5,4.5 0 0 0 17.7,9.3 L15.2,11.8 L12.2,8.8 Z</Geometry>
+    <!-- Icon Library: Lucide Icons v0.511.0 (https://lucide.dev, ISC License, 24x24 optical stroke grid).
+         Record: licenses/lucide/LICENSE.txt & licenses/manifest.json. Do not hand-draw new UI icons. -->
+    <!-- lucide: play -->
+    <Geometry x:Key="ConsolePlayIcon">M6 3 L20 12 L6 21 L6 3 z</Geometry>
+    <!-- lucide: timer -->
+    <Geometry x:Key="ConsoleTimerIcon">M10 2 L14 2 M12 14 L15 11 M4 14 a8 8 0 1 0 16 0 a8 8 0 1 0 -16 0</Geometry>
+    <!-- lucide: gamepad-2 -->
+    <Geometry x:Key="ConsoleGamesIcon">M6 11 L10 11 M8 9 L8 13 M15 12 L15.01 12 M18 10 L18.01 10 M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z</Geometry>
+    <!-- lucide: sliders-horizontal -->
+    <Geometry x:Key="ConsoleSettingsIcon">M21 4 L14 4 M10 4 L3 4 M21 12 L12 12 M8 12 L3 12 M21 20 L16 20 M12 20 L3 20 M14 2 L14 6 M8 10 L8 14 M16 18 L16 22</Geometry>
+    <!-- lucide: square -->
+    <Geometry x:Key="ConsoleStopIcon">M5 3 h14 a2 2 0 0 1 2 2 v14 a2 2 0 0 1 -2 2 h-14 a2 2 0 0 1 -2 -2 v-14 a2 2 0 0 1 2 -2 z</Geometry>
+    <!-- lucide: rotate-ccw -->
+    <Geometry x:Key="ConsoleRestoreIcon">M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8 M3 3v5h5</Geometry>
+    <!-- lucide: layout-dashboard -->
+    <Geometry x:Key="ConsoleHomeIcon">M4 3 h5 a1 1 0 0 1 1 1 v7 a1 1 0 0 1 -1 1 h-5 a1 1 0 0 1 -1 -1 v-7 a1 1 0 0 1 1 -1 z M15 3 h5 a1 1 0 0 1 1 1 v3 a1 1 0 0 1 -1 1 h-5 a1 1 0 0 1 -1 -1 v-3 a1 1 0 0 1 1 -1 z M15 12 h5 a1 1 0 0 1 1 1 v7 a1 1 0 0 1 -1 1 h-5 a1 1 0 0 1 -1 -1 v-7 a1 1 0 0 1 1 -1 z M4 16 h5 a1 1 0 0 1 1 1 v3 a1 1 0 0 1 -1 1 h-5 a1 1 0 0 1 -1 -1 v-3 a1 1 0 0 1 1 -1 z</Geometry>
+    <!-- lucide: activity -->
+    <Geometry x:Key="ConsolePulseIcon">M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2</Geometry>
+    <!-- lucide: list -->
+    <Geometry x:Key="ConsoleListIcon">M3 12h.01 M3 18h.01 M3 6h.01 M8 12h13 M8 18h13 M8 6h13</Geometry>
+    <!-- lucide: cpu -->
+    <Geometry x:Key="ConsoleChipIcon">M12 20v2 M12 2v2 M17 20v2 M17 2v2 M2 12h2 M2 17h2 M2 7h2 M20 12h2 M20 17h2 M20 7h2 M7 20v2 M7 2v2 M6 4 h12 a2 2 0 0 1 2 2 v12 a2 2 0 0 1 -2 2 h-12 a2 2 0 0 1 -2 -2 v-12 a2 2 0 0 1 2 -2 z M9 8 h6 a1 1 0 0 1 1 1 v6 a1 1 0 0 1 -1 1 h-6 a1 1 0 0 1 -1 -1 v-6 a1 1 0 0 1 1 -1 z</Geometry>
+    <!-- lucide: gpu -->
+    <Geometry x:Key="ConsoleGpuIcon">M2 21V3 M2 5h18a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H2.26 M7 17v3a1 1 0 0 0 1 1h5a1 1 0 0 0 1-1v-3 M14 11 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0 M6 11 a2 2 0 1 0 4 0 a2 2 0 1 0 -4 0</Geometry>
+    <!-- lucide: memory-stick -->
+    <Geometry x:Key="ConsoleMemoryIcon">M6 19v-3 M10 19v-3 M14 19v-3 M18 19v-3 M8 11V9 M16 11V9 M12 11V9 M2 15h20 M2 7a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v1.1a2 2 0 0 0 0 3.837V17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-5.1a2 2 0 0 0 0-3.837Z</Geometry>
+    <!-- lucide: monitor -->
+    <Geometry x:Key="ConsoleMonitorIcon">M4 3 h16 a2 2 0 0 1 2 2 v10 a2 2 0 0 1 -2 2 h-16 a2 2 0 0 1 -2 -2 v-10 a2 2 0 0 1 2 -2 z M8 21 L16 21 M12 17 L12 21</Geometry>
+    <!-- lucide: triangle-alert -->
+    <Geometry x:Key="ConsoleAlertIcon">M21.73 18 l-8 -14 a2 2 0 0 0 -3.48 0 l-8 14 A2 2 0 0 0 4 21 h16 a2 2 0 0 0 1.73 -3 M12 9 v4 M12 17 h.01</Geometry>
+    <!-- lucide: chart-line -->
+    <Geometry x:Key="ConsoleReportIcon">M3 3 v16 a2 2 0 0 0 2 2 h16 M19 9 l-5 5 -4 -4 -3 3</Geometry>
+    <!-- lucide: settings -->
+    <Geometry x:Key="ConsoleGearIcon">M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z M9 12 a3 3 0 1 0 6 0 a3 3 0 1 0 -6 0</Geometry>
+    <!-- lucide: circle-help -->
+    <Geometry x:Key="ConsoleHelpIcon">M2 12 a10 10 0 1 0 20 0 a10 10 0 1 0 -20 0 M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3 M12 17h.01</Geometry>
+    <!-- lucide: zap -->
+    <Geometry x:Key="ConsoleBoltIcon">M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z</Geometry>
+    <!-- lucide: palette -->
+    <Geometry x:Key="ConsoleFilterIcon">M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z M13 6.5 a0.5 0.5 0 1 0 1 0 a0.5 0.5 0 1 0 -1 0 M17 10.5 a0.5 0.5 0 1 0 1 0 a0.5 0.5 0 1 0 -1 0 M6 12.5 a0.5 0.5 0 1 0 1 0 a0.5 0.5 0 1 0 -1 0 M8 7.5 a0.5 0.5 0 1 0 1 0 a0.5 0.5 0 1 0 -1 0</Geometry>
+    <!-- lucide: crosshair -->
+    <Geometry x:Key="ConsoleCrosshairIcon">M2 12 a10 10 0 1 0 20 0 a10 10 0 1 0 -20 0 M22 12 L18 12 M6 12 L2 12 M12 6 L12 2 M12 22 L12 18</Geometry>
+    <!-- lucide: wrench -->
+    <Geometry x:Key="ConsoleToolIcon">M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z</Geometry>
+    <!-- lucide: search -->
+    <Geometry x:Key="ConsoleSearchIcon">M21 21 l-4.34 -4.34 M3 11 a8 8 0 1 0 16 0 a8 8 0 1 0 -16 0</Geometry>
+    <!-- lucide: contrast -->
+    <Geometry x:Key="ConsoleContrastIcon">M2 12 a10 10 0 1 0 20 0 a10 10 0 1 0 -20 0 M12 18 a6 6 0 0 0 0 -12 v12 z</Geometry>
+    <!-- lucide: save -->
+    <Geometry x:Key="ConsoleSaveIcon">M15.2 3a2 2 0 0 1 1.4.6l3.8 3.8a2 2 0 0 1 .6 1.4V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M17 21v-7a1 1 0 0 0-1-1H8a1 1 0 0 0-1 1v7 M7 3v4a1 1 0 0 0 1 1h7</Geometry>
 
     <Style x:Key="ConsoleKeyboardRing" TargetType="Control">
         <Setter Property="Template">

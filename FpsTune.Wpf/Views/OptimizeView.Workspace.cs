@@ -18,10 +18,6 @@ public partial class OptimizeView
     {
         if (_operationBusy) return;
         if (ComparisonPanel.IsRunning) return;
-        if (ConsentCheck.IsChecked != true)
-        {
-            DialogService.Warning(Str.T("Str.ReviewTitle"), Str.T("Str.ConsentApply")); return;
-        }
         var plan = CaptureReviewPlan();
         if (plan.Items.Count == 0)
         {
@@ -140,7 +136,7 @@ public partial class OptimizeView
     private void SetOperationBusy(bool busy)
     {
         _operationBusy = busy;
-        PresetControlsCard.IsEnabled = OptimizationItemsCard.IsEnabled = ConsentCheck.IsEnabled = !busy;
+        PresetControlsCard.IsEnabled = OptimizationItemsCard.IsEnabled = !busy;
         ApplyButton.IsEnabled = RestoreButton.IsEnabled = OneClickButton.IsEnabled = DriverSettingsButton.IsEnabled = !busy;
         if (!busy) ApplyButton.IsEnabled = Items.Any(i => i.IsChecked);
     }
@@ -160,7 +156,6 @@ public partial class OptimizeView
         }
         catch (Exception ex) { refreshError = OperationDiagnostics.Scrub(ex.Message); }
 
-        ConsentCheck.IsChecked = false;
         // Rebuilding rows may change the detail panel. Keep the operation receipt last.
         renderResult();
         if (refreshError is not null)
@@ -174,10 +169,6 @@ public partial class OptimizeView
     private async Task ApplyReviewedAsync()
     {
         if (_operationBusy) return;
-        if (ConsentCheck.IsChecked != true)
-        {
-            DialogService.Warning(Str.T("Str.ReviewTitle"), Str.T("Str.ConsentApply")); return;
-        }
         var plan = CaptureReviewPlan();
         if (plan.Items.Count == 0)
         {

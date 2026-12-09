@@ -19,10 +19,15 @@ public class UpdateDownloaderTests : IDisposable
     private readonly List<Task> _servers = [];
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "fpstune-update-tests-" + Guid.NewGuid().ToString("N"));
 
-    public UpdateDownloaderTests() => Directory.CreateDirectory(_dir);
+    public UpdateDownloaderTests()
+    {
+        Directory.CreateDirectory(_dir);
+        UpdateService.RetryDelayOverride = _ => TimeSpan.Zero;
+    }
 
     public void Dispose()
     {
+        UpdateService.RetryDelayOverride = null;
         UpdateMirrors.CandidatesOverride = null;
         UpdateMirrors.SourceOverride = null;
         foreach (var listener in _listeners) { try { listener.Stop(); } catch { } }

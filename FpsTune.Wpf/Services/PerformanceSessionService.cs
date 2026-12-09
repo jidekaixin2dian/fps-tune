@@ -18,23 +18,132 @@ public sealed class PerformanceSessionService : IDisposable
     private MetricsSampler? _sampler;
     private readonly Func<TimeSpan, int, MetricsSampler> _createSampler;
     private readonly Func<SessionFpsRecorder> _createFpsRecorder;
+    private readonly Func<ILiveHudFpsMonitor>? _createLiveMonitor;
+    private readonly bool _autoAttachEnabled;
     private SessionFpsRecorder? _fpsRecorder;
+    private ILiveHudFpsMonitor? _liveMonitor;
     private string _name = "";
+    private string? _sessionGamePath;
+    private GameProcessRun? _pinnedRun;
+    private long _lastAutoAttachTick;
+    private int _autoAttachProbing;
+    private readonly object _attachGate = new();
+    private readonly object _standaloneGate = new();
     private DateTime _startedAt;
+    private DateTime? _fpsAttachedAt;
     private int _sampleCount;
     private int _disposed;
     private PerformanceSessionStore.ActiveSessionLease? _activeOwner;
     private Task<PerformanceSession?>? _stopTask;
     private readonly Stopwatch _clock = new();
-    private bool _liveFpsRequested;
+    private readonly HashSet<string> _sessionLiveSubscribers = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _standaloneLiveSubscribers = new(StringComparer.Ordinal);
+    private bool HasSessionLiveSubscribers { get { lock (_attachGate) return _sessionLiveSubscribers.Count > 0; } }
+    private bool HasStandaloneLiveSubscribers { get { lock (_attachGate) return _standaloneLiveSubscribers.Count > 0; } }
     internal Guid RunId { get; private set; }
-    public LiveFpsSnapshot? CurrentLiveFps => _fpsRecorder?.ReadLive();
+    public string? ActiveSessionGamePath => IsRunning ? _sessionGamePath : null;
+    public LiveFpsSnapshot? CurrentLiveFps => IsRunning ? _fpsRecorder?.ReadLive() : _liveMonitor?.ReadLive();
+    public LiveFpsSource CurrentLiveFpsSource => IsRunning
+        ? (_fpsRecorder?.ReadLive() is not null ? LiveFpsSource.SessionRender : LiveFpsSource.None)
+        : (_liveMonitor?.Source ?? LiveFpsSource.None);
+    public string? CurrentLiveFpsTargetName => IsRunning
+        ? (Conditions?.GameName ?? SessionName)
+        : _liveMonitor?.TargetName;
+    public string? CurrentStandaloneUnavailableReasonKey => IsRunning ? null : _liveMonitor?.UnavailableReasonKey;
+    public bool IsWaitingForGameAttach => IsRunning && _autoAttachEnabled && _pinnedRun is null
+        && !string.IsNullOrWhiteSpace(_sessionGamePath)
+        && _fpsRecorder is { IsAttached: false, UnavailableReasonKey: "Str.FpsReasonNoGameProcess" };
 
-    /// <summary>会话采集期间的逐帧钩子（0.5.0 M4：HUD 帧时间折线）。采集未运行时无事件。</summary>
+    /// <summary>会话采集或独立 HUD 监视期间的逐帧钩子（0.5.0 M4：HUD 帧时间折线）。</summary>
     public event Action<double>? FrameObserved;
+    /// <summary>Fires whenever the active live FPS source or target changes so HUD clears stale frame timelines.</summary>
+    public event Action? LiveFpsReset;
 
     private void ForwardFrame(double ms) => FrameObserved?.Invoke(ms);
-    internal void RequestLiveFps(bool enabled) { _liveFpsRequested = enabled; _fpsRecorder?.SetLiveMonitoring(enabled); }
+    private void NotifyLiveFpsReset() => LiveFpsReset?.Invoke();
+    private void NotifyStateChanged() => StateChanged?.Invoke();
+
+    internal void RequestLiveFps(bool enabled) => SetLiveFpsSubscription("hud", enabled, includeStandalone: true);
+
+    internal void SetLiveFpsSubscription(string subscriberKey, bool enabled, bool includeStandalone)
+    {
+        bool sessionActive;
+        lock (_attachGate)
+        {
+            if (enabled)
+            {
+                _sessionLiveSubscribers.Add(subscriberKey);
+                if (includeStandalone) _standaloneLiveSubscribers.Add(subscriberKey);
+            }
+            else
+            {
+                _sessionLiveSubscribers.Remove(subscriberKey);
+                _standaloneLiveSubscribers.Remove(subscriberKey);
+            }
+            sessionActive = _sessionLiveSubscribers.Count > 0;
+            _fpsRecorder?.SetLiveMonitoring(sessionActive);
+        }
+        SyncStandaloneMonitor();
+    }
+
+    internal (string GameName, string Source, string? TargetProcess, bool HasPerFrameStutter) ResolveEvidenceAttribution()
+    {
+        if (IsRunning)
+        {
+            var game = Conditions?.GameName ?? SessionName;
+            return (game, "session-render", game, true);
+        }
+        return CurrentLiveFpsSource switch
+        {
+            LiveFpsSource.LiveRender => (CurrentLiveFpsTargetName ?? "", "live-render", CurrentLiveFpsTargetName, true),
+            LiveFpsSource.DesktopPresent => (Str.T("Str.HudDesktopSourceName"), "desktop-present", null, false),
+            _ => ("", "none", null, false),
+        };
+    }
+
+    private void SyncStandaloneMonitor()
+    {
+        lock (_standaloneGate)
+        {
+            var shouldRun = Volatile.Read(ref _disposed) == 0 && HasStandaloneLiveSubscribers && !IsRunning && !IsStopping;
+            if (!shouldRun)
+            {
+                _liveMonitor?.Stop();
+                return;
+            }
+            if (_liveMonitor is null && _createLiveMonitor is not null)
+            {
+                _liveMonitor = _createLiveMonitor();
+                _liveMonitor.FrameObserved += ForwardFrame;
+                _liveMonitor.SourceReset += NotifyLiveFpsReset;
+                _liveMonitor.StateChanged += NotifyStateChanged;
+            }
+            _liveMonitor?.Start();
+        }
+    }
+
+    private void StopStandaloneMonitor()
+    {
+        lock (_standaloneGate)
+        {
+            _liveMonitor?.Stop();
+        }
+    }
+
+    private void DisposeStandaloneMonitor()
+    {
+        ILiveHudFpsMonitor? monitor;
+        lock (_standaloneGate)
+        {
+            monitor = _liveMonitor;
+            _liveMonitor = null;
+        }
+        if (monitor is null) return;
+        monitor.FrameObserved -= ForwardFrame;
+        monitor.SourceReset -= NotifyLiveFpsReset;
+        monitor.StateChanged -= NotifyStateChanged;
+        monitor.Dispose();
+    }
     public double SampleIntervalSeconds { get; private set; }
     public SessionConditions? Conditions { get; private set; }
     public event Action<string>? AutomaticStopFailed;
@@ -54,9 +163,28 @@ public sealed class PerformanceSessionService : IDisposable
     /// <summary>开始/结束等状态变化。</summary>
     public event Action? StateChanged;
 
-    public PerformanceSessionService() : this((interval, capacity) => new MetricsSampler(interval, capacity), () => new SessionFpsRecorder()) { }
+    public PerformanceSessionService()
+        : this((interval, capacity) => new MetricsSampler(interval, capacity),
+            () => new SessionFpsRecorder(),
+            () => new LiveHudFpsMonitor(),
+            autoAttachEnabled: true)
+    { }
+
     internal PerformanceSessionService(Func<TimeSpan, int, MetricsSampler> createSampler, Func<SessionFpsRecorder> createFpsRecorder)
-    { _createSampler = createSampler; _createFpsRecorder = createFpsRecorder; }
+        : this(createSampler, createFpsRecorder, createLiveMonitor: null, autoAttachEnabled: false)
+    { }
+
+    internal PerformanceSessionService(
+        Func<TimeSpan, int, MetricsSampler> createSampler,
+        Func<SessionFpsRecorder> createFpsRecorder,
+        Func<ILiveHudFpsMonitor>? createLiveMonitor,
+        bool autoAttachEnabled)
+    {
+        _createSampler = createSampler;
+        _createFpsRecorder = createFpsRecorder;
+        _createLiveMonitor = createLiveMonitor;
+        _autoAttachEnabled = autoAttachEnabled;
+    }
 
     /// <summary>运行中最近一次各指标不可用原因（空字典 = 全部可用）。</summary>
     public IReadOnlyDictionary<string, string> CurrentUnavailableReasons
@@ -103,9 +231,17 @@ public sealed class PerformanceSessionService : IDisposable
                 return false;
             }
 
+            // Hand off from standalone HUD monitor cleanly before starting Session PresentMon (no duplicate sessions).
+            StopStandaloneMonitor();
+            NotifyLiveFpsReset();
+
             _name = string.IsNullOrWhiteSpace(name) ? DefaultSessionName() : name.Trim();
+            _sessionGamePath = gamePath;
+            _pinnedRun = run;
+            _lastAutoAttachTick = Environment.TickCount64;
             RunId = Guid.NewGuid();
             _startedAt = DateTime.Now;
+            _fpsAttachedAt = null;
             Conditions = captured;
             _clock.Restart();
             _sampleCount = 0;
@@ -116,8 +252,10 @@ public sealed class PerformanceSessionService : IDisposable
             // 0.2.0 C-E：会话期间同步跑 PresentMon（可选能力，失败降级并记录原因键）。
             _fpsRecorder = _createFpsRecorder();
             _fpsRecorder.FrameObserved += ForwardFrame;
-            _fpsRecorder.SetLiveMonitoring(_liveFpsRequested);
-            _fpsRecorder.Start(gamePath, run);
+            _fpsRecorder.StateChanged += NotifyStateChanged;
+            _fpsRecorder.SetLiveMonitoring(HasSessionLiveSubscribers);
+            if (_fpsRecorder.Start(gamePath, run))
+                _fpsAttachedAt = _startedAt;
             IsRunning = true;
             _sampler.Start();
             StateChanged?.Invoke();
@@ -127,12 +265,18 @@ public sealed class PerformanceSessionService : IDisposable
         {
             IsRunning = false;
             _clock.Stop();
-            _fpsRecorder?.Stop();
+            if (_fpsRecorder is not null)
+            {
+                _fpsRecorder.FrameObserved -= ForwardFrame;
+                _fpsRecorder.StateChanged -= NotifyStateChanged;
+                _fpsRecorder.Stop();
+            }
             _fpsRecorder = null;
             _sampler?.Dispose();
             _sampler = null;
             LatestSample = null;
             ReleaseActiveOwner();
+            SyncStandaloneMonitor();
             throw;
         }
     }
@@ -169,14 +313,24 @@ public sealed class PerformanceSessionService : IDisposable
         sampler?.Stop();
         if (sampler is not null) sampler.Sampled -= OnSample;
         var session = ToSession(DateTime.Now);
-        var recorder = _fpsRecorder;
-        if (recorder is not null) recorder.FrameObserved -= ForwardFrame;
-        IsStopping = true;
+        SessionFpsRecorder? recorder;
+        lock (_attachGate)
+        {
+            IsStopping = true;
+            recorder = _fpsRecorder;
+            _fpsRecorder = null;
+            _sessionGamePath = null;
+            _pinnedRun = null;
+        }
+        if (recorder is not null)
+        {
+            recorder.FrameObserved -= ForwardFrame;
+            recorder.StateChanged -= NotifyStateChanged;
+        }
         _clock.Stop();
         // Dispose only touches the timer on this thread; counter disposal is already deferred.
         sampler?.Dispose();
         _sampler = null;
-        _fpsRecorder = null;
         LatestSample = null;
         return (session, recorder);
     }
@@ -255,6 +409,8 @@ public sealed class PerformanceSessionService : IDisposable
         {
             IsRunning = false;
             IsStopping = false;
+            NotifyLiveFpsReset();
+            SyncStandaloneMonitor();
             if (notify) StateChanged?.Invoke();
         }
         catch (Exception ex)
@@ -291,6 +447,7 @@ public sealed class PerformanceSessionService : IDisposable
                 // exit. Saving failures leave the active snapshot for startup recovery.
             }
         }
+        DisposeStandaloneMonitor();
         _sampler?.Dispose();
         _sampler = null;
         ReleaseActiveOwner();
@@ -323,13 +480,15 @@ public sealed class PerformanceSessionService : IDisposable
             vramTotalMib,
             fps,
             fpsNote,
-            Conditions);
+            Conditions,
+            _fpsAttachedAt);
     }
 
     private async void OnSample(MetricSample sample)
     {
         LatestSample = sample;
         _sampleCount++;
+        TryDelayedAutoAttach();
         if (_sampleCount % AutosaveEverySamples == 0 && _sampler is not null)
         {
             // 快照不带 FPS（终值在 Stop 时统一解析）；FPS 不可用原因随快照落库，恢复会话可明示。
@@ -359,6 +518,56 @@ public sealed class PerformanceSessionService : IDisposable
             && t.Length <= 60
             && t.IndexOfAny(Path.GetInvalidFileNameChars()) < 0
             && !t.Any(char.IsControl);
+    }
+
+    internal void TryDelayedAutoAttach(bool force = false)
+    {
+        if (!IsRunning || IsStopping || !_autoAttachEnabled || _pinnedRun is not null)
+            return;
+        var recorder = _fpsRecorder;
+        if (recorder is null || recorder.IsAttached || recorder.UnavailableReasonKey != "Str.FpsReasonNoGameProcess")
+            return;
+        var now = Environment.TickCount64;
+        if (!force && now - _lastAutoAttachTick < 2000)
+            return;
+        if (Interlocked.Exchange(ref _autoAttachProbing, 1) != 0)
+            return;
+        _lastAutoAttachTick = now;
+
+        var runId = RunId;
+        var gamePath = _sessionGamePath;
+        if (string.IsNullOrWhiteSpace(gamePath))
+        {
+            Interlocked.Exchange(ref _autoAttachProbing, 0);
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                bool attached = false;
+                lock (_attachGate)
+                {
+                    if (Volatile.Read(ref _disposed) != 0 || !IsRunning || IsStopping || RunId != runId
+                        || !ReferenceEquals(_fpsRecorder, recorder) || recorder.IsAttached)
+                        return;
+                    attached = recorder.Start(gamePath, null);
+                    if (attached)
+                    {
+                        _fpsAttachedAt ??= DateTime.Now;
+                        recorder.SetLiveMonitoring(_sessionLiveSubscribers.Count > 0);
+                    }
+                }
+                if (attached)
+                    StateChanged?.Invoke();
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _autoAttachProbing, 0);
+            }
+        });
     }
 
     private void ReleaseActiveOwner()

@@ -12,7 +12,7 @@
         </Style>
         <!-- 二级页签（P2-13 反馈：卡片太多滚动太长，按组切换）。
              0.1.12：页签带状态徽标——不点进去也能看到每组的当前状态 -->
-        <Style x:Key="SubTabStyle" TargetType="RadioButton" BasedOn="{StaticResource ChoiceTabStyle}"/>
+        <Style x:Key="SubTabStyle" TargetType="RadioButton" BasedOn="{StaticResource BlueprintSegmentRadioStyle}"/>
         <!-- 页签状态徽标：使用主题强调色，选中时保持文字对比。 -->
         <Style x:Key="TabBadgeStyle" TargetType="Border">
             <Setter Property="CornerRadius" Value="{DynamicResource RadiusChip}"/>
@@ -60,40 +60,42 @@
                 </Grid>
             </Border>
 
-            <!-- 二级页签（用户反馈：数字振动与 ICC 合并一签）：一次只看一组卡片，徽标显示当前状态 -->
-            <WrapPanel Margin="0,0,0,14">
-                <RadioButton x:Name="SubTabResolution" GroupName="dqSub" AutomationProperties.Name="{DynamicResource Str.ResolutionTitle}" Style="{StaticResource SubTabStyle}" Tag="resolution" Checked="SubTab_Checked">
-                    <TextBlock Text="{DynamicResource Str.ResolutionTitle}"/>
-                </RadioButton>
-                <RadioButton x:Name="SubTabDlss" AutomationProperties.Name="{DynamicResource Str.TabDlss}" GroupName="dqSub"
-                             IsChecked="True" Style="{StaticResource SubTabStyle}" Tag="dlss" Checked="SubTab_Checked">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="{DynamicResource Str.TabDlss}" VerticalAlignment="Center"/>
-                        <Border x:Name="TabBadgeDlss" Style="{StaticResource TabBadgeStyle}" Visibility="Collapsed">
-                            <TextBlock x:Name="TabStatusDlss" Text="" Style="{StaticResource TabBadgeTextStyle}"/>
-                        </Border>
-                    </StackPanel>
-                </RadioButton>
-                <RadioButton GroupName="dqSub" AutomationProperties.Name="{DynamicResource Str.TabDrs}" Style="{StaticResource SubTabStyle}" Tag="drs" Checked="SubTab_Checked">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="{DynamicResource Str.TabDrs}" VerticalAlignment="Center"/>
-                        <Border x:Name="TabBadgeDrs" Style="{StaticResource TabBadgeStyle}" Visibility="Collapsed">
-                            <TextBlock x:Name="TabStatusDrs" Text="" Style="{StaticResource TabBadgeTextStyle}"/>
-                        </Border>
-                    </StackPanel>
-                </RadioButton>
-                <RadioButton x:Name="SubTabGpuIdentity" GroupName="dqSub" AutomationProperties.Name="{DynamicResource Str.GpuIdentityTitle}" Style="{StaticResource SubTabStyle}" Tag="identity" Checked="SubTab_Checked">
-                    <TextBlock Text="{DynamicResource Str.GpuIdentityTitle}"/>
-                </RadioButton>
-                <RadioButton GroupName="dqSub" AutomationProperties.Name="{DynamicResource Str.TabAdvice}" Style="{StaticResource SubTabStyle}" Tag="advice" Checked="SubTab_Checked">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="{DynamicResource Str.TabAdvice}" VerticalAlignment="Center"/>
-                        <Border x:Name="TabBadgeAdvice" Style="{StaticResource TabBadgeStyle}" Visibility="Collapsed">
-                            <TextBlock x:Name="TabStatusAdvice" Text="" Style="{StaticResource TabBadgeTextStyle}"/>
-                        </Border>
-                    </StackPanel>
-                </RadioButton>
-            </WrapPanel>
+            <!-- 二级页签：精密蓝图分段胶囊轨道，徽标显示当前状态 -->
+            <Border Style="{StaticResource BlueprintSegmentedRailStyle}" HorizontalAlignment="Left" Margin="0,0,0,16">
+                <WrapPanel>
+                    <RadioButton x:Name="SubTabResolution" GroupName="dqSub" AutomationProperties.Name="{DynamicResource Str.ResolutionTitle}" Style="{StaticResource SubTabStyle}" Tag="resolution" Checked="SubTab_Checked">
+                        <TextBlock Text="{DynamicResource Str.ResolutionTitle}"/>
+                    </RadioButton>
+                    <RadioButton x:Name="SubTabDlss" AutomationProperties.Name="{DynamicResource Str.TabDlss}" GroupName="dqSub"
+                                 IsChecked="True" Style="{StaticResource SubTabStyle}" Tag="dlss" Checked="SubTab_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{DynamicResource Str.TabDlss}" VerticalAlignment="Center"/>
+                            <Border x:Name="TabBadgeDlss" Style="{StaticResource TabBadgeStyle}" Visibility="Collapsed">
+                                <TextBlock x:Name="TabStatusDlss" Text="" Style="{StaticResource TabBadgeTextStyle}"/>
+                            </Border>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton GroupName="dqSub" AutomationProperties.Name="{DynamicResource Str.TabDrs}" Style="{StaticResource SubTabStyle}" Tag="drs" Checked="SubTab_Checked">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{DynamicResource Str.TabDrs}" VerticalAlignment="Center"/>
+                            <Border x:Name="TabBadgeDrs" Style="{StaticResource TabBadgeStyle}" Visibility="Collapsed">
+                                <TextBlock x:Name="TabStatusDrs" Text="" Style="{StaticResource TabBadgeTextStyle}"/>
+                            </Border>
+                        </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="SubTabGpuIdentity" GroupName="dqSub" AutomationProperties.Name="{DynamicResource Str.GpuIdentityTitle}" Style="{StaticResource SubTabStyle}" Tag="identity" Checked="SubTab_Checked">
+                        <TextBlock Text="{DynamicResource Str.GpuIdentityTitle}"/>
+                    </RadioButton>
+                    <RadioButton GroupName="dqSub" AutomationProperties.Name="{DynamicResource Str.TabAdvice}" Style="{StaticResource SubTabStyle}" Tag="advice" Checked="SubTab_Checked" Margin="0">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{DynamicResource Str.TabAdvice}" VerticalAlignment="Center"/>
+                            <Border x:Name="TabBadgeAdvice" Style="{StaticResource TabBadgeStyle}" Visibility="Collapsed">
+                                <TextBlock x:Name="TabStatusAdvice" Text="" Style="{StaticResource TabBadgeTextStyle}"/>
+                            </Border>
+                        </StackPanel>
+                    </RadioButton>
+                </WrapPanel>
+            </Border>
 
             <!-- 主体卡片 -->
             <views:ResolutionPanel x:Name="ResolutionContent" Visibility="Collapsed"/>

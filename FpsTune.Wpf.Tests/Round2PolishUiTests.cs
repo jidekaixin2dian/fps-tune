@@ -51,12 +51,12 @@ public sealed class Round2PolishUiTests
                     Assert.Equal(baselineHeight.Value, height, 0.25);
                     Assert.Equal(baselineTop.Value, top, 0.25);
 
-                    if (route is "games" or "opt" or "filters" or "settings" or "session")
+                    if (route is "games" or "quick" or "detect" or "opt" or "display" or "filters" or "crosshair" or "session" or "backup" or "tools" or "settings")
                         Render((FrameworkElement)main.Content, $"{route}-light");
                 }
 
                 ThemeManager.SetMode("dark");
-                foreach (var route in new[] { "games", "opt", "filters", "settings" })
+                foreach (var route in new[] { "games", "quick", "detect", "opt", "display", "filters", "crosshair", "session", "backup", "tools", "settings" })
                 {
                     main.NavigateTo(route);
                     Pump(30);

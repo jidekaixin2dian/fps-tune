@@ -22,7 +22,9 @@ public sealed record StutterEvidenceSnapshot(
     double? GpuPowerW,
     IReadOnlyList<string> BackgroundTop,
     string? HagsState,
-    string? MpoState);
+    string? MpoState,
+    string? Source = null,
+    string? TargetProcess = null);
 
 internal sealed record StutterEvidenceHistory(IReadOnlyList<StutterEvidenceSnapshot> Records, int Skipped, bool Unavailable);
 
@@ -66,7 +68,8 @@ public static class StutterEvidence
                 reading?.TemperatureC,
                 reading?.PowerW,
                 background,
-                ReadHags(), ReadMpo());
+                ReadHags(), ReadMpo(),
+                context.Source, context.TargetProcess);
             var directory = EvidenceRootOverride ?? EvidenceRoot;
             Directory.CreateDirectory(directory);
             var stamp = snapshot.At.ToLocalTime().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
@@ -90,14 +93,12 @@ public static class StutterEvidence
         try
         {
             var root = new DirectoryInfo(directory);
-            var attributes = File.GetAttributes(directory);
-            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+            if (!File.GetAttributes(directory).HasFlag(FileAttributes.Directory))
                 return new([], 0, true);
 
             var recent = new PriorityQueue<StutterEvidenceSnapshot, DateTimeOffset>();
             var skipped = 0;
-            var options = new EnumerationOptions { AttributesToSkip = FileAttributes.ReparsePoint, IgnoreInaccessible = false };
-            foreach (var file in root.EnumerateFiles("stutter-*.json", options))
+            foreach (var file in root.EnumerateFiles("stutter-*.json"))
             {
                 cancellation.ThrowIfCancellationRequested();
                 if (ReadSnapshot(file.FullName) is { } record)
@@ -179,4 +180,6 @@ public sealed record StutterEvidenceContext(
     IReadOnlyList<double> StutterFramesMs,
     double MedianMs,
     double Fps,
-    double P1Low);
+    double P1Low,
+    string? Source = null,
+    string? TargetProcess = null);

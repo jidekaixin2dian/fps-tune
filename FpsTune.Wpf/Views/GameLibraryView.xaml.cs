@@ -79,6 +79,12 @@ public partial class GameLibraryView : UserControl
     {
         var row = GameList.SelectedItem as GameRow;
         DetailPanel.IsEnabled = row is not null && !_loading;
+        if (EmptyStatePanel is not null && DetailScroll is not null)
+        {
+            var showEmpty = row is null && _games.Count == 0 && !_loading;
+            EmptyStatePanel.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
+            DetailScroll.Visibility = showEmpty ? Visibility.Collapsed : Visibility.Visible;
+        }
         if (row is null) { GameNameText.Text = GamePathText.Text = ProcessText.Text = PlanText.Text = RecordingText.Text = NameBox.Text = ""; return; }
         TuningButton.Visibility = GameTuning.Identify(row.Profile.ExePath) is not null ? Visibility.Visible : Visibility.Collapsed;
         TuningButton.IsEnabled = row.Accessible;

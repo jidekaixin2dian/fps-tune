@@ -33,19 +33,9 @@ internal static partial class UpdateRecovery
     internal static string OwnedPath(params string[] parts)
     {
         var root = Path.GetFullPath(Root);
-        RequireSnapshotPath(root);
         var path = Path.GetFullPath(Path.Combine([root, .. parts]));
         if (!path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("Update path is outside its cache.");
-        var current = root;
-        if (Directory.Exists(current) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
-            throw new InvalidDataException("Update cache must not be a filesystem link.");
-        foreach (var part in Path.GetRelativePath(root, path).Split(Path.DirectorySeparatorChar))
-        {
-            current = Path.Combine(current, part);
-            if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
-                throw new InvalidDataException("Update cache must not contain filesystem links.");
-        }
         return path;
     }
     private static void ValidId(string id)
@@ -173,30 +163,33 @@ internal static partial class UpdateRecovery
                 created = true;
                 // Installation preserves all user data in place. Only mutable settings and recovery anchors
                 // need an extra protection copy; recordings, logs, wallpapers and caches are never removed.
-                RequireSnapshotPath(source);
                 var queue = new Queue<string>();
                 foreach (var module in new[] { "backup", "display-quality", "display-icc", "screen-color", "audio-equalizer", "display-resolution" })
                 {
                     var directory = Path.Combine(source, module);
-                    if (Directory.Exists(directory)) queue.Enqueue(directory);
+                    if (Directory.Exists(directory) && !IsReparsePoint(directory)) queue.Enqueue(directory);
                 }
                 foreach (var name in new[] { "settings.json", "profiles.json", "games.json", "game-path.txt", "lang.txt", "onboarding.done",
                     "experiment/state.json", "experiment/state-v2.json", "experiment/in-flight-v2.json", "experiment/wizard.json" })
                 {
                     var file = Path.Combine(source, name);
-                    if (File.Exists(file)) Copy(file);
+                    if (File.Exists(file) && !HasLinkedSegmentInsideRoot(source, file)) Copy(file);
                 }
                 while (queue.TryDequeue(out var directory))
                 {
-                    RequireSnapshotPath(directory);
                     foreach (var child in Directory.EnumerateDirectories(directory).Order())
-                        queue.Enqueue(child);
+                    {
+                        if (!IsReparsePoint(child))
+                            queue.Enqueue(child);
+                    }
                     foreach (var file in Directory.EnumerateFiles(directory).Order())
-                        Copy(file);
+                    {
+                        if (!IsReparsePoint(file))
+                            Copy(file);
+                    }
                 }
                 void Copy(string file)
                 {
-                    RequireSnapshotPath(file);
                     if (++files > 5000) throw new IOException(Str.T("Str.UpdateSnapshotLarge"));
                     var relative = Path.GetRelativePath(source, file).Replace('\\', '/');
                     using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -220,11 +213,25 @@ internal static partial class UpdateRecovery
             throw;
         }
     }
-    private static void RequireSnapshotPath(string path)
+
+    private static bool IsReparsePoint(string path)
     {
-        for (var current = Path.GetFullPath(path); !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
-            if ((File.Exists(current) || Directory.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)
-                throw new InvalidDataException(Str.T("Str.UpdateSnapshotLink"));
+        try { return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0; }
+        catch { return false; }
+    }
+
+    // Checks segments strictly inside root without rejecting a relocated/linked user-data root itself.
+    private static bool HasLinkedSegmentInsideRoot(string root, string path)
+    {
+        var relative = Path.GetRelativePath(root, path);
+        var current = root;
+        foreach (var segment in relative.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, segment);
+            if (IsReparsePoint(current))
+                return true;
+        }
+        return false;
     }
     internal static string? ProtectedCopy(UpdateAttempt attempt)
     {

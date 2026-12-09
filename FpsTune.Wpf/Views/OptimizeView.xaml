@@ -21,21 +21,23 @@
     <TextBlock Text="{DynamicResource Str.OptIntro}" Style="{StaticResource MutedTextStyle}" Margin="0,5,0,0"/>
    </StackPanel>
   </Border>
-  <Border x:Name="PresetControlsCard" Grid.Row="1" Style="{StaticResource CardStyle}" Padding="14,12" Margin="0,0,0,20">
+  <Border x:Name="PresetControlsCard" Grid.Row="1" Style="{StaticResource CardStyle}" Padding="14,10" Margin="0,0,0,14">
    <DockPanel LastChildFill="True">
-    <TextBlock Text="{DynamicResource Str.OptimizePresets}" VerticalAlignment="Center" Margin="0,0,20,0" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13"/>
-    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-    <Button x:Name="ProfilesOpenButton" Content="{DynamicResource Str.MyProfiles}"
-            Style="{StaticResource GhostButtonStyle}" MinWidth="104" Height="38" Margin="12,0,0,0"
-            Click="ProfilesOpen_Click" ToolTip="{DynamicResource Str.ProfileManagerTip}"/>
-    <Button x:Name="DriverSettingsButton" Content="{DynamicResource Str.OptDriverTab}" Style="{StaticResource GhostButtonStyle}" Height="38" Margin="8,0,0,0" Click="DriverSettings_Click"/>
+    <TextBlock Text="{DynamicResource Str.OptimizePresets}" VerticalAlignment="Center" Margin="0,0,14,0" Foreground="{DynamicResource TextMutedBrush}" FontSize="13"/>
+    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+     <Button x:Name="ProfilesOpenButton" Content="{DynamicResource Str.MyProfiles}"
+             Style="{StaticResource GhostButtonStyle}" MinWidth="92" Height="34" Margin="12,0,0,0"
+             Click="ProfilesOpen_Click" ToolTip="{DynamicResource Str.ProfileManagerTip}"/>
+     <Button x:Name="DriverSettingsButton" Content="{DynamicResource Str.OptDriverTab}" Style="{StaticResource GhostButtonStyle}" Height="34" Margin="6,0,0,0" Click="DriverSettings_Click"/>
     </StackPanel>
-    <UniformGrid Columns="4">
-     <RadioButton x:Name="PresetBalanced" Content="{DynamicResource Str.PresetBalanced}" GroupName="preset" IsChecked="True" Style="{StaticResource PresetChoiceStyle}" ToolTip="{DynamicResource Str.TipBalanced}"/>
-     <RadioButton x:Name="PresetSafeOnly" Content="{DynamicResource Str.PresetSafe}" GroupName="preset" Style="{StaticResource PresetChoiceStyle}" ToolTip="{DynamicResource Str.TipSafe}"/>
-     <RadioButton x:Name="PresetFull" Content="{DynamicResource Str.PresetFull}" GroupName="preset" Style="{StaticResource PresetChoiceStyle}" ToolTip="{DynamicResource Str.TipFull}"/>
-     <RadioButton x:Name="PresetCustom" Content="{DynamicResource Str.PresetCustom}" GroupName="preset" Style="{StaticResource PresetChoiceStyle}" Margin="0"/>
-    </UniformGrid>
+    <Border Style="{StaticResource BlueprintSegmentedRailStyle}" HorizontalAlignment="Left">
+     <UniformGrid Columns="4">
+      <RadioButton x:Name="PresetBalanced" Content="{DynamicResource Str.PresetBalanced}" GroupName="preset" IsChecked="True" Style="{StaticResource BlueprintSegmentRadioStyle}" MinWidth="96" ToolTip="{DynamicResource Str.TipBalanced}"/>
+      <RadioButton x:Name="PresetSafeOnly" Content="{DynamicResource Str.PresetSafe}" GroupName="preset" Style="{StaticResource BlueprintSegmentRadioStyle}" MinWidth="96" ToolTip="{DynamicResource Str.TipSafe}"/>
+      <RadioButton x:Name="PresetFull" Content="{DynamicResource Str.PresetFull}" GroupName="preset" Style="{StaticResource BlueprintSegmentRadioStyle}" MinWidth="96" ToolTip="{DynamicResource Str.TipFull}"/>
+      <RadioButton x:Name="PresetCustom" Content="{DynamicResource Str.PresetCustom}" GroupName="preset" Style="{StaticResource BlueprintSegmentRadioStyle}" MinWidth="96" Margin="0"/>
+     </UniformGrid>
+    </Border>
    </DockPanel>
   </Border>
   <Grid Grid.Row="2">
@@ -96,7 +98,7 @@
                         <RadioButton Content="{DynamicResource Str.GroupSystem}" GroupName="grpfilter" Tag="系统与调度"
                                      Style="{StaticResource CategoryChoiceStyle}" Checked="GroupChip_Checked"/>
                     </WrapPanel>
-                    <WrapPanel Grid.Row="2" Margin="0,0,0,20">
+                    <WrapPanel Grid.Row="2" Margin="0,2,0,10">
                         <ComboBox x:Name="ScopeFilter" Width="170" Style="{StaticResource SelectComboBoxStyle}" SelectedIndex="0" SelectionChanged="ScopeFilter_Changed"
                                   AutomationProperties.Name="{DynamicResource Str.OptFilterLabel}">
                             <ComboBoxItem Tag="all" Content="{DynamicResource Str.OptScopeAll}"/>
@@ -211,21 +213,21 @@
      </Grid>
    </Border>
   </Grid>
-  <Border Grid.Row="3" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,16,0,0" Margin="0,16,0,0">
+  <Border Grid.Row="3" Background="{DynamicResource ConsolePanelBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusCard}" Padding="18,14" Margin="0,14,0,0">
    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-    <StackPanel>
-     <TextBlock x:Name="SelectionSummary" Text="{DynamicResource Str.PendingZero}" Foreground="{DynamicResource AccentBrush}" FontSize="15" FontWeight="{DynamicResource SmallEmphasisWeight}" Margin="0,0,12,8" TextWrapping="Wrap"/>
-     <CheckBox x:Name="ConsentCheck" Style="{StaticResource ToggleSwitchStyle}"><TextBlock Text="{DynamicResource Str.ConsentText}" FontSize="13" TextWrapping="Wrap"/></CheckBox>
+    <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+     <TextBlock x:Name="SelectionSummary" Text="{DynamicResource Str.PendingZero}" Foreground="{DynamicResource ConsoleAccentBrush}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,0,4" TextWrapping="Wrap"/>
+     <TextBlock Text="{DynamicResource Str.OptDirectReviewHint}" FontSize="13" Foreground="{DynamicResource TextMutedBrush}" TextWrapping="Wrap"/>
     </StackPanel>
     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-     <Button x:Name="RestoreButton" Content="{DynamicResource Str.RestoreAll}" Style="{StaticResource SecondaryButtonStyle}" MinWidth="110" Margin="12,0" Click="RestoreButton_Click"/>
+     <Button x:Name="RestoreButton" Content="{DynamicResource Str.RestoreAll}" Style="{StaticResource GhostButtonStyle}" Height="38" MinWidth="92" Margin="0,0,8,0" Click="RestoreButton_Click"/>
      <Button x:Name="CompareButton" Content="{DynamicResource Str.ComparisonStart}"
-             Style="{StaticResource SecondaryButtonStyle}" MinWidth="110" Height="40" Margin="0,0,12,0" Click="CompareButton_Click"
+             Style="{StaticResource SecondaryButtonStyle}" MinWidth="104" Height="38" Margin="0,0,8,0" Click="CompareButton_Click"
              ToolTip="{DynamicResource Str.ComparisonIntro}"/>
-     <Button x:Name="OneClickButton" Content="{DynamicResource Str.OneClick}"
-             Style="{StaticResource SecondaryButtonStyle}" MinWidth="110" Height="40" Margin="0,0,12,0" Click="OneClickButton_Click"
+     <Button x:Name="OneClickButton" Content="{DynamicResource Str.OptBalancedPreset}"
+             Style="{StaticResource SecondaryButtonStyle}" MinWidth="112" Height="38" Margin="0,0,8,0" Click="OneClickButton_Click"
              ToolTip="{DynamicResource Str.OneClickTip}"/>
-     <Button x:Name="ApplyButton" Content="{DynamicResource Str.OptReviewApply}" Style="{StaticResource PrimaryButtonStyle}" MinWidth="144" Height="40" Click="ApplyButton_Click"/>
+     <Button x:Name="ApplyButton" Content="{DynamicResource Str.OptReviewApply}" Style="{StaticResource PrimaryButtonStyle}" MinWidth="136" Height="38" Click="ApplyButton_Click"/>
     </StackPanel>
    </Grid>
   </Border>

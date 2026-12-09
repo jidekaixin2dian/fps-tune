@@ -118,7 +118,6 @@ public sealed class ModernWorkspaceUiTests
                 var completion = new TaskCompletionSource<NativeOptimizationEngine.ApplyReceipt>(TaskCreationOptions.RunContinuationsAsynchronously);
                 IReadOnlyList<string>? applied = null; string? appliedGame = null;
                 page.ApplyItemsOverride = (selected, game) => { calls++; applied = selected; appliedGame = game; return completion.Task; };
-                var consent = (CheckBox)page.FindName("ConsentCheck");
                 var apply = (Button)page.FindName("ApplyButton");
                 accept = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
                 var confirm = false; var observed = 0;
@@ -135,12 +134,12 @@ public sealed class ModernWorkspaceUiTests
                     else dialog.Close();
                 };
                 accept.Start();
-                consent.IsChecked = true; apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.Equal(1, observed); Assert.Equal(0, calls); Assert.True(apply.IsEnabled);
                 Assert.Equal(2, reviewCounts[0]); Assert.Equal(Visibility.Visible, hiddenStates[0]);
                 LangService.Apply(LangService.EnUs);
                 confirm = true; AppState.GamePath = @"C:\WorkspaceTest\first.exe";
-                consent.IsChecked = true; apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 Assert.Equal(1, calls);
                 Assert.Equal(2, reviewCounts[1]); Assert.Equal(Visibility.Visible, hiddenStates[1]);
                 Assert.False(((FrameworkElement)page.FindName("PresetControlsCard")).IsEnabled);
@@ -154,7 +153,6 @@ public sealed class ModernWorkspaceUiTests
                 Assert.True(((FrameworkElement)page.FindName("PresetControlsCard")).IsEnabled);
                 // A backend failure must restore controls without dropping retry choices.
                 page.ApplyItemsOverride = (_, _) => { calls++; return Task.FromException<NativeOptimizationEngine.ApplyReceipt>(new IOException("controlled backend failure")); };
-                consent.IsChecked = true;
                 apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 DlssFeedbackTests.PumpUntil(() => apply.IsEnabled);
                 Assert.Equal(2, calls); Assert.Equal(1, reviewCounts[2]); Assert.Equal(Visibility.Collapsed, hiddenStates[2]);
@@ -213,7 +211,6 @@ public sealed class ModernWorkspaceUiTests
                 {
                     page.SelectForReview(["gpu-pref", "dvr-off"]);
                     var focus = ((OptimizationItemViewModel)((ListBox)page.FindName("ItemList")).SelectedItem).Id;
-                    var consent = (CheckBox)page.FindName("ConsentCheck"); consent.IsChecked = true;
                     accept.Start(); ((Button)page.FindName("ApplyButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                     Assert.Equal(1, refreshes);
                     Assert.False(((FrameworkElement)page.FindName("OptimizationItemsCard")).IsEnabled);
@@ -224,7 +221,6 @@ public sealed class ModernWorkspaceUiTests
                     Assert.Equal(scenario == "success", page.Items.Single(i => i.Id == "dvr-off").Optimized);
                     Assert.Equal(2, page.Items.Count(i => i.IsChecked)); Assert.Equal(2, page.ItemsView.Cast<object>().Count());
                     Assert.Equal(focus, ((OptimizationItemViewModel)((ListBox)page.FindName("ItemList")).SelectedItem).Id);
-                    Assert.False(consent.IsChecked);
                     Assert.Equal(Str.T("Str.OptSelectionSummary", 2, page.Items.Count(i => i.IsChecked && i.Optimized), 0, 0),
                         ((TextBlock)page.FindName("SelectionSummary")).Text);
                     var doc = (System.Windows.Documents.FlowDocument)page.FindName("OutputDoc");
@@ -269,7 +265,6 @@ public sealed class ModernWorkspaceUiTests
                     [new("game-mode", gameName, true, true, false, "已开启游戏模式"),
                      new("gpu-pref", gpuName, false, false, false, Str.T("Str.OptFailNeedAdmin"))]));
                 page.SelectForReview(["game-mode", "gpu-pref"]);
-                var consent = (CheckBox)page.FindName("ConsentCheck"); consent.IsChecked = true;
                 var apply = (Button)page.FindName("ApplyButton");
                 accept.Start();
                 apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -321,7 +316,6 @@ public sealed class ModernWorkspaceUiTests
                 page.RefreshDetectionOverride = () => Task.FromResult(true);
                 page.ApplyItemsOverride = (_, _) => { applied++; return Task.FromResult(new NativeOptimizationEngine.ApplyReceipt("test", "", [])); };
                 page.SelectForReview(admin.Select(d => d.Id));
-                ((CheckBox)page.FindName("ConsentCheck")).IsChecked = true;
                 var apply = (Button)page.FindName("ApplyButton");
                 timer.Start();
                 apply.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -545,9 +539,8 @@ public sealed class ModernWorkspaceUiTests
             app.MainWindow = window; DlssFeedbackTests.PrepareBackgroundWindow(window); window.Show();
             try
             {
-                DlssFeedbackTests.PumpUntil(() => first.FindName("CategoryList") is StackPanel chips && chips.Children.Count > 1);
-                // 分类是单行（放不下就横向滚动），不再是会折成四行的 chips 墙。
-                var list = (StackPanel)first.FindName("CategoryList");
+                DlssFeedbackTests.PumpUntil(() => first.FindName("CategoryList") is Panel chips && chips.Children.Count > 1);
+                var list = (Panel)first.FindName("CategoryList");
                 var soft = list.Children.OfType<RadioButton>().Single(c => (string)c.Tag == "soft");
                 soft.IsChecked = true;
                 DlssFeedbackTests.PumpUntil(() => SettingsService.Current.FilterCategory == "soft");

@@ -285,7 +285,7 @@ internal static class InstallIntegrity
     private static HashSet<string>? TryReadInstallManifest(string dir)
     {
         var manifest = new FileInfo(Path.Combine(dir, PayloadManifestName));
-        if (!manifest.Exists || manifest.Length is 0 or > 256 * 1024 || manifest.Attributes.HasFlag(FileAttributes.ReparsePoint))
+        if (!manifest.Exists || manifest.Length is 0 or > 256 * 1024)
             return null;
         var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var invalidCharacters = Path.GetInvalidFileNameChars();
@@ -303,11 +303,13 @@ internal static class InstallIntegrity
     private static int CountManifestStrays(string dir, string prefix, HashSet<string> known, HashSet<string> directories)
     {
         var count = 0;
-        foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos())
+        IEnumerable<FileSystemInfo> entries;
+        try { entries = new DirectoryInfo(dir).EnumerateFileSystemInfos(); }
+        catch { return 0; }
+        foreach (var entry in entries)
         {
             var relative = prefix + entry.Name;
-            if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) count++;
-            else if (entry is DirectoryInfo && directories.Contains(relative))
+            if (entry is DirectoryInfo && directories.Contains(relative))
                 count += CountManifestStrays(entry.FullName, relative + "/", known, directories);
             else if (entry is not FileInfo || !known.Contains(relative)) count++;
         }

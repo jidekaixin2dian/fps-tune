@@ -295,6 +295,7 @@ public sealed class UpdateRecoveryTests : IDisposable
         Assert.Null(UpdateRecovery.Recent());
     }
     [Theory]
+    [Trait("Speed", "Slow")]
     [InlineData(0, "awaiting-startup", "upgrade")]
     [InlineData(2, "cancelled", "upgrade")]
     [InlineData(5, "cancelled", "upgrade")]

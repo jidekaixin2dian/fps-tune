@@ -141,8 +141,11 @@ internal static partial class UpdateRecovery
             ValidId(id);
             var directory = OwnedPath(category, id);
             if (!Directory.Exists(directory)) return true;
+            // Never traverse or delete inside a junction/symlink placed inside the update cache root
+            // (while still allowing a relocated/linked user-data root above Root).
+            if (HasLinkedSegmentInsideRoot(Path.GetFullPath(Root), directory)) return false;
             var entries = Directory.GetFileSystemEntries(directory);
-            if (entries.Any(e => !File.Exists(e) || !allowed(Path.GetFileName(e)))) return false;
+            if (entries.Any(e => !File.Exists(e) || IsReparsePoint(e) || !allowed(Path.GetFileName(e)))) return false;
             // Validate every path before any deletion, and hold leases so in-use files abort the whole cleanup.
             var paths = entries.Select(e => OwnedPath(category, id, Path.GetFileName(e))).ToArray();
             foreach (var path in paths) leases.Add(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Delete));

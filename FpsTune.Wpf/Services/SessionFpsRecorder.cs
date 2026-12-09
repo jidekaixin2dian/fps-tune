@@ -30,16 +30,28 @@ public sealed class SessionFpsRecorder
     private Task<string?>? _errorTask;
     private FileStream? _outputFile;
     private int _limitReached;
+    private int _stopping;
+    private long _framesObserved;
     private string? _unavailableReasonKey;
     private string? _parseError;
     private readonly LiveFrameWindow _live = new();
     internal void SetLiveMonitoring(bool enabled) => _live.SetEnabled(enabled);
     internal LiveFpsSnapshot? ReadLive() => UnavailableReasonKey is null ? _live.Read() : null;
+    internal bool IsAttached => _proc is not null;
 
     /// <summary>每收到一帧触发的钩子（0.5.0 M4：HUD 帧时间折线的数据源）。仅在采集进行中有事件。</summary>
     internal event Action<double>? FrameObserved;
+    /// <summary>Fires when live stderr or early child exit changes the capture availability state.</summary>
+    internal event Action? StateChanged;
+
     internal void ObserveFrame(double ms)
     {
+        var count = Interlocked.Increment(ref _framesObserved);
+        if (count == 1 && Volatile.Read(ref _unavailableReasonKey) == "Str.FpsReasonEventsLost")
+        {
+            Volatile.Write(ref _unavailableReasonKey, null);
+            StateChanged?.Invoke();
+        }
         _live.Add(ms);
         FrameObserved?.Invoke(ms);
     }
@@ -52,34 +64,25 @@ public sealed class SessionFpsRecorder
         Action<Process>? kill = null)
     {
         _findPresentMon = findPresentMon ?? PresentMonLocator.Probe;
-        _findGameProcess = findGameProcess ?? (path =>
-        {
-            if (string.IsNullOrWhiteSpace(path))
-                return null;
-            var name = Path.GetFileNameWithoutExtension(path);
-            var procs = Process.GetProcessesByName(name);
-            try
-            {
-                // 进程名命中后还要求完整路径与档案一致：改名冒充的进程不允许进入会话采样。
-                foreach (var process in procs)
-                {
-                    if (ProcessIdentity.MatchesPath(process, path))
-                        return process;
-                    process.Dispose();
-                }
-                return null;
-            }
-            catch
-            {
-                foreach (var process in procs)
-                    process.Dispose();
-                return null;
-            }
-        });
+        _findGameProcess = findGameProcess ?? ProcessIdentity.FindGameProcess;
         _start = startProcess ?? Process.Start;
         _verifyExecutable = startProcess is null;
         _readOutput = readOutput;
-        _kill = kill ?? (p => { try { p.Kill(entireProcessTree: true); } catch { /* 已退出即达标 */ } });
+        _kill = kill ?? GracefulStopPresentMon;
+    }
+
+    internal static string SessionEtwName => $"FpsTune-Session-{Environment.ProcessId}";
+
+    private static void GracefulStopPresentMon(Process p)
+    {
+        try
+        {
+            NativeEtwControl.StopSession(SessionEtwName);
+            if (p.WaitForExit(1500))
+                return;
+        }
+        catch { }
+        try { p.Kill(entireProcessTree: true); } catch { /* 已退出即达标 */ }
     }
 
     /// <summary>不可用原因的资源键（Start 失败或 Stop 解析失败时非空）。</summary>
@@ -93,9 +96,11 @@ public sealed class SessionFpsRecorder
     internal bool Start(string? gamePath, GameProcessRun? expected)
     {
         if (_proc is not null) return false;
-        _unavailableReasonKey = null;
+        Volatile.Write(ref _unavailableReasonKey, null);
         _parseError = null;
-        _limitReached = 0;
+        Interlocked.Exchange(ref _limitReached, 0);
+        Interlocked.Exchange(ref _stopping, 0);
+        Interlocked.Exchange(ref _framesObserved, 0);
         var pm = _findPresentMon();
         if (pm is null)
         {
@@ -144,7 +149,7 @@ public sealed class SessionFpsRecorder
                 _unavailableReasonKey = "Str.FpsReasonIncompatible";
                 return false;
             }
-            foreach (var arg in PresentMonSampler.BuildV2Arguments("FpsTune-Session", gameId, ""))
+            foreach (var arg in PresentMonSampler.BuildV2Arguments(SessionEtwName, gameId, "", lightLiveMode: true))
                 psi.ArgumentList.Add(arg);
             using var verified = _verifyExecutable ? TrustedCaptureTool.OpenVerified(pm) : null;
             _proc = _start(psi);
@@ -202,6 +207,7 @@ public sealed class SessionFpsRecorder
 
     internal SessionFpsStats? Stop(bool parse)
     {
+        Interlocked.Exchange(ref _stopping, 1);
         var proc = _proc;
         var readTask = _readTask;
         var capture = _captureTask;
@@ -333,7 +339,7 @@ public sealed class SessionFpsRecorder
         while (reader.ReadLine() is { } line) yield return line;
     }
 
-    private static async Task<string?> DrainErrorsAsync(Process process)
+    private async Task<string?> DrainErrorsAsync(Process process)
     {
         var buffer = new char[4096];
         var line = new System.Text.StringBuilder();
@@ -343,8 +349,20 @@ public sealed class SessionFpsRecorder
         {
             if (line.Length == 0) return;
             var message = line.ToString();
+            var hadPermission = permissionDenied;
+            var hadLoss = lostEvents > 0;
             permissionDenied |= PresentMonSampler.HasPermissionError(message);
             lostEvents = Math.Max(lostEvents, PresentMonSampler.MaxLostEvents([message]));
+            if (permissionDenied && !hadPermission && Volatile.Read(ref _stopping) == 0)
+            {
+                Volatile.Write(ref _unavailableReasonKey, "Str.FpsReasonNoPermission");
+                StateChanged?.Invoke();
+            }
+            else if (lostEvents > 0 && !hadLoss && !permissionDenied && Volatile.Read(ref _framesObserved) == 0 && Volatile.Read(ref _stopping) == 0)
+            {
+                Volatile.Write(ref _unavailableReasonKey, "Str.FpsReasonEventsLost");
+                StateChanged?.Invoke();
+            }
             line.Clear();
         }
         int length;
@@ -359,7 +377,23 @@ public sealed class SessionFpsRecorder
             }
         }
         ClassifyLine();
-        return permissionDenied ? CaptureGuidance.NoPermission : lostEvents > 0 ? CaptureGuidance.EventsLost : null;
+        var reason = permissionDenied ? CaptureGuidance.NoPermission : lostEvents > 0 ? CaptureGuidance.EventsLost : null;
+        // Surface unexpected early PresentMon exit live so the HUD does not stay stuck on "waiting for frames".
+        if (Volatile.Read(ref _stopping) == 0 && Volatile.Read(ref _framesObserved) == 0)
+        {
+            var key = reason switch
+            {
+                CaptureGuidance.NoPermission => "Str.FpsReasonNoPermission",
+                CaptureGuidance.EventsLost => "Str.FpsReasonEventsLost",
+                _ => "Str.FpsReasonParseFailed",
+            };
+            if (Volatile.Read(ref _unavailableReasonKey) != key)
+            {
+                Volatile.Write(ref _unavailableReasonKey, key);
+                StateChanged?.Invoke();
+            }
+        }
+        return reason;
     }
 
     private static void CleanupOutput(FileStream? file, Task? capture)

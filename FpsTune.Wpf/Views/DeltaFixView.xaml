@@ -18,41 +18,41 @@
                         <TextBlock Text="{DynamicResource Str.DeltaFixWizardTitle}" Style="{StaticResource SectionLabelStyle}"/>
                         <UniformGrid Columns="3" Margin="0,12,0,0">
                             <Border x:Name="StepPill1" Background="{DynamicResource SurfaceAltBrush}" CornerRadius="{DynamicResource RadiusControl}"
-                                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="12,10" Margin="0,0,10,0">
+                                    BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="1" Padding="14,12" Margin="0,0,10,0">
                                 <StackPanel Orientation="Horizontal">
-                                    <Border Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Center">
-                                        <TextBlock Text="1" Foreground="{DynamicResource AccentBrush}" FontWeight="{DynamicResource SmallEmphasisWeight}"
+                                    <Border Width="28" Height="28" CornerRadius="14" Background="{DynamicResource ConsoleSelectedBrush}" VerticalAlignment="Center">
+                                        <TextBlock Text="1" Foreground="{DynamicResource ConsoleAccentBrush}" FontWeight="SemiBold"
                                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
-                                    <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
                                         <TextBlock Text="{DynamicResource Str.DeltaFixStepScan}" Style="{StaticResource MutedTextStyle}" FontSize="13"/>
-                                        <TextBlock x:Name="StepState1" Text="{DynamicResource Str.DeltaFixStatePending}" FontSize="13.5"/>
+                                        <TextBlock x:Name="StepState1" Text="{DynamicResource Str.DeltaFixStatePending}" FontSize="13.5" FontWeight="Medium"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
                             <Border x:Name="StepPill2" Background="{DynamicResource SurfaceAltBrush}" CornerRadius="{DynamicResource RadiusControl}"
-                                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="12,10" Margin="0,0,10,0">
+                                    BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="1" Padding="14,12" Margin="0,0,10,0">
                                 <StackPanel Orientation="Horizontal">
-                                    <Border Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Center">
-                                        <TextBlock Text="2" Foreground="{DynamicResource AccentBrush}" FontWeight="{DynamicResource SmallEmphasisWeight}"
+                                    <Border Width="28" Height="28" CornerRadius="14" Background="{DynamicResource ConsoleSelectedBrush}" VerticalAlignment="Center">
+                                        <TextBlock Text="2" Foreground="{DynamicResource ConsoleAccentBrush}" FontWeight="SemiBold"
                                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
-                                    <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
                                         <TextBlock Text="{DynamicResource Str.DeltaFixStepPso}" Style="{StaticResource MutedTextStyle}" FontSize="13"/>
-                                        <TextBlock x:Name="StepState2" Text="{DynamicResource Str.DeltaFixStatePending}" FontSize="13.5"/>
+                                        <TextBlock x:Name="StepState2" Text="{DynamicResource Str.DeltaFixStatePending}" FontSize="13.5" FontWeight="Medium"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>
                             <Border x:Name="StepPill3" Background="{DynamicResource SurfaceAltBrush}" CornerRadius="{DynamicResource RadiusControl}"
-                                    BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="12,10">
+                                    BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="1" Padding="14,12">
                                 <StackPanel Orientation="Horizontal">
-                                    <Border Width="24" Height="24" CornerRadius="12" Background="{DynamicResource AccentSoftBrush}" VerticalAlignment="Center">
-                                        <TextBlock Text="3" Foreground="{DynamicResource AccentBrush}" FontWeight="{DynamicResource SmallEmphasisWeight}"
+                                    <Border Width="28" Height="28" CornerRadius="14" Background="{DynamicResource ConsoleSelectedBrush}" VerticalAlignment="Center">
+                                        <TextBlock Text="3" Foreground="{DynamicResource ConsoleAccentBrush}" FontWeight="SemiBold"
                                                    HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                     </Border>
-                                    <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+                                    <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
                                         <TextBlock Text="{DynamicResource Str.DeltaFixStepSaved}" Style="{StaticResource MutedTextStyle}" FontSize="13"/>
-                                        <TextBlock x:Name="StepState3" Text="{DynamicResource Str.DeltaFixStatePending}" FontSize="13.5"/>
+                                        <TextBlock x:Name="StepState3" Text="{DynamicResource Str.DeltaFixStatePending}" FontSize="13.5" FontWeight="Medium"/>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>

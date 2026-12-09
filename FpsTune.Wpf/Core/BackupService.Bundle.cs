@@ -41,13 +41,6 @@ public static partial class BackupService
         return roots;
     }
 
-    private static void RequireOrdinaryPath(string path)
-    {
-        for (var part = Path.GetFullPath(path); !string.IsNullOrEmpty(part); part = Path.GetDirectoryName(part))
-            if ((File.Exists(part) || Directory.Exists(part)) && (File.GetAttributes(part) & FileAttributes.ReparsePoint) != 0)
-                throw new InvalidDataException(Str.T("Str.BundleLinkedPath"));
-    }
-
     private static bool SafeParts(string name) => name.Length <= 512 && !name.Contains('\\')
         && name.Split('/').All(p => p.Length > 0 && p is not "." and not ".." && p.IndexOfAny(Path.GetInvalidFileNameChars()) < 0);
 
@@ -126,17 +119,14 @@ public static partial class BackupService
         foreach (var (module, root) in roots)
         {
             if (!Directory.Exists(root)) continue;
-            RequireOrdinaryPath(root);
             var pending = new Stack<(string Path, int Depth)>(); pending.Push((root, 0));
             while (pending.TryPop(out var dir))
             {
-                RequireOrdinaryPath(dir.Path);
                 var entries = module == "power-details"
                     ? Directory.EnumerateFiles(dir.Path, PowerDetailsJournal.FileName)
                     : Directory.EnumerateFileSystemEntries(dir.Path);
                 foreach (var entry in entries)
                 {
-                    RequireOrdinaryPath(entry);
                     if (Directory.Exists(entry)) { if (dir.Depth < 2) pending.Push((entry, dir.Depth + 1)); continue; }
                     var relative = Path.GetRelativePath(root, entry).Replace('\\', '/');
                     if (!IsBundleCandidate(module, relative)) continue;
@@ -222,7 +212,6 @@ public static partial class BackupService
             }
             var target = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
             if (!target.StartsWith(Path.GetFullPath(root) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
-            RequireOrdinaryPath(target);
             if (module == "power-details" && PowerDetailsJournal.IsEmptyBackup(bytes)) { duplicates++; continue; }
             var replaceEmptyPowerBackup = false;
             if (File.Exists(target))
@@ -238,13 +227,10 @@ public static partial class BackupService
         // Publish complete validated files only; a retry can safely skip files from an interrupted import.
         foreach (var file in staged.OrderBy(f => Path.GetFileName(f.Target) == RestoreJournalFileName))
         {
-            RequireOrdinaryPath(file.Target);
             Directory.CreateDirectory(Path.GetDirectoryName(file.Target)!);
-            RequireOrdinaryPath(file.Target);
             if (file.Original is not null)
             {
                 var saved = Path.Combine(BackupDir, "history", "import-" + Convert.ToHexString(SHA256.HashData(file.Original)) + ".json");
-                RequireOrdinaryPath(saved);
                 if (!File.Exists(saved)) PublishImportedFile(saved, file.Original);
             }
             PublishImportedFile(file.Target, file.Bytes, file.ReplaceEmptyPowerBackup);
@@ -255,7 +241,6 @@ public static partial class BackupService
     private static void PublishImportedFile(string target, byte[] bytes, bool replaceEmptyPowerBackup = false)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        RequireOrdinaryPath(target);
         var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {

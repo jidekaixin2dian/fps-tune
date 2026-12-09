@@ -313,6 +313,7 @@ public static class UpdateService
             targetFile + ".part");
 
     private const int AttemptsPerSource = 3;
+    internal static Func<int, TimeSpan>? RetryDelayOverride { get; set; }
 
     private static async Task DownloadCoreAsync(string url, string targetFile, Action<double>? progress,
         CancellationToken cancellationToken, long maximumBytes, bool allowMirror, string partial)
@@ -342,7 +343,11 @@ public static class UpdateService
                 catch (InvalidOperationException) { throw; }
                 catch (Exception ex) { failure = ex; }
                 if (attempt < AttemptsPerSource)
-                    await Task.Delay(TimeSpan.FromMilliseconds(600 * attempt), cancellationToken).ConfigureAwait(false);
+                {
+                    var delay = RetryDelayOverride?.Invoke(attempt) ?? TimeSpan.FromMilliseconds(600 * attempt);
+                    if (delay > TimeSpan.Zero)
+                        await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+                }
             }
         }
         throw failure ?? new IOException(Str.T("Str.UpdateDownloadIncomplete"));

@@ -35,7 +35,8 @@ public sealed class ReadabilityAndFramesUiTests
                 Assert.Equal(new[] { "dvr-off", "game-mode" }, view.ItemsView.Cast<OptimizationItemViewModel>().Select(i => i.Id).Order());
                 Assert.Equal("", ((TextBox)view.FindName("SearchBox")).Text);
                 Assert.NotNull(((ListBox)view.FindName("ItemList")).SelectedItem);
-                Assert.False(((CheckBox)view.FindName("ConsentCheck")).IsChecked);
+                Assert.Null(view.FindName("ConsentCheck"));
+                Assert.True(((Button)view.FindName("ApplyButton")).IsEnabled);
             }
             finally { window.Close(); }
         });
@@ -288,7 +289,7 @@ public sealed class ReadabilityAndFramesUiTests
                         if (page is SessionView)
                         {
                             var guide = (Expander)page.FindName("GettingStarted");
-                            Assert.True(guide.IsExpanded); guide.IsExpanded = false; Assert.False(guide.IsExpanded); guide.IsExpanded = true;
+                            Assert.False(guide.IsExpanded); guide.IsExpanded = true; Assert.True(guide.IsExpanded); guide.IsExpanded = false;
                         }
                         Capture(window, route + "-" + theme, report);
                         if (page is SettingsView)
