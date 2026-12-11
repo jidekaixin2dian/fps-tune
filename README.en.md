@@ -1,11 +1,11 @@
 # FPS Tune · fps-tune
 
-[简体中文](README.md) · [English](README.en.md) · [Official downloads](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.2)
+[简体中文](README.md) · [English](README.en.md) · [Official downloads](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.3)
 
 Windows system tuning and performance measurement: detect → review → apply → measure → restore.
 Available through a desktop interface and command-line tools.
 
-[![release](https://img.shields.io/github/v/release/jidekaixin2dian/fps-tune?style=flat)](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.2)
+[![release](https://img.shields.io/github/v/release/jidekaixin2dian/fps-tune?style=flat)](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.3)
 ![platform](https://img.shields.io/badge/Windows-10%2F11%20x64-blue?style=flat)
 [![license](https://img.shields.io/github/license/jidekaixin2dian/fps-tune?style=flat)](LICENSE)
 [![build](https://img.shields.io/github/actions/workflow/status/jidekaixin2dian/fps-tune/build.yml?branch=main&label=build&style=flat)](https://github.com/jidekaixin2dian/fps-tune/actions/workflows/build.yml)
@@ -13,14 +13,14 @@ Available through a desktop interface and command-line tools.
 
 ## Versions and downloads
 
-**[v0.9.2](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.2)** runs on Windows 10/11 x64 versions that support .NET 10. Use the full offline installer for a first install. In-app updates use the same installer.
+**[v0.9.3](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.3)** runs on Windows 10/11 x64 versions that support .NET 10. Use the full offline installer for a first install. In-app updates use the same installer.
 
 | File | Purpose |
 |---|---|
-| [FpsTune-Setup-0.9.2.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.2/FpsTune-Setup-0.9.2.exe) | **Full offline installer** with the .NET runtime included. |
-| [FpsTune-Setup-Lite-0.9.2.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.2/FpsTune-Setup-Lite-0.9.2.exe) | **Lite online installer** that downloads the runtime from Microsoft if needed. |
-| [FpsTune-Portable-0.9.2.zip](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.2/FpsTune-Portable-0.9.2.zip) | **Portable ZIP**. Extract and run with the [.NET 10 Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed (x64, 10.0.12 or a later .NET 10 patch). |
-| [SHA256SUMS-v0.9.2.txt](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.2/SHA256SUMS-v0.9.2.txt) | Check each download with `Get-FileHash -Algorithm SHA256 <file>`. |
+| [FpsTune-Setup-0.9.3.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.3/FpsTune-Setup-0.9.3.exe) | **Full offline installer** with the .NET runtime included. |
+| [FpsTune-Setup-Lite-0.9.3.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.3/FpsTune-Setup-Lite-0.9.3.exe) | **Lite online installer** that downloads the runtime from Microsoft if needed. |
+| [FpsTune-Portable-0.9.3.zip](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.3/FpsTune-Portable-0.9.3.zip) | **Portable ZIP**. Extract and run with the [.NET 10 Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed (x64, 10.0.12 or a later .NET 10 patch). |
+| [SHA256SUMS-v0.9.3.txt](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.3/SHA256SUMS-v0.9.3.txt) | Check each download with `Get-FileHash -Algorithm SHA256 <file>`. |
 
 The application is currently unsigned, so Windows may show an unknown publisher. Verify the source and checksum before running. A checksum verifies matching content; it does not replace a publisher signature.
 Portable and installer packages include complete LICENSE and third-party notices. Full texts are also available under Settings → About → Open-source licenses and CLI `-License`.
