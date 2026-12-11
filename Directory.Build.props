@@ -59,8 +59,8 @@
     <!-- 0.8.0 = 可靠性与可诊断性：目录形状改由 catalog.lock.json 守门、检测单项失败不再拖垮整批并标记过期快照、
           静默降级记进 failure-log 随诊断包导出、方案扩 ICC 滤色与数字振动、优化项 48→49 并区分「缺硬件就跳过」、
           测试分 Fast/Slow 两层（0.7.0 已发布，不再覆盖同名产物） -->
-    <!-- 0.9.2 = 帧率采集可靠性与悬浮窗上屏回退、去繁琐交互精简、全站钴蓝蓝图统一与 Lucide 图标库 -->
-    <VersionPrefix>0.9.2</VersionPrefix>
+    <!-- 0.9.3 = Fix license verification on LF checkouts. -->
+    <VersionPrefix>0.9.3</VersionPrefix>
     <VersionSuffix></VersionSuffix>
     <Product>FPS 帧律</Product>
     <Description>通用 FPS · Windows 系统层帧率优化工具</Description>

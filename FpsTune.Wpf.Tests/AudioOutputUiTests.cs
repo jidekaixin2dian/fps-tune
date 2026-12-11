@@ -50,7 +50,7 @@ public sealed class AudioOutputUiTests
                 app.MainWindow = window;
                 DlssFeedbackTests.PrepareBackgroundWindow(window);
                 window.Show();
-                DlssFeedbackTests.PumpUntil(() => panel.DefaultOutputText.Text.Length > 0);
+                DlssFeedbackTests.PumpUntil(() => panel.DefaultOutputText.Text.Length > 0 && panel.FollowNowButton.IsEnabled);
 
                 Assert.Equal(Str.T("Str.EqDefaultOutput", speakers.Name), panel.DefaultOutputText.Text);
                 Assert.Equal(headset.Name, ((AudioOutput)panel.OutputCombo.SelectedItem).Name);
@@ -64,6 +64,7 @@ public sealed class AudioOutputUiTests
                 Screenshot(panel, "audio-output-dark", "dark");
 
                 // 「跟到 音箱」：写到新的默认设备，状态行变成「均衡器写在 音箱」。
+                DlssFeedbackTests.PumpUntil(() => panel.FollowNowButton.IsEnabled);
                 panel.FollowNowButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 DlssFeedbackTests.PumpUntil(() => panel.FollowNowButton.Visibility == Visibility.Collapsed);
                 Assert.Equal(Str.T("Str.EqWrittenTo", speakers.Name), panel.WrittenToText.Text);
