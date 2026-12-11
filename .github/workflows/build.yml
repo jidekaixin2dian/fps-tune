@@ -65,6 +65,44 @@ jobs:
           }
           ./build-installer.ps1 -IsccPath $iscc
 
+      - name: Install the offline package and open the main window
+        if: github.event_name != 'pull_request'
+        shell: powershell
+        timeout-minutes: 5
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = @(Get-ChildItem dist/installer/FpsTune-Setup-*.exe | Where-Object Name -NotMatch '-Lite-')
+          if ($setup.Count -ne 1) { throw 'Expected one offline installer.' }
+          $dir = Join-Path $env:RUNNER_TEMP 'FpsTune-installed'
+          $install = Start-Process $setup[0].FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Setup exit: $($install.ExitCode)" }
+          $exe = Join-Path $dir 'FpsTune.exe'
+          $check = ./tools/invoke-cli-check.ps1 -Executable $exe -CliArguments @('-InstallCheck', '-Json') | ConvertFrom-Json
+          if ($check.managed -ne $true) { throw 'Installed copy was not recognized.' }
+
+          Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+          $element = [System.Windows.Automation.AutomationElement]
+          $home = New-Object System.Windows.Automation.PropertyCondition($element::AutomationIdProperty, 'DockHome')
+          $app = Start-Process $exe -PassThru
+          try {
+            $limit = [DateTime]::UtcNow.AddSeconds(75)
+            do {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) { throw "App exited during startup: $($app.ExitCode)" }
+              if ($app.MainWindowHandle -eq 0 -or -not $app.Responding) { continue }
+              try {
+                $window = $element::FromHandle($app.MainWindowHandle)
+                $tab = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $home)
+                if ($tab -and -not $tab.Current.IsOffscreen) { break }
+              } catch [System.Windows.Automation.ElementNotAvailableException] { continue }
+            } while ([DateTime]::UtcNow -lt $limit)
+            if (-not $tab -or $tab.Current.IsOffscreen) { throw 'Home tab did not appear in the installed app.' }
+            Write-Host "Offline setup passed; installed app opened its home tab: $($tab.Current.Name)"
+          } finally {
+            if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit() }
+          }
+
       - name: Upload artifact
         # 公开仓库的 PR 构建产物可被任何人下载；未签名的 PR exe 会被冒充为官方版本，
         # 因此只在 main 推送与手动触发时上传，PR 仅保留构建与测试结果。
