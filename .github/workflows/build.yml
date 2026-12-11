@@ -82,7 +82,7 @@ jobs:
 
           Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
           $element = [System.Windows.Automation.AutomationElement]
-          $home = New-Object System.Windows.Automation.PropertyCondition($element::AutomationIdProperty, 'DockHome')
+          $homeTab = New-Object System.Windows.Automation.PropertyCondition($element::AutomationIdProperty, 'DockHome')
           $app = Start-Process $exe -PassThru
           try {
             $limit = [DateTime]::UtcNow.AddSeconds(75)
@@ -93,7 +93,7 @@ jobs:
               if ($app.MainWindowHandle -eq 0 -or -not $app.Responding) { continue }
               try {
                 $window = $element::FromHandle($app.MainWindowHandle)
-                $tab = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $home)
+                $tab = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $homeTab)
                 if ($tab -and -not $tab.Current.IsOffscreen) { break }
               } catch [System.Windows.Automation.ElementNotAvailableException] { continue }
             } while ([DateTime]::UtcNow -lt $limit)
