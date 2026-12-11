@@ -29,6 +29,7 @@ public sealed class SessionBudgetUiTests
         for (var i = 0; i < 120; i++)
             lines.Add($"game.exe,1,0x1,DXGI,0,0,0,Composed: Flip,10,{16.0 + (i % 3) * 0.4:0.000},2.5,3.0,1.0,14.0,{15.5:0.000},1.0,{4.0 + (i % 2):0.000},16.5,0.4,25.0");
         File.WriteAllLines(Path.Combine(dir, "frames.csv"), lines);
+        File.WriteAllText(Path.Combine(dir, "run.json"), System.Text.Json.JsonSerializer.Serialize(new { frames = lines.Count - 1 }));
     }
 
     private static void OpenSessionPage(Application app, MainWindow main, out SessionView page, out ListBox games)
