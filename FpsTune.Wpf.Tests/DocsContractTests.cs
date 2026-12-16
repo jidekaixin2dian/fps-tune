@@ -16,7 +16,13 @@ namespace FpsTune.Wpf.Tests;
 /// </summary>
 public class DocsContractTests
 {
-    /// <summary>会被本守卫检查的文档。</summary>
+    private static IEnumerable<string> CommandDocs()
+    {
+        foreach (var file in ReadmeFiles) yield return file;
+        yield return "SKILL.md";
+        if (File.Exists(Path.Combine(RepoRoot(), "TESTING.md"))) yield return "TESTING.md";
+    }
+
     private static readonly string[] ReadmeFiles = { "README.md", "README.en.md" };
 
     /// <summary>
@@ -162,7 +168,7 @@ public class DocsContractTests
         var offenders = new List<string>();
         var scanned = 0;
 
-        foreach (var file in ReadmeFiles.Concat(new[] { "TESTING.md" }))
+        foreach (var file in CommandDocs())
         {
             var lines = File.ReadAllLines(RepoFile(file), Encoding.UTF8);
             for (var i = 0; i < lines.Length; i++)
@@ -178,7 +184,7 @@ public class DocsContractTests
             }
         }
 
-        Assert.True(scanned > 0, "三份文档里一个 FpsTune.exe -动词 都没扫到——命令正则已经对不上文档写法，守卫成了摆设");
+        Assert.True(scanned > 0, "受检文件里一个 FpsTune.exe -动词 都没扫到——命令正则已经对不上文档写法，守卫成了摆设");
         Assert.True(offenders.Count == 0,
             "文档教了程序不认识的 CLI 动词，照抄只会得到「未知动词」：" + Environment.NewLine
             + string.Join(Environment.NewLine, offenders));
@@ -195,7 +201,7 @@ public class DocsContractTests
         var offenders = new List<string>();
         var scanned = 0;
 
-        foreach (var file in ReadmeFiles.Concat(new[] { "TESTING.md" }))
+        foreach (var file in CommandDocs().Append(".github/workflows/build.yml"))
         {
             var lines = File.ReadAllLines(RepoFile(file), Encoding.UTF8);
             for (var i = 0; i < lines.Length; i++)
@@ -213,7 +219,7 @@ public class DocsContractTests
             }
         }
 
-        Assert.True(scanned > 0, "三份文档里一个 tools\\*.ps1 引用都没扫到——脚本正则已经对不上文档写法，守卫成了摆设");
+        Assert.True(scanned > 0, "受检文件里一个 tools\\*.ps1 引用都没扫到——脚本正则已经对不上文档写法，守卫成了摆设");
         Assert.True(offenders.Count == 0,
             "文档引用了不存在的脚本：" + Environment.NewLine + string.Join(Environment.NewLine, offenders));
     }

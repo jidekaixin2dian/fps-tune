@@ -49,7 +49,8 @@ public sealed class GameWorkspaceUiTests
             DeltaFrameFixService.DxCacheDirOverride = Path.Combine(root, "DXCache");
             GameTuningChecks.ReadOverride = MockChecks;
             var data = new GameData(root);
-            var window = new MainWindow { Width = width, Height = height };
+            // 小桌面会把初始窗口缩到默认最小宽度。离屏渲染按用例指定的尺寸布局。
+            var window = new MainWindow { MinWidth = width, MinHeight = height, Width = width, Height = height };
             app.MainWindow = window;
             PrepareBackgroundWindow(window);
             try
