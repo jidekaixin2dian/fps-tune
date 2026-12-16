@@ -365,7 +365,7 @@ public partial class ConsoleView : UserControl
         var headerLinkFont = ultra ? 16 : large ? 15 : 13;
         TunedLabelText.FontSize = headerLinkFont;
         TunedText.FontSize = ultra ? 18 : large ? 16.5 : 14;
-        foreach (var btn in new[] { BottleneckButton, HeaderQuickButton, QuickDeltaFixButton, HomeStutterHistoryButton, UtilitiesButton })
+        foreach (var btn in new[] { BottleneckButton, HeaderQuickButton, QuickTuningButton, HomeStutterHistoryButton, UtilitiesButton })
         {
             btn.FontSize = headerLinkFont;
             btn.Height = ultra ? 42 : large ? 38 : 34;

@@ -191,6 +191,27 @@ public static class GpuIdentityService
         return new(instanceId, name, text, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))));
     }
 
+    internal sealed record DriverTarget(string Path, string Fingerprint);
+
+    internal static DriverTarget? UniqueNvidiaDriver()
+    {
+        var scan = ScanDevices();
+        if (scan.EnumerationFailed || scan.Failures.Count != 0 || scan.Devices is not [var device]) return null;
+        var key = @"SYSTEM\CurrentControlSet\Enum\" + device.InstanceId;
+        var driver = RegistryHelper.ReadValue(RegistryHive.LocalMachine, key, "Driver") as string;
+        if (driver is null || !Regex.IsMatch(driver, @"^\{4d36e968-e325-11ce-bfc1-08002be10318\}\\[0-9]{4}$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return null;
+        if (ReadTarget(device.InstanceId).Fingerprint != device.Fingerprint) return null;
+        return new(@"SYSTEM\CurrentControlSet\Control\Class\" + driver, device.Fingerprint);
+    }
+
+    internal static void VerifyDriverTarget(BackupRecord record)
+    {
+        if (UniqueNvidiaDriver() is not { } target || !target.Path.Equals(record.Path, StringComparison.OrdinalIgnoreCase) ||
+            target.Fingerprint != record.DeviceFingerprint)
+            throw new BackupCompatibilityException(Str.T("Str.GpuIdentityChanged"));
+    }
+
     internal static void VerifyIdentity(BackupRecord record)
     {
         var instance = record.Path[@"SYSTEM\CurrentControlSet\Enum\".Length..];

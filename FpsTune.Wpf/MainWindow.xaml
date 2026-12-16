@@ -125,8 +125,8 @@
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <StackPanel x:Name="SubNavTabs" Orientation="Horizontal" VerticalAlignment="Center"/>
                     <StackPanel x:Name="SubNavActions" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
-                        <Button x:Name="SubNavTuningButton" Content="{DynamicResource Str.ConsoleDockTuning}" Tag="{StaticResource ConsoleSettingsIcon}"
-                                Style="{StaticResource ConsoleLinkStyle}" Click="SubNavTuning_Click"/>
+                        <Button x:Name="TuningReturnButton" Content="{DynamicResource Str.TuneBack}"
+                                Style="{StaticResource ConsoleLinkStyle}" Click="TuningReturn_Click"/>
                     </StackPanel>
                 </Grid>
             </Border>

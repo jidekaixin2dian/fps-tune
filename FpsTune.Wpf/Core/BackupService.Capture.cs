@@ -105,19 +105,18 @@ public static partial class BackupService
     }
 
     /// <summary>0.2.2 M4：枚举全部备份文件里的未还原记录（供改动总览）。只读。</summary>
-    internal static IReadOnlyList<(string FileName, DateTime LastWrite, BackupRecord Record)> EnumeratePendingRecords()
+    internal static IReadOnlyList<(string FileName, DateTime BackedUpAt, BackupRecord Record)> EnumeratePendingRecords()
     {
         var result = new List<(string, DateTime, BackupRecord)>();
         foreach (var file in ListBackups())
         {
             try
             {
-                var lastWrite = File.GetLastWriteTime(file);
-                var records = ReadRecords(file);
-                if (records is null)
-                    continue;
+                // 单项还原会更新文件写入时间，不能让旧备份因此排在新备份前面。
+                var records = ReadSnapshotRecords(file, false, out var createdAt);
+                var backedUpAt = createdAt ?? File.GetLastWriteTime(file);
                 foreach (var r in records.Where(r => !r.Restored))
-                    result.Add((Path.GetFileName(file), lastWrite, r));
+                    result.Add((Path.GetFileName(file), backedUpAt, r));
             }
             catch (FileNotFoundException) { }
             catch (DirectoryNotFoundException) { }
@@ -308,6 +307,8 @@ public static partial class BackupService
                     }
                 };
             }
+            case MemoryCompression.Id:
+                return [new BackupRecord { Id = id, Kind = MemoryCompression.Kind, OldState = MemoryCompression.State() }];
             case "hibernate-off":
                 return new[] { new BackupRecord { Id = id, Kind = "hibernate", OldState = NativeSystem.IsHibernateEnabled() ? "on" : "off" } };
             case "dyntick-off":
@@ -322,10 +323,11 @@ public static partial class BackupService
                 };
             case "gpu-pstate-lock":
             {
-                var gpuPath = NativeSystem.GetMainGpuDriverKeyPath();
-                if (gpuPath is null)
-                    return Array.Empty<BackupRecord>();
-                return new[] { CreateRegistryBackup(id, RegistryHive.LocalMachine, gpuPath, "DisableDynamicPstate", RegistryValueKind.DWord) };
+                var target = GpuIdentityService.UniqueNvidiaDriver()
+                    ?? throw new InvalidOperationException(Str.T("Str.NoUniqueGpu"));
+                var record = CreateRegistryBackup(id, RegistryHive.LocalMachine, target.Path, "DisableDynamicPstate", RegistryValueKind.DWord);
+                record.DeviceFingerprint = target.Fingerprint;
+                return [record];
             }
             case "fso-off":
             {
@@ -401,16 +403,6 @@ public static partial class BackupService
                     OldDcOverlayGuid = RegistryHelper.ReadValue(RegistryHive.LocalMachine,
                         NativePowerOverlay.UserPowerSchemesKey, NativePowerOverlay.DcOverlayValueName)?.ToString() } };
             }
-            case "usb-power-save-off":
-                return new[] { CreateRegistryBackup(id, RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Services\USB", "DisableSelectiveSuspend", RegistryValueKind.DWord) };
-            case "visual-fx-perf":
-                return new[] { CreateRegistryBackup(id, RegistryHive.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Visual Effects", "VisualFXSetting", RegistryValueKind.DWord) };
-            case "delivery-opt-off":
-                return new[] { CreateRegistryBackup(id, RegistryHive.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", "DODownloadMode", RegistryValueKind.DWord) };
-            case "bg-apps-off":
-                return new[] { CreateRegistryBackup(id, RegistryHive.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications", "GlobalUserDisabled", RegistryValueKind.DWord) };
-            case "telemetry-off":
-                return new[] { CreateRegistryBackup(id, RegistryHive.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\Data Collection", "AllowTelemetry", RegistryValueKind.DWord) };
             case "net-nagle-off":
             {
                 var records = new List<BackupRecord>();

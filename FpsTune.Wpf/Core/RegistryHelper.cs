@@ -48,6 +48,16 @@ public static class RegistryHelper
         key.SetValue(name, value, kind);
     }
 
+    internal static void SetExisting(RegistryHive hive, string path, string name, int value, bool requireValue)
+    {
+        if (SetOverride is not null) { SetOverride(hive, path, name, value, RegistryValueKind.DWord); return; }
+        using var root = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
+        using var key = root.OpenSubKey(path, writable: true);
+        if (key is null || requireValue && key.GetValue(name) is not int)
+            throw new BackupCompatibilityException(Services.Str.T("Str.BackupTargetChanged"));
+        key.SetValue(name, value, RegistryValueKind.DWord);
+    }
+
     public static void DeleteValue(RegistryHive hive, string path, string name)
     {
         if (DeleteOverride is not null) { DeleteOverride(hive, path, name); return; }

@@ -101,8 +101,15 @@ public sealed class GamePreparationTests
         var dir = Path.Combine(Path.GetTempPath(), "fps-tune-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         var writes = new List<string>();
-        RegistryHelper.SnapshotOverride = (_, _, name) => new(true, 1, RegistryValueKind.DWord);
-        RegistryHelper.SetOverride = (_, _, name, _, _) => writes.Add(name);
+        var current = new Dictionary<(RegistryHive, string, string), object>();
+        RegistryHelper.KeyExistsOverride = (_, _) => true;
+        RegistryHelper.SnapshotOverride = (hive, key, name) =>
+            new(true, current.GetValueOrDefault((hive, key, name), 1), RegistryValueKind.DWord);
+        RegistryHelper.SetOverride = (hive, key, name, value, _) =>
+        {
+            current[(hive, key, name)] = value;
+            writes.Add(name);
+        };
         BackupService.BackupDirOverride = dir;
         try
         {
@@ -112,10 +119,14 @@ public sealed class GamePreparationTests
             // game-mode/transparency-off 走 fake 注册表应用；gpu-pref 无游戏路径按跳过处理，不算失败。
             Assert.True(step.Succeeded, step.Detail);
             Assert.Contains("EnableTransparency", writes);
+            Assert.Equal(0, current.Single(e => e.Key.Item3 == "EnableTransparency").Value);
+            Assert.DoesNotContain("MultiTaskingAltTabFilter", writes);
+            Assert.DoesNotContain("ShowStartupPanel", writes);
             Assert.Equal(0, memory.Purges);
         }
         finally
         {
+            RegistryHelper.KeyExistsOverride = null;
             RegistryHelper.SnapshotOverride = null; RegistryHelper.SetOverride = null;
             BackupService.BackupDirOverride = null;
             try { Directory.Delete(dir, recursive: true); } catch { /* 临时目录清理失败可忽略 */ }

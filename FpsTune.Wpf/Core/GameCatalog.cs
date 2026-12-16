@@ -53,9 +53,7 @@ internal static class GameCatalog
 
     private static IReadOnlyList<KnownGame> Load()
     {
-        using var stream = typeof(GameCatalog).Assembly.GetManifestResourceStream("FpsTune.GameCatalog.json")
-            ?? throw new InvalidDataException("Missing game catalog resource.");
-        var games = JsonSerializer.Deserialize<KnownGame[]>(stream, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+        var games = JsonSerializer.Deserialize<KnownGame[]>(BundledAssets.ReadCatalog("games.json"), new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidDataException("Empty game catalog.");
         var executables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var game in games)

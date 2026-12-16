@@ -40,8 +40,8 @@
             <StackPanel Orientation="Horizontal" Background="Transparent" MouseLeftButtonDown="Header_Drag">
                 <Border Width="38" Height="38"
                         CornerRadius="{DynamicResource RadiusControl}"
-                        Background="{DynamicResource AccentSoftBrush}"
-                        BorderBrush="{DynamicResource AccentBrush}"
+                        Background="{DynamicResource ConsoleSelectedBrush}"
+                        BorderBrush="Transparent"
                         BorderThickness="1"
                         VerticalAlignment="Center">
                     <!-- 方案库图标：Lucide save -->

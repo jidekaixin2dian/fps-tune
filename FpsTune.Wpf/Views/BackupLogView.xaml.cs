@@ -30,7 +30,7 @@ public partial class BackupLogView : UserControl
         Loaded += (_, _) =>
         {
             _ = RefreshBackupListAsync();
-            RefreshAudit();   // 0.2.2 M4：改动总览随页加载刷新（此前只在手动刷新时才有数据）
+            _ = RefreshAuditAsync();
         };
     }
 
@@ -107,7 +107,7 @@ public partial class BackupLogView : UserControl
 
     private async Task Run(Func<Task<RunResult>> action)
     {
-        ReviewInterruptedButton.IsEnabled = false;
+        AuditList.IsEnabled = ReviewInterruptedButton.IsEnabled = false;
         ListBackupButton.IsEnabled = false;
         RestoreAllButton.IsEnabled = false;
         LogBox.Text = Str.T("Str.Executing");
@@ -128,24 +128,108 @@ public partial class BackupLogView : UserControl
         {
             ListBackupButton.IsEnabled = true;
             RestoreAllButton.IsEnabled = true;
-            ReviewInterruptedButton.IsEnabled = true;
+            AuditList.IsEnabled = ReviewInterruptedButton.IsEnabled = true;
+            _ = RefreshAuditAsync();
             _ = RefreshBackupListAsync(); // 列表/还原之后，文件状态可能已变化
         }
     }
 
     // ---------- 0.2.2 M4 改动总览 + C-B 备份导出/导入 ----------
 
-    private void RefreshAudit_Click(object sender, RoutedEventArgs e) => RefreshAudit();
+    private int _auditGeneration;
+    private void RefreshAudit_Click(object sender, RoutedEventArgs e) => _ = RefreshAuditAsync();
 
-    private void RefreshAudit()
+    internal void RevealTuningRecord(string id, string path, string? plan) => _ = RefreshAuditAsync(id, path, plan);
+
+    private async Task RefreshAuditAsync(string? id = null, string? path = null, string? plan = null)
     {
-        var rows = ChangeAudit.CollectPending();
-        AuditEmptyHint.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        AuditList.ItemsSource = rows.Select(r => new AuditVm(
-            r.ItemName,
-            Str.T("Str.AuditRowDetail", r.BackedUpAt.ToString("yyyy-MM-dd HH:mm"), r.BackupSummary),
-            r.CurrentNow,
-            r.OptimizedNow)).ToList();
+        var request = ++_auditGeneration;
+        AuditFeedback.Visibility = Visibility.Collapsed;
+        AuditList.ItemsSource = null;
+        AuditEmptyHint.Visibility = Visibility.Visible;
+        AuditEmptyHint.Text = Str.T("Str.AuditLoading");
+        try
+        {
+            var rows = await Task.Run(ChangeAudit.CollectPending);
+            if (request != _auditGeneration) return;
+            AuditEmptyHint.Text = Str.T("Str.ChangeAuditEmpty");
+            AuditEmptyHint.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            var matches = rows.FirstOrDefault(r => r.MatchesTuning(id, path, plan));
+            if (matches?.TargetPlanGuid is not null)
+            {
+                try
+                {
+                    var active = await Task.Run(NativePowerSettings.RequireActiveGuid);
+                    if (!ChangeAudit.SamePlan(active, plan)) matches = null;
+                }
+                catch { matches = null; }
+                if (request != _auditGeneration) return;
+            }
+            AuditList.ItemsSource = rows.OrderByDescending(r => ReferenceEquals(r, matches)).Select(r => new AuditVm(
+                r.ItemName, Str.T("Str.AuditRowDetail", r.BackedUpAt.ToString("yyyy-MM-dd HH:mm"), r.BackupSummary),
+                r.CurrentNow, r.OptimizedNow, r)).ToList();
+            if (id is null || !IsLoaded || !string.Equals(path, AppState.GamePath, StringComparison.OrdinalIgnoreCase)) return;
+            AuditFeedback.Text = matches is null ? Str.T("Str.TuneBackupMissing") : Str.T("Str.TuneBackupFound", matches.ItemName);
+            AuditFeedback.Visibility = Visibility.Visible;
+            AuditList.UpdateLayout();
+            AuditFeedback.BringIntoView();
+            if (matches is not null && AuditList.ItemContainerGenerator.ContainerFromIndex(0) is FrameworkElement row)
+                row.BringIntoView();
+        }
+        catch (Exception ex)
+        {
+            if (request == _auditGeneration) AuditEmptyHint.Text = PrivacyScrub.Sanitize(ex.Message);
+        }
+    }
+
+    private async void RestoreOne_Click(object sender, RoutedEventArgs e)
+    {
+        if (!AuditList.IsEnabled || sender is not Button { DataContext: AuditVm model }) return;
+        var source = model.Source;
+        if (source.RequiresAdmin && !AdminHelper.IsAdministrator())
+        {
+            if (DialogService.Confirm(Str.T("Str.NeedsAdmin"), Str.T("Str.RestoreNeedsAdminBody"),
+                confirmText: Str.T("Str.RestartAsAdminShort"))) AdminHelper.RestartAsAdministrator();
+            return;
+        }
+        if (!DialogService.Confirm(Str.T("Str.RestoreConfirm"),
+            Str.T("Str.AuditConfirmOne", source.ItemName, model.Detail, source.BackupFileName),
+            danger: true, confirmText: Str.T("Str.AuditRestoreOne"))) return;
+
+        IsEnabled = false;
+        AuditFeedback.Visibility = Visibility.Visible;
+        AuditFeedback.Text = Str.T("Str.Restoring2");
+        string message;
+        try
+        {
+            var file = Path.Combine(_backupDir, source.BackupFileName);
+            var result = await Task.Run(() =>
+            {
+                using var gate = SystemMutationGate.Acquire();
+                ChangeAudit.VerifyAuditTarget(source, BackupService.ReadRecords(file, requireLocalOrigin: true));
+                return BackupService.RestoreOperationBackup(file, [source.ItemId]);
+            });
+            var definition = OptimizationCatalog.Items.First(i => i.Id == source.ItemId);
+            message = result.Failures.Count > 0 ? PrivacyScrub.Sanitize(string.Join(Environment.NewLine, result.Failures))
+                : result.Restored.Count == 0 ? Str.T("Str.AuditNothing")
+                : Str.T(definition.Reboot ? "Str.AuditDoneReboot" : "Str.AuditDoneOne", model.Title);
+            if (result.Restored.Count > 0)
+            {
+                var game = AppState.GamePath;
+                (bool Optimized, string Current) state;
+                try { state = await Task.Run(() => DetectionService.GetItemState(definition, game)); }
+                catch (Exception) { state = (false, Str.T("Str.StatusNotDetected")); }
+                if (game == AppState.GamePath)
+                    AppState.Items = AppState.Items.Select(i => i.Id != source.ItemId ? i
+                        : i with { Current = state.Current, Optimized = state.Optimized }).ToList();
+            }
+        }
+        catch (Exception ex) { message = PrivacyScrub.Sanitize(ex.Message); }
+        await Task.WhenAll(RefreshBackupListAsync(), RefreshAuditAsync());
+        IsEnabled = true;
+        AuditFeedback.Text = StatusText.Text = LogBox.Text = message;
+        AuditFeedback.Visibility = Visibility.Visible;
+        AuditFeedback.BringIntoView();
     }
 
     private async void ReviewInterrupted_Click(object sender, RoutedEventArgs e)
@@ -166,7 +250,7 @@ public partial class BackupLogView : UserControl
             var count = await Task.Run(() => BackupService.ConfirmInterruptedReview(review));
             StatusText.Text = Str.T("Str.RecoveryReviewDone", count);
             await RefreshBackupListAsync();
-            RefreshAudit();
+            await RefreshAuditAsync();
         }
         catch (Exception ex) { DialogService.Warning(Str.T("Str.RecoveryReviewTitle"), ex.Message); }
         finally { IsEnabled = true; }
@@ -210,7 +294,7 @@ public partial class BackupLogView : UserControl
             var (imported, dup, invalid) = await Task.Run(() => BackupService.ImportBackups(dialog.FileName));
             StatusText.Text = Str.T("Str.BackupsImported", imported, dup, invalid);
             _ = RefreshBackupListAsync();
-            RefreshAudit();
+            await RefreshAuditAsync();
         }
         catch (Exception ex)
         {
@@ -219,7 +303,7 @@ public partial class BackupLogView : UserControl
         finally { IsEnabled = true; }
     }
 
-    private sealed record AuditVm(string Title, string Detail, string NowText, bool OptimizedNow);
+    private sealed record AuditVm(string Title, string Detail, string NowText, bool OptimizedNow, ChangeAuditRow Source);
 
     private void OpenBackup_Click(object sender, RoutedEventArgs e)
         => OpenInExplorer(_backupDir);

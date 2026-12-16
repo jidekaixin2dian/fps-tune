@@ -27,7 +27,7 @@ public static partial class BackupService
             if (!File.Exists(path))
                 return true;
 
-            marker = JsonSerializer.Deserialize<RestoreInFlight>(File.ReadAllText(path));
+            marker = JsonSerializer.Deserialize<RestoreInFlight>(RecoveryValueGuard.Check(File.ReadAllText(path)));
             if (marker is null
                 || !IsSafeBackupFileName(marker.BackupFile)
                 || !IsSafeRecordId(marker.RecordId)
@@ -127,7 +127,7 @@ public static partial class BackupService
             RecordId = record.Id,
             RecordFingerprint = RecordFingerprint(record)
         };
-        var json = JsonSerializer.Serialize(marker, new JsonSerializerOptions { WriteIndented = true });
+        var json = RecoveryValueGuard.Check(JsonSerializer.Serialize(marker, new JsonSerializerOptions { WriteIndented = true }));
         WriteDurableAtomicText(RestoreJournalPath(), json);
     }
 

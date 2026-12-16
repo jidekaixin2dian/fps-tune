@@ -10,6 +10,7 @@ public partial class ScreenColorPanel : UserControl
 {
     private string? _identity;
     private bool _syncing, _dirty, _busy;
+    private bool _suggestedByGame;
     private int _generation;
     private int _previewGeneration;
     private readonly Dictionary<IccFilterPreset, Task<string>> _profileTasks = [];
@@ -188,6 +189,26 @@ public partial class ScreenColorPanel : UserControl
         Availability();
     }
 
+    internal void RevealTuning(IccFilterPreset preset, bool restore)
+    {
+        if (restore)
+        {
+            ColorRestoreButton.BringIntoView();
+            return;
+        }
+        if (!SavesFilterTarget && (_suggestedByGame || !_dirty && !_vibranceDirty))
+        {
+            SelectGeneratedPreset(preset);
+            _suggestedByGame = true;
+            ColorStatus.Text = Str.T("Str.TunePreviewReady", ScreenColorSettings.TitleFor(preset));
+        }
+        else ColorStatus.Text = Str.T("Str.TuneKeptDraft");
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (IsVisible && !_perAppMode) ColorPreview.RevealComparison(ControlsScroll);
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
     internal void SelectIccFile(string path, string? presetFileName = null)
     {
         _syncing = true;
@@ -334,7 +355,7 @@ public partial class ScreenColorPanel : UserControl
             {
                 _syncing = true;
                 try { _iccFile = null; _iccFilePreset = null; _presetVibrance = null; _lastOutcome = null; ColorModeCombo.SelectedIndex = 0; IccPresetCombo.SelectedIndex = 1; ColorPresetCombo.SelectedIndex = 0; }
-                finally { _syncing = false; _dirty = false; _vibranceDirty = false; }
+                finally { _syncing = false; _dirty = false; _vibranceDirty = false; _suggestedByGame = false; }
             }
         }
         ColorApplyButton.IsEnabled = ColorRestoreButton.IsEnabled = false;
@@ -408,6 +429,7 @@ public partial class ScreenColorPanel : UserControl
     }
     private void MarkDraft()
     {
+        _suggestedByGame = false;
         _dirty = true; _lastOutcome = null;
         ColorStatus.Text = Str.T("Str.ColorPreviewPending");
     }
@@ -481,6 +503,7 @@ public partial class ScreenColorPanel : UserControl
     {
         if (_targetSyncing || ApplyTargetCombo.SelectedItem is not ApplyTargetChoice choice) return;
         _applyTarget = TargetKey(choice);
+        _suggestedByGame = false;
         _lastOutcome = null;
         if (choice is { Kind: ApplyTargetKind.Rule, RuleKey: { } key }
             && IccAppRuleStore.Rules.FirstOrDefault(r => r.Key == key) is { } rule)
@@ -775,7 +798,7 @@ public partial class ScreenColorPanel : UserControl
     {
         _busy = true; ++_generation; IsEnabled = false; BusyChanged?.Invoke(true);
         string result;
-        try { result = await Task.Run(action); _dirty = false; }
+        try { result = await Task.Run(action); _dirty = _suggestedByGame = false; }
         catch (Exception ex) { result = PrivacyScrub.Sanitize(ex.Message); DialogService.Warning(Str.T("Str.ColorIncomplete"), result); }
         finally { _busy = false; IsEnabled = true; }
         _lastOutcome = result; BusyChanged?.Invoke(false);

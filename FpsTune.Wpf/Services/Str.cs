@@ -25,11 +25,13 @@ namespace FpsTune.Wpf.Services;
 public static class Str
 {
     /// <summary>取文案。缺失时返回 <c>!key!</c>（故意显眼）。</summary>
+    internal static bool HeadlessChinese { get; set; }
     public static string T(string key)
     {
         var app = Application.Current;
         if (app is not null && app.TryFindResource(key) is string s)
             return s;
+        if (HeadlessChinese && Core.OptimizationCatalog.TryChinese(key) is { } fallback) return fallback;
         return "!" + key + "!";
     }
 

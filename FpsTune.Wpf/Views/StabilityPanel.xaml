@@ -1,0 +1,92 @@
+<UserControl x:Class="FpsTune.Wpf.Views.StabilityPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel>
+        <Border Style="{StaticResource CardStyle}" Padding="0">
+            <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="1.75*"/></Grid.ColumnDefinitions>
+                <StackPanel Margin="18,14">
+                    <TextBlock Text="{DynamicResource Str.HealthRam}" Style="{StaticResource SectionLabelStyle}"/>
+                    <TextBlock x:Name="Available" Style="{StaticResource StatValueStyle}" Margin="0,5,0,0" Text="—"/>
+                </StackPanel>
+                <Border Grid.Column="1" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="1,0" Padding="18,14"
+                        ToolTip="{DynamicResource Str.HealthCommitTip}">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Str.HealthCommit}" Style="{StaticResource SectionLabelStyle}"/>
+                        <TextBlock x:Name="Headroom" Style="{StaticResource StatValueStyle}" Margin="0,5,0,0" Text="—"/>
+                    </StackPanel>
+                </Border>
+                <DockPanel Grid.Column="2" Margin="18,12">
+                    <Button x:Name="Review" DockPanel.Dock="Right" Margin="10,0,0,0" VerticalAlignment="Center"
+                            Click="Review_Click" Style="{StaticResource SecondaryButtonStyle}" Content="{DynamicResource Str.HealthReview}"/>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{DynamicResource Str.HealthCompression}" Style="{StaticResource SectionLabelStyle}"/>
+                        <TextBlock x:Name="Compression" Style="{StaticResource ItemTitleStyle}" TextWrapping="Wrap" Margin="0,4,0,0" Text="—"/>
+                    </StackPanel>
+                </DockPanel>
+            </Grid>
+        </Border>
+        <TextBlock x:Name="Status" Style="{StaticResource MutedTextStyle}" Margin="0,10,0,0" TextWrapping="Wrap"
+                   Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+        <Border Style="{StaticResource CardStyle}" Margin="0,14,0,0">
+            <StackPanel>
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Tag="performance" Content="{DynamicResource Str.HealthPageAction}" ToolTip="{DynamicResource Str.HealthPageHint}"
+                            Style="{StaticResource SecondaryButtonStyle}" Click="Launch_Click"/>
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="{DynamicResource Str.HealthPageTitle}" Style="{StaticResource CardTitleStyle}" VerticalAlignment="Center" Margin="0"/>
+                        <TextBlock x:Name="Policy" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+                <ItemsControl x:Name="Files">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,12,0,0">
+                                <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{StaticResource ConsoleNumbers}"/>
+                                <TextBlock Grid.Column="1" Text="{Binding Usage}" Foreground="{DynamicResource TextSecondaryBrush}" Typography.NumeralAlignment="Tabular"/>
+                                <TextBlock Grid.Column="2" Text="{Binding HighWater}" Style="{StaticResource MutedTextStyle}" Margin="18,0,0,0"/>
+                                <ProgressBar Grid.Row="1" Grid.ColumnSpan="3" Margin="0,10,0,2" Style="{StaticResource ThinMeterStyle}"
+                                             Foreground="{DynamicResource AccentBrush}" Maximum="100" Value="{Binding Percent, Mode=OneWay}" AutomationProperties.Name="{Binding Usage}"/>
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock x:Name="FileHint" Style="{StaticResource MutedTextStyle}" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource CardStyle}" Margin="0,14,0,0">
+            <StackPanel>
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" Tag="reliability" Content="{DynamicResource Str.MaintenanceReliability}" Style="{StaticResource GhostButtonStyle}" Click="Launch_Click"/>
+                    <Border DockPanel.Dock="Right" Style="{StaticResource BlueprintSegmentedRailStyle}" Margin="10,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="Day" GroupName="TimeRange" Content="{DynamicResource Str.HealthDay}" Style="{StaticResource BlueprintSegmentRadioStyle}" Checked="Range_Checked"/>
+                            <RadioButton x:Name="Week" GroupName="TimeRange" Content="{DynamicResource Str.HealthDays}" Style="{StaticResource BlueprintSegmentRadioStyle}" IsChecked="True" Checked="Range_Checked"/>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock Text="{DynamicResource Str.HealthEvents}" Style="{StaticResource CardTitleStyle}" Margin="0" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock Text="{DynamicResource Str.HealthEventsHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,8"/>
+                <ItemsControl x:Name="Events">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border Padding="0,10" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,1,0,0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="130"/><ColumnDefinition Width="148"/><ColumnDefinition Width="*"/><ColumnDefinition Width="1.45*"/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding When}" VerticalAlignment="Center" FontFamily="{StaticResource ConsoleNumbers}" FontSize="14" Foreground="{DynamicResource ConsoleAccentBrush}"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Summary}" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="Medium" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding App}" ToolTip="{Binding App}" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding Source}" ToolTip="{Binding Source}" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock x:Name="EventHint" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,0" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

@@ -8,10 +8,12 @@
         <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <DockPanel>
                 <Button x:Name="CloseButton" DockPanel.Dock="Right" Content="{DynamicResource Str.Close}" IsCancel="True" Style="{StaticResource GhostButtonStyle}"/>
-                <StackPanel MouseLeftButtonDown="Header_Drag">
-                    <TextBlock Text="{DynamicResource Str.UpdateAvailable}" Foreground="{DynamicResource TextPrimaryBrush}" Style="{StaticResource PageTitleStyle}" FontSize="23"/>
-                    <TextBlock x:Name="VersionText" Foreground="{DynamicResource AccentBrush}" FontSize="16" Margin="0,8,0,0"/>
-                </StackPanel>
+                <ContentControl Style="{StaticResource DialogHeading}" Tag="{StaticResource ConsoleSaveIcon}" MouseLeftButtonDown="Header_Drag">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Str.UpdateAvailable}" Foreground="{DynamicResource TextPrimaryBrush}" Style="{StaticResource PageTitleStyle}" FontSize="21"/>
+                        <TextBlock x:Name="VersionText" Foreground="{DynamicResource AccentBrush}" FontSize="16" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </ContentControl>
             </DockPanel>
             <TextBlock Grid.Row="1" Text="{DynamicResource Str.ReleaseChanges}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="15" FontWeight="{DynamicResource SmallEmphasisWeight}" Margin="0,24,0,12"/>
             <!-- 本版要点：自动更新浮窗里先给三条，想看全文往下滚。 -->

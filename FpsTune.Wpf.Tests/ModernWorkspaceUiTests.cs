@@ -744,7 +744,7 @@ public sealed class ModernWorkspaceUiTests
     }
 
     [Fact]
-    public void Per_app_panel_renders_the_three_1u_sections_and_rule_actions_write_through()
+    public void Per_app_panel_renders_three_sections_and_rule_actions_write_through()
     {
         if (!IsChild()) { DlssFeedbackTests.RunIsolated(testType: typeof(ModernWorkspaceUiTests)); return; }
         RunUi((app, _) =>

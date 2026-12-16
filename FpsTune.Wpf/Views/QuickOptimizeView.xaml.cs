@@ -11,6 +11,7 @@ public partial class QuickOptimizeView : UserControl
 {
     /// <summary>首页大卡/方案 chips 跳入时预选的方案档位（消费一次）。</summary>
     internal static string? PendingPreset;
+    internal Func<IReadOnlyList<string>, string?, Task<NativeOptimizationEngine.ApplyReceipt>>? ApplyItemsOverride { get; set; }
 
     private sealed record ResultRow(string Name, bool Ok, bool Skipped, string StateText, string Message)
     {
@@ -30,7 +31,11 @@ public partial class QuickOptimizeView : UserControl
     }
 
     private StateStore.GameProfile? _game;
-    private bool _loaded;
+    private Task? _choices;
+    private bool _reloadAfterRun;
+    private bool _running;
+    private int _gameRequest;
+    private string? _lastGameContext;
 
     public QuickOptimizeView()
     {
@@ -40,70 +45,73 @@ public partial class QuickOptimizeView : UserControl
 
     private async Task InitializeAsync()
     {
-        // 首页方案 chips 每次跳入都要生效：先消费预选档位再走一次性初始化守卫，
-        // 否则页面缓存后第二次起 PendingPreset 被 _loaded 早退拦下、点击被静默忽略。
-        var pendingPreset = PendingPreset;
-        PendingPreset = null;
-        if (!_loaded)
+        // 快速切页仍共用一次初始化，最后一次进入决定游戏和方案。
+        if (_running) { _reloadAfterRun = true; return; }
+        _reloadAfterRun = false;
+        var request = ++_gameRequest;
+        RunButton.IsEnabled = GameBox.IsEnabled = false;
+        await (_choices ??= LoadChoicesAsync());
+        if (request != _gameRequest || !IsLoaded) return;
+        if (PendingPreset is { } presetKey)
         {
-            _loaded = true;
-
-            // DLSS 超分下拉（可选覆盖）：跟随游戏内设置 + 各官方预设
-            foreach (var (key, preset) in new[] {
-                ("Str.QuickOptDlssFollow", DlssPreset.FollowGame),
-                ("Str.QuickOptDlssLatest", DlssPreset.Latest),
-                ("Str.QuickOptDlssM", DlssPreset.PresetM),
-                ("Str.QuickOptDlssK", DlssPreset.PresetK),
-                ("Str.QuickOptDlssJ", DlssPreset.PresetJ),
-                ("Str.QuickOptDlssE", DlssPreset.PresetE) })
-                DlssBox.Items.Add(new ComboPreset<DlssPreset>(Str.T(key), preset));
-            DlssBox.SelectedIndex = 0;
-
-            // 方案 chips（来自 catalog 预设）+ 预览：改任何一项都立刻刷新"这个方案会做什么"
-            BuildPlanChoices();
-            DlssBox.SelectionChanged += (_, _) => UpdatePlanPreview();
-            PowerCheck.Checked += (_, _) => UpdatePlanPreview();
-            PowerCheck.Unchecked += (_, _) => UpdatePlanPreview();
-
-            // 分辨率下拉（可选）：跟随当前 + 该屏可用模式（按宽×高归组取最高刷新率）
-            await LoadResolutionsAsync();
-
-            // 滤镜场景下拉（可选）：不套滤镜 + 内置 .icc 预设 + 生成式预设（白天/鲜艳等，与滤镜页同一套枚举）
-            FilterBox.Items.Add(Str.T("Str.QuickOptFilterNone"));
-            try
-            {
-                var presets = await Task.Run(() => GameFilterLibrary.Presets);
-                if (!_loaded) return;
-                foreach (var preset in presets)
-                    FilterBox.Items.Add(preset);
-                foreach (var generated in Enum.GetValues<IccFilterPreset>())
-                    FilterBox.Items.Add(new GeneratedFilterChoice(ScreenColorSettings.TitleFor(generated), generated));
-            }
-            catch (Exception ex) { RunStatus.Text = PrivacyScrub.Sanitize(ex.Message); }
-            FilterBox.SelectedIndex = 0;
-            FilterBox.SelectionChanged += (_, _) => UpdatePlanPreview();
-            UpdatePlanPreview();
-
-            await ReloadGamesAsync();
-        }
-
-        if (pendingPreset is { } presetKey)
-        {
+            PendingPreset = null;
             var index = _plans.FindIndex(p => p.Key == presetKey);
             if (index >= 0) PlanBox.SelectedIndex = index;
         }
+        await ReloadGamesAsync(request);
     }
 
-    private async Task ReloadGamesAsync()
+    private async Task LoadChoicesAsync()
+    {
+        // DLSS 超分下拉（可选覆盖）：跟随游戏内设置 + 各官方预设
+        foreach (var (key, preset) in new[] {
+            ("Str.QuickOptDlssFollow", DlssPreset.FollowGame),
+            ("Str.QuickOptDlssLatest", DlssPreset.Latest),
+            ("Str.QuickOptDlssM", DlssPreset.PresetM),
+            ("Str.QuickOptDlssK", DlssPreset.PresetK),
+            ("Str.QuickOptDlssJ", DlssPreset.PresetJ),
+            ("Str.QuickOptDlssE", DlssPreset.PresetE) })
+            DlssBox.Items.Add(new ComboPreset<DlssPreset>(Str.T(key), preset));
+        DlssBox.SelectedIndex = 0;
+
+        // 方案 chips（来自 catalog 预设）+ 预览：改任何一项都立刻刷新"这个方案会做什么"
+        BuildPlanChoices();
+        DlssBox.SelectionChanged += (_, _) => UpdatePlanPreview();
+        PowerCheck.Checked += (_, _) => UpdatePlanPreview();
+        PowerCheck.Unchecked += (_, _) => UpdatePlanPreview();
+
+        // 分辨率下拉（可选）：跟随当前 + 该屏可用模式（按宽×高归组取最高刷新率）
+        await LoadResolutionsAsync();
+
+        // 滤镜场景下拉（可选）：不套滤镜 + 内置 .icc 预设 + 生成式预设（白天/鲜艳等，与滤镜页同一套枚举）
+        FilterBox.Items.Add(Str.T("Str.QuickOptFilterNone"));
+        try
+        {
+            var presets = await Task.Run(() => GameFilterLibrary.Presets);
+            foreach (var preset in presets)
+                FilterBox.Items.Add(preset);
+            foreach (var generated in Enum.GetValues<IccFilterPreset>())
+                FilterBox.Items.Add(new GeneratedFilterChoice(ScreenColorSettings.TitleFor(generated), generated));
+        }
+        catch (Exception ex) { RunStatus.Text = PrivacyScrub.Sanitize(ex.Message); }
+        FilterBox.SelectedIndex = 0;
+        FilterBox.SelectionChanged += (_, _) => UpdatePlanPreview();
+        UpdatePlanPreview();
+    }
+
+    private async Task ReloadGamesAsync(int request)
     {
         try
         {
-            var games = await Task.Run(StateStore.LoadGames);
-            if (GameBox is null) return;
-            GameBox.ItemsSource = games;
+            var games = await Task.Run(GameLibraryService.Read);
+            if (request != _gameRequest) return;
             var current = AppState.GamePath;
-            GameBox.SelectedItem = games.FirstOrDefault(g =>
+            var preserve = string.Equals(current, _lastGameContext, StringComparison.OrdinalIgnoreCase) ? _game?.Id : null;
+            _lastGameContext = current;
+            GameBox.ItemsSource = games;
+            GameBox.SelectedItem = games.FirstOrDefault(g => g.Id == preserve) ?? games.FirstOrDefault(g =>
                 string.Equals(g.ExePath, current, StringComparison.OrdinalIgnoreCase)) ?? games.FirstOrDefault();
+            RunButton.IsEnabled = GameBox.IsEnabled = _game is not null;
             if (games.Count == 0)
             {
                 RunStatus.Text = Str.T("Str.QuickOptNoGame");
@@ -112,9 +120,16 @@ public partial class QuickOptimizeView : UserControl
             else if (AddGameShortcutButton is not null)
             {
                 AddGameShortcutButton.Visibility = Visibility.Collapsed;
+                if (RunStatus.Text == Str.T("Str.QuickOptNoGame")) RunStatus.Text = "";
             }
         }
-        catch (Exception ex) { RunStatus.Text = PrivacyScrub.Sanitize(ex.Message); }
+        catch (Exception ex)
+        {
+            if (request != _gameRequest) return;
+            GameBox.ItemsSource = null;
+            AddGameShortcutButton.Visibility = Visibility.Visible;
+            RunStatus.Text = PrivacyScrub.Sanitize(ex.Message);
+        }
     }
 
     private void OpenGames_Click(object sender, RoutedEventArgs e)
@@ -144,7 +159,6 @@ public partial class QuickOptimizeView : UserControl
                 var key = DisplayTopology.Identity(display);
                 return (key, ResolutionService.Read(key).Modes);
             });
-            if (!_loaded || ResolutionBox is null) return;
             _resolutionIdentity = identity;
             ResolutionBox.Items.Add(new ResolutionChoice(Str.T("Str.QuickOptResolutionFollow"), 0, 0, 0));
             foreach (var mode in modes
@@ -210,29 +224,43 @@ public partial class QuickOptimizeView : UserControl
         PlanBox.SelectedIndex = 0;
     }
 
+    private static string[] SelectedItems(string preset, bool power)
+    {
+        var available = OptimizationCatalog.Items.Where(i => i.Available).Select(i => i.Id).ToHashSet();
+        return QuickOptimizePlan.Resolve(preset, power).Where(available.Contains).ToArray();
+    }
+
     /// <summary>方案预览：会执行多少项、分布在哪几类，以及本次还附带做什么。</summary>
     private void UpdatePlanPreview()
     {
-        if (PlanPreviewText is null) return;
+        if (PlanPreviewText is null || PowerCheck is null) return;
         IReadOnlyList<string> ids;
-        try { ids = QuickOptimizePlan.Resolve(SelectedPreset, PowerCheck?.IsChecked == true); }
+        try { ids = SelectedItems(SelectedPreset, PowerCheck.IsChecked == true); }
         catch (Exception ex)
         {
             PlanPreviewText.Text = PrivacyScrub.Sanitize(ex.Message);
+            PlanGroups.ItemsSource = null;
             PlanPreviewExtras.Text = "";
             return;
         }
 
-        var byGroup = ids
+        PlanGroups.ItemsSource = ids
             .Select(id => OptimizationCatalog.Items.FirstOrDefault(item => item.Id == id))
-            .Where(item => item is not null && !string.IsNullOrWhiteSpace(item.Group))
-            .GroupBy(item => item!.Group)
+            .OfType<OptimizationItemDefinition>()
+            .GroupBy(item => item.Group)
             .OrderByDescending(g => g.Count())
-            .Select(g => $"{g.Key} {g.Count()}");
-        PlanPreviewText.Text = Str.T("Str.QuickOptPlanPreviewBody", ids.Count, string.Join(" · ", byGroup));
+            .Select(g => new { Label = CatalogGroups.Display(g.Key), Count = g.Count(), Share = 100d * g.Count() / ids.Count })
+            .ToList();
+        PlanPreviewText.Text = Str.T("Str.QuickSettingsCount", ids.Count);
+        FullNotice.Visibility = ids.Contains(MemoryCompression.Id) ? Visibility.Visible : Visibility.Collapsed;
 
+        var included = OptimizationCatalog.ResolvePreset(SelectedPreset).Contains(QuickOptimizePlan.PowerOverlayPerfId)
+            && ids.Contains(QuickOptimizePlan.PowerOverlayPerfId);
+        PowerIncluded.Visibility = included ? Visibility.Visible : Visibility.Collapsed;
+        PowerCheck.Visibility = included ? Visibility.Collapsed : Visibility.Visible;
+        PowerCheck.IsEnabled = OptimizationCatalog.Items.Any(i => i.Id == QuickOptimizePlan.PowerOverlayPerfId && i.Available);
         var extras = new List<string>();
-        if (PowerCheck?.IsChecked == true) extras.Add(Str.T("Str.QuickOptPlanExtraPower"));
+        if (ids.Contains(QuickOptimizePlan.PowerOverlayPerfId)) extras.Add(Str.T("Str.QuickOptPlanExtraPower"));
         if (ResolutionBox?.SelectedItem is ResolutionChoice { Width: > 0 } resolution) extras.Add(resolution.Label);
         if (DlssBox?.SelectedItem is ComboPreset<DlssPreset> { Value: not DlssPreset.FollowGame } dlss) extras.Add("DLSS " + dlss.Label);
         switch (FilterBox?.SelectedItem)
@@ -251,6 +279,7 @@ public partial class QuickOptimizeView : UserControl
 
     private async void Run_Click(object sender, RoutedEventArgs e)
     {
+        if (_running || !RunButton.IsEnabled) return;
         if (_game is not { } game)
         {
             RunStatus.Text = Str.T("Str.QuickOptNoGame");
@@ -260,12 +289,23 @@ public partial class QuickOptimizeView : UserControl
         var applyPower = PowerCheck.IsChecked == true;
         var filter = FilterBox.SelectedItem;
 
-        RunButton.IsEnabled = false;
+        _running = true;
+        InputCard.IsEnabled = RunButton.IsEnabled = false;
+        ResultCard.Visibility = Visibility.Collapsed;
         RunStatus.Text = Str.T("Str.QuickOptRunning");
         try
         {
-            var ids = await Task.Run(() => QuickOptimizePlan.Resolve(preset, applyPower));
-            var receipt = await NativeOptimizationEngine.ApplyItemsWithReceiptAsync(ids, game.ExePath);
+            var ids = SelectedItems(preset, applyPower);
+            if (ids.Contains(MemoryCompression.Id))
+            {
+                if (!AdminHelper.IsAdministrator()) throw new UnauthorizedAccessException();
+                var review = new OptimizationReviewWindow(OptimizationApplyPlan.FromIds(ids, game.ExePath))
+                    { Owner = Window.GetWindow(this) };
+                DialogService.PrepareWindowForTest?.Invoke(review);
+                if (review.ShowDialog() != true) { RunStatus.Text = ""; return; }
+            }
+            var receipt = await (ApplyItemsOverride?.Invoke(ids, game.ExePath)
+                ?? NativeOptimizationEngine.ApplyItemsWithReceiptAsync(ids, game.ExePath));
             var rows = receipt.Results
                 .Select(r => new ResultRow(
                     r.Name, r.Ok && !r.Skipped, r.Skipped,
@@ -306,35 +346,22 @@ public partial class QuickOptimizeView : UserControl
                 }
             }
 
-            // 可选滤镜场景：走滤镜中心同一契约（备份在 ICC 服务内部）。
-            // 内置 .icc 读文件；生成式预设按枚举即时生成字节，两条路径统一落到同一个临时文件再应用。
-            var filterBytes = filter switch
+            // 预设文件可能在页面打开后移走，读取失败也要保留先前各项的回执。
+            if (filter is GameFilterPreset or GeneratedFilterChoice)
             {
-                GameFilterPreset fp => await Task.Run(() => GameFilterLibrary.ReadPreset(fp.FileName)),
-                GeneratedFilterChoice gp => IccProfileGenerator.Build(gp.Preset),
-                _ => null,
-            };
-            var filterLabel = filter switch
-            {
-                GameFilterPreset fp => fp.Name,
-                GeneratedFilterChoice gp => gp.Label,
-                _ => null,
-            };
-            // 预设自带的数字振动档：滤镜和振动是一个整体预设，别让用户只选到一半。
-            var filterVibrance = filter switch
-            {
-                GameFilterPreset fp => fp.Vibrance,
-                GeneratedFilterChoice gp => IccProfileGenerator.VibranceFor(gp.Preset),
-                _ => null,
-            };
-            if (filterBytes is not null && filterLabel is not null)
-            {
+                var filterLabel = filter is GameFilterPreset presetFile ? presetFile.Name : ((GeneratedFilterChoice)filter).Label;
                 var temp = Path.Combine(Path.GetTempPath(), "FpsTune-filter-" + Guid.NewGuid().ToString("N") + ".icc");
                 try
                 {
+                    var (filterBytes, filterVibrance) = filter switch
+                    {
+                        GameFilterPreset fp => (await Task.Run(() => GameFilterLibrary.ReadPreset(fp.FileName)), fp.Vibrance),
+                        GeneratedFilterChoice gp => (IccProfileGenerator.Build(gp.Preset), IccProfileGenerator.VibranceFor(gp.Preset)),
+                        _ => throw new InvalidOperationException()
+                    };
                     await File.WriteAllBytesAsync(temp, filterBytes);
-                    var message = await Task.Run(() => IccFilterService.ApplyFromFile(temp));
-                    var note = message;
+                    var note = await Task.Run(() => IccFilterService.ApplyFromFile(temp));
+                    var complete = true;
                     if (filterVibrance is { } percent)
                     {
                         try
@@ -344,11 +371,12 @@ public partial class QuickOptimizeView : UserControl
                         }
                         catch (Exception ex)
                         {
+                            complete = false;
                             note += " " + Str.T("Str.QuickOptVibranceFailedFmt", PrivacyScrub.Sanitize(ex.Message));
                         }
                     }
-                    rows.Add(new ResultRow(Str.T("Str.QuickOptFilterLabel") + "：" + filterLabel, true, false,
-                        Str.T("Str.ResultOk"), note));
+                    rows.Add(new ResultRow(Str.T("Str.QuickOptFilterLabel") + "：" + filterLabel, complete, false,
+                        Str.T(complete ? "Str.ResultOk" : "Str.QuickPartial"), note));
                 }
                 catch (Exception ex)
                 {
@@ -368,6 +396,7 @@ public partial class QuickOptimizeView : UserControl
             SummaryText.Text = Str.T("Str.QuickOptSummaryFmt", ok, failed, skipped);
             ResultList.ItemsSource = rows;
             ResultCard.Visibility = Visibility.Visible;
+            ResultCard.BringIntoView();
             RunStatus.Text = receipt.BackupFile.Length > 0
                 ? Str.T("Str.QuickOptBackupHint")
                 : string.Empty;
@@ -382,7 +411,14 @@ public partial class QuickOptimizeView : UserControl
         }
         finally
         {
-            RunButton.IsEnabled = true;
+            _running = false;
+            InputCard.IsEnabled = true;
+            if (_reloadAfterRun && IsLoaded)
+            {
+                _reloadAfterRun = false;
+                await InitializeAsync();
+            }
+            else RunButton.IsEnabled = _game is not null;
         }
     }
 }

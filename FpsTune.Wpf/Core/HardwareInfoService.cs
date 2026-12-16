@@ -486,6 +486,19 @@ public static class HardwareInfoService
         }
     }
 
+    internal static bool? OnAcPower()
+    {
+        try
+        {
+            var status = new SYSTEM_POWER_STATUS();
+            return GetSystemPowerStatus(ref status) ? status.ACLineStatus switch
+            {
+                1 => true, 0 => false, _ => null
+            } : null;
+        }
+        catch { return null; }
+    }
+
     private static bool IsLaptop()
     {
         try

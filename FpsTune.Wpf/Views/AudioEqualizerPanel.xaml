@@ -80,11 +80,11 @@
    <TextBlock Text="{DynamicResource Str.EqBands}" Style="{StaticResource CardTitleStyle}"/>
    <ComboBox x:Name="EqualizerPresetCombo" Style="{StaticResource SelectComboBoxStyle}" SelectionChanged="Preset_Changed" AutomationProperties.Name="{DynamicResource Str.EqPreset}" Margin="0,12,0,10"/>
    <UniformGrid x:Name="BandsGrid" Columns="10" Margin="0,8,0,0"/>
-   <TextBlock Text="{DynamicResource Str.EqPreampLabel}" Style="{StaticResource MutedTextStyle}" Margin="0,16,0,8"/>
+   <TextBlock Text="{DynamicResource Str.EqPreampLabel}" Style="{StaticResource MutedTextStyle}" Margin="0,10,0,6"/>
    <Slider x:Name="PreampSlider" Minimum="-24" Maximum="0" TickFrequency=".5" IsSnapToTickEnabled="True" ValueChanged="Preamp_Changed" AutomationProperties.Name="{DynamicResource Str.EqPreamp}"/>
-   <TextBlock x:Name="PreampText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,14"/>
-   <CheckBox x:Name="EnabledCheck" Content="{DynamicResource Str.EqEnable}" IsChecked="True" Margin="0,0,0,14"/>
-   <WrapPanel>
+   <TextBlock x:Name="PreampText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,10"/>
+   <CheckBox x:Name="EnabledCheck" Content="{DynamicResource Str.EqEnable}" IsChecked="True" Margin="0,0,0,10"/>
+   <WrapPanel x:Name="EqActions">
     <Button x:Name="EqApplyButton" Content="{DynamicResource Str.EqApply}" Style="{StaticResource PrimaryButtonStyle}" Click="Apply_Click" Margin="0,0,8,8"/>
     <Button Content="{DynamicResource Str.EqSave}" Style="{StaticResource SecondaryButtonStyle}" Click="Save_Click" Margin="0,0,8,8"/>
     <Button x:Name="EqRestoreButton" Content="{DynamicResource Str.EqRemove}" Style="{StaticResource SecondaryButtonStyle}" Click="Restore_Click" Margin="0,0,0,8"/>

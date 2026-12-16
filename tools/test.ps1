@@ -18,6 +18,7 @@ ExecutionPolicy applies only to this PowerShell process; no persistent policy is
 param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
     [switch]$NoBuild,
+    [switch]$NoRestore,
     [string]$Filter = '',
     [switch]$Fast,
     [switch]$Full
@@ -85,6 +86,7 @@ try {
     $testArgs = @('test', $projectPath, '-c', $Configuration, '-p:UseSharedCompilation=false',
         '--logger', 'trx;LogFileName=results.trx', '--results-directory', $resultDir, '--diag', $diagPath)
     if ($NoBuild) { $testArgs += '--no-build' }
+    if ($NoRestore) { $testArgs += '--no-restore' }
     if ($effectiveFilter) { $testArgs += @('--filter', $effectiveFilter) }
     Write-Host ('Mode: ' + $mode + $(if ($effectiveFilter) { ' (filter: ' + $effectiveFilter + ')' } else { ' (no filter)' }))
     $clock = [System.Diagnostics.Stopwatch]::StartNew()
@@ -104,7 +106,8 @@ try {
     $executed = [int]$counters.GetAttribute('executed')
     $passed = [int]$counters.GetAttribute('passed')
     $failed = [int]$counters.GetAttribute('failed')
-    $summaryLine = '模式=' + $mode + ' ' + $passed + '/' + $executed + ' 耗时=' + $elapsed.ToString('0.0') + ' 秒'
+    $skipped = [int]$counters.GetAttribute('notExecuted')
+    $summaryLine = "mode=$mode executed=$executed passed=$passed failed=$failed skipped=$skipped seconds=$elapsed"
     if ($testExitCode -ne 0) { throw ('dotnet test failed with exit code ' + $testExitCode + '.') }
     if ($executed -le 0 -or $passed -ne $executed -or $failed -ne 0 -or
         $summary.GetAttribute('outcome') -notin @('Completed', 'Passed')) {

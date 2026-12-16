@@ -48,6 +48,7 @@
                 </ControlTemplate></Setter.Value></Setter>
             </Style>
             <Style x:Key="ItemTitleStyle" TargetType="TextBlock">
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                 <Setter Property="FontFamily" Value="{StaticResource FontBody}"/>
                 <Setter Property="FontSize" Value="15"/>
                 <Setter Property="FontWeight" Value="{DynamicResource SmallEmphasisWeight}"/>
@@ -149,7 +150,7 @@
                 <Setter Property="Background" Value="{DynamicResource ConsoleStripBrush}"/>
                 <Setter Property="BorderBrush" Value="{DynamicResource ConsoleLineBrush}"/>
                 <Setter Property="BorderThickness" Value="1"/>
-                <Setter Property="CornerRadius" Value="10"/>
+                <Setter Property="CornerRadius" Value="9"/>
                 <Setter Property="Padding" Value="3"/>
                 <Setter Property="SnapsToDevicePixels" Value="True"/>
             </Style>
@@ -157,10 +158,10 @@
                 <Setter Property="HorizontalContentAlignment" Value="Center"/>
                 <Setter Property="Foreground" Value="{DynamicResource ConsoleLabelBrush}"/>
                 <Setter Property="FontFamily" Value="{StaticResource ConsoleFont}"/>
-                <Setter Property="FontSize" Value="13"/>
+                <Setter Property="FontSize" Value="14"/>
                 <Setter Property="FontWeight" Value="Medium"/>
-                <Setter Property="MinHeight" Value="32"/>
-                <Setter Property="Padding" Value="14,6"/>
+                <Setter Property="MinHeight" Value="35"/>
+                <Setter Property="Padding" Value="15,6"/>
                 <Setter Property="Margin" Value="0,0,2,0"/>
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="FocusVisualStyle" Value="{StaticResource ConsoleKeyboardRing}"/>
@@ -169,8 +170,8 @@
                         <Border x:Name="Plate" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="7" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="True"/>
                         </Border>
-                        <Border x:Name="ActiveLine" Width="20" Height="2" CornerRadius="1" Background="{DynamicResource ConsoleAccentBrush}"
-                                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,2" Visibility="Collapsed" IsHitTestVisible="False"/>
+                        <Border x:Name="ActiveLine" Height="2" CornerRadius="1" Background="{DynamicResource ConsoleAccentBrush}"
+                                HorizontalAlignment="Stretch" VerticalAlignment="Bottom" Margin="12,0,12,0" Visibility="Collapsed" IsHitTestVisible="False"/>
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -178,8 +179,7 @@
                             <Setter Property="Foreground" Value="{DynamicResource ConsoleTextBrush}"/>
                         </Trigger>
                         <Trigger Property="IsChecked" Value="True">
-                            <Setter TargetName="Plate" Property="Background" Value="{DynamicResource ConsolePanelBrush}"/>
-                            <Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource ConsoleLineBrush}"/>
+                            <Setter TargetName="Plate" Property="Background" Value="{DynamicResource ConsoleSelectedBrush}"/>
                             <Setter TargetName="ActiveLine" Property="Visibility" Value="Visible"/>
                             <Setter Property="Foreground" Value="{DynamicResource ConsoleAccentBrush}"/>
                             <Setter Property="FontWeight" Value="SemiBold"/>
@@ -197,6 +197,7 @@
                 <Setter Property="SnapsToDevicePixels" Value="True"/>
             </Style>
             <Style x:Key="ChoiceTabStyle" TargetType="RadioButton">
+                <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
                 <Setter Property="HorizontalContentAlignment" Value="Center"/>
                 <Setter Property="Foreground" Value="{DynamicResource ConsoleLabelBrush}"/>
                 <Setter Property="FontFamily" Value="{StaticResource ConsoleFont}"/>
@@ -206,14 +207,12 @@
                 <Setter Property="Padding" Value="13,6"/>
                 <Setter Property="Margin" Value="0,0,6,6"/>
                 <Setter Property="Cursor" Value="Hand"/>
-                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+                <Setter Property="FocusVisualStyle" Value="{StaticResource ConsoleKeyboardRing}"/>
                 <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
                     <Grid>
-                        <Border x:Name="Choice" Background="{DynamicResource ConsoleActionBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusControl}" Padding="{TemplateBinding Padding}">
+                        <Border x:Name="Choice" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusControl}" Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center" RecognizesAccessKey="True"/>
                         </Border>
-                        <Border x:Name="ActiveLine" Height="2" Margin="10,0,10,1" CornerRadius="1" Background="{DynamicResource ConsoleAccentBrush}"
-                                VerticalAlignment="Bottom" Visibility="Collapsed" IsHitTestVisible="False"/>
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
@@ -224,7 +223,6 @@
                         <Trigger Property="IsChecked" Value="True">
                             <Setter TargetName="Choice" Property="Background" Value="{DynamicResource ConsoleSelectedBrush}"/>
                             <Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource ConsoleAccentBrush}"/>
-                            <Setter TargetName="ActiveLine" Property="Visibility" Value="Visible"/>
                             <Setter Property="Foreground" Value="{DynamicResource ConsoleAccentBrush}"/>
                             <Setter Property="FontWeight" Value="SemiBold"/>
                         </Trigger>
@@ -259,13 +257,19 @@
                 <Setter Property="FocusVisualStyle" Value="{StaticResource ConsoleKeyboardRing}"/>
                 <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
                     <Grid>
-                        <Border x:Name="SectionBorder" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="{DynamicResource RadiusNav}" Padding="16,9">
-                            <ContentPresenter VerticalAlignment="Center"/>
+                        <Border x:Name="SectionBorder" Background="{TemplateBinding Background}" BorderBrush="Transparent" BorderThickness="1" CornerRadius="{DynamicResource RadiusNav}" Padding="14,10">
+                            <DockPanel>
+                                <Path x:Name="SectionIcon" DockPanel.Dock="Left" Data="{TemplateBinding CommandParameter}" Stroke="{TemplateBinding Foreground}"
+                                      StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeThickness="1.5"
+                                      Stretch="Uniform" Width="16" Height="16" VerticalAlignment="Center" Margin="0,0,11,0"/>
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </DockPanel>
                         </Border>
                         <Border x:Name="ActiveBar" Width="3" Height="18" CornerRadius="1.5" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="3,0,0,0"
                                 Background="{DynamicResource ConsoleAccentBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
                     </Grid>
                     <ControlTemplate.Triggers>
+                        <Trigger Property="CommandParameter" Value="{x:Null}"><Setter TargetName="SectionIcon" Property="Visibility" Value="Collapsed"/></Trigger>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="SectionBorder" Property="Background" Value="{DynamicResource ConsoleHoverBrush}"/>
                             <Setter Property="Foreground" Value="{DynamicResource ConsoleTextBrush}"/>
@@ -281,15 +285,42 @@
                     </ControlTemplate.Triggers>
                 </ControlTemplate></Setter.Value></Setter>
             </Style>
+            <!-- A page's identity stays beside its title; actions remain outside the heading. -->
+            <Style x:Key="WorkspaceHeading" TargetType="ContentControl">
+                <Setter Property="Focusable" Value="False"/>
+                <Setter Property="VerticalAlignment" Value="Center"/>
+                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                <Setter Property="FontSize" Value="22"/>
+                <Setter Property="Padding" Value="12"/>
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="ContentControl">
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                <Border Background="{DynamicResource ConsoleSelectedBrush}" CornerRadius="11" Padding="{TemplateBinding Padding}"
+                                        VerticalAlignment="Center" Margin="0,0,14,0" IsHitTestVisible="False">
+                                    <Path Data="{TemplateBinding Tag}" Width="{TemplateBinding FontSize}" Height="{TemplateBinding FontSize}"
+                                          Stroke="{DynamicResource ConsoleAccentBrush}" StrokeThickness="1.8" Stretch="Uniform"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                                </Border>
+                                <ContentPresenter Grid.Column="1" VerticalAlignment="Center" TextElement.FontSize="14"/>
+                            </Grid>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+            <Style x:Key="DialogHeading" TargetType="ContentControl" BasedOn="{StaticResource WorkspaceHeading}">
+                <Setter Property="FontSize" Value="17"/>
+                <Setter Property="Padding" Value="9"/>
+            </Style>
             <Style x:Key="PageHeaderBarStyle" TargetType="Border">
                 <Setter Property="BorderBrush" Value="{DynamicResource ConsoleLineBrush}"/>
-                <Setter Property="BorderThickness" Value="0,0,0,1"/>
-                <Setter Property="Padding" Value="0,0,0,12"/>
-                <Setter Property="Margin" Value="0,0,0,18"/>
+                <Setter Property="Padding" Value="0,1,0,2"/>
+                <Setter Property="Margin" Value="0,0,0,16"/>
             </Style>
             <Style x:Key="PageTitleStyle" TargetType="TextBlock">
                 <Setter Property="FontFamily" Value="{StaticResource ConsoleFont}"/>
-                <Setter Property="FontSize" Value="26"/>
+                <Setter Property="FontSize" Value="23"/>
                 <Setter Property="FontWeight" Value="SemiBold"/>
                 <Setter Property="TextOptions.TextFormattingMode" Value="Ideal"/>
                 <Setter Property="TextOptions.TextRenderingMode" Value="ClearType"/>
@@ -307,14 +338,14 @@
             </Style>
 
             <Style x:Key="MutedTextStyle" TargetType="TextBlock">
-                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
-                <Setter Property="FontSize" Value="13.5"/>
+                <Setter Property="Foreground" Value="{DynamicResource ConsoleLabelBrush}"/>
+                <Setter Property="FontSize" Value="14"/>
             </Style>
 
             <Style x:Key="SectionLabelStyle" TargetType="TextBlock">
                 <Setter Property="FontFamily" Value="{StaticResource FontBody}"/>
-                <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
-                <Setter Property="FontSize" Value="13.5"/>
+                <Setter Property="Foreground" Value="{DynamicResource ConsoleLabelBrush}"/>
+                <Setter Property="FontSize" Value="14"/>
             </Style>
 
             <Style x:Key="StatValueStyle" TargetType="TextBlock">

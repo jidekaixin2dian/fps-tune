@@ -101,6 +101,11 @@ public static partial class BackupService
                     record.OldDelayedExisted == true && record.OldDelayedValue is null ||
                     record.PostDelayedValue is < 0 or > 1, Str.T("Str.BackupFormatInvalid"));
                 break;
+            // Older registry backups keep their original, narrowly scoped restore target.
+            case MemoryCompression.Id when record.Kind != "registry":
+                EnsureNonRegistry(record, MemoryCompression.Kind, allowState: true, allowedStates: ["on", "off"]);
+                Reject(record.PostState is not (null or "on" or "off"), Str.T("Str.BackupFormatInvalid"));
+                break;
             case "hibernate-off":
                 EnsureNonRegistry(record, "hibernate", allowState: true, allowedStates: new[] { "on", "off" });
                 break;
@@ -117,6 +122,26 @@ public static partial class BackupService
     private static void ValidateRegistryRecord(BackupRecord record)
     {
         EnsureRegistryFields(record);
+        if (record.Id == MemoryCompression.Id)
+        {
+            var (hive, path, name, kind) = GetRegistrySpec(record.Id)!.Value;
+            EnsureRegistryShape(record, hive, name, kind);
+            Reject(!string.Equals(record.Path, path, StringComparison.OrdinalIgnoreCase), Str.T("Str.BackupFormatInvalid"));
+            EnsureNoSecondary(record);
+            return;
+        }
+        if (SimpleRegistryTweak.For(record.Id) is { } tweak)
+        {
+            EnsureRegistryShape(record, tweak.Hive, tweak.Name, RegistryValueKind.DWord);
+            EnsureNoSecondary(record);
+            Reject(!string.Equals(record.Path, tweak.Path, StringComparison.OrdinalIgnoreCase) ||
+                record.Existed && !IsDword(record.OldValue) ||
+                record.PostExisted == true && !IsDword(record.PostValue) ||
+                tweak.ExistingMax is int max && (!record.Existed || record.MutationState == "legacy" ||
+                    ConvertValue(record.OldValue!, RegistryValueKind.DWord) is not int n || n < 0 || n > max),
+                Str.T("Str.BackupFormatInvalid"));
+            return;
+        }
         if (record.Id == "nic-power-save-off")
         {
             EnsureRegistryShape(record, RegistryHive.LocalMachine, "PnPCapabilities", RegistryValueKind.DWord);
@@ -130,7 +155,7 @@ public static partial class BackupService
         {
             EnsureRegistryShape(record, RegistryHive.LocalMachine, "DisableDynamicPstate", RegistryValueKind.DWord);
             Reject(!Regex.IsMatch(record.Path,
-                @"^SYSTEM\\CurrentControlSet\\Control\\Class\\\{4d36e968-e325-11ce-bfc1-08002be10318\}\\00\d\d$",
+                @"^SYSTEM\\CurrentControlSet\\Control\\Class\\\{4d36e968-e325-11ce-bfc1-08002be10318\}\\[0-9]{4}$",
                 RegexOptions.IgnoreCase), "GPU 驱动注册表目标不匹配");
             EnsureNoSecondary(record);
             return;
@@ -218,8 +243,11 @@ public static partial class BackupService
             "非注册表备份包含不匹配的目标字段");
     }
 
+    private static bool IsDword(object? value) => value is int or uint ||
+        value is JsonElement { ValueKind: JsonValueKind.Number } e && (e.TryGetInt32(out _) || e.TryGetUInt32(out _));
+
     private static void EnsureRegistryFields(BackupRecord record)
-        => Reject(record.OldPowerValue.HasValue || record.PostPowerValue.HasValue || record.OldUsbValue.HasValue || record.OldBoostValue.HasValue || record.OldIdleValue.HasValue ||
+        => Reject(record.Existed != (record.OldValue is not null) || record.OldPowerValue.HasValue || record.PostPowerValue.HasValue || record.OldUsbValue.HasValue || record.OldBoostValue.HasValue || record.OldIdleValue.HasValue ||
             record.OldAspmValue.HasValue ||
             record.OldAcOverlayGuid is not null || record.OldDcOverlayGuid is not null || record.PostAcOverlayGuid is not null ||
             !string.IsNullOrEmpty(record.ServiceName) || record.OldStartValue.HasValue ||

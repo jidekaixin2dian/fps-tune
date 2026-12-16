@@ -9,6 +9,9 @@ namespace FpsTune.Wpf.Core;
 
 public sealed record NativeResult(int ExitCode, string Output, string Error)
 {
+    internal FailureKind? Failure { get; init; }
+    internal bool Started { get; init; } = true;
+    internal int? NativeStatus { get; init; }
     public bool Success => ExitCode == 0;
 }
 
@@ -55,24 +58,27 @@ internal static class NativeSystem
         foreach (var arg in arguments)
             psi.ArgumentList.Add(arg);
 
+        var started = false;
         try
         {
             using var process = Process.Start(psi);
             if (process is null)
-                return new NativeResult(-1, "", "无法启动 " + fileName);
+                return new NativeResult(-1, "", Services.Str.T("Str.ActionLaunch")) { Started = false, Failure = FailureKind.Launch };
+            started = true;
 
             var outputTask = process.StandardOutput.ReadToEndAsync();
             var errorTask = process.StandardError.ReadToEndAsync();
             if (!process.WaitForExit(milliseconds))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
-                return new NativeResult(-1, "", "System command timed out; check the backup before retrying.");
+                return new NativeResult(-1, "", Services.Str.T("Str.ActionTimeout")) { Failure = FailureKind.Timeout };
             }
             return new NativeResult(process.ExitCode, outputTask.GetAwaiter().GetResult(), errorTask.GetAwaiter().GetResult());
         }
         catch (Exception ex)
         {
-            return new NativeResult(-1, "", ex.Message);
+            var issue = OperationIssue.From(ex, started ? "receipt" : "launch");
+            return new NativeResult(-1, "", issue.Advice) { Failure = issue.Cause, Started = started, NativeStatus = issue.NativeStatus };
         }
     }
 

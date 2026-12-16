@@ -25,18 +25,40 @@ public static partial class BackupService
     private const string V2BackupPrefix = "v2-backup-";
     private static readonly JsonSerializerOptions BackupJsonOptions = new() { WriteIndented = true, MaxDepth = 64 };
 
+    // A missing existence flag cannot be interpreted as permission to delete a value.
+    private static bool ValidateRecordEnvelope(string json)
+    {
+        using var parsed = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 64, AllowDuplicateProperties = false });
+        var root = parsed.RootElement;
+        RecoveryValueGuard.Check(root);
+        var array = root.ValueKind == JsonValueKind.Array;
+        var rows = array ? root : root.ValueKind == JsonValueKind.Object && root.TryGetProperty("Records", out var records)
+            ? records : default;
+        if (rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 10000)
+            throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
+        foreach (var row in rows.EnumerateArray())
+        {
+            if (row.ValueKind != JsonValueKind.Object)
+                throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
+            if (row.TryGetProperty("Kind", out var kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() != "registry") continue;
+            if (!row.TryGetProperty("Existed", out var existed) || existed.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
+        }
+        return array;
+    }
+
     internal static List<BackupRecord> DecodeRecords(string json)
     {
-        using var parsed = JsonDocument.Parse(json, new JsonDocumentOptions { MaxDepth = 64 });
-        var records = parsed.RootElement.ValueKind == JsonValueKind.Array
+        var records = ValidateRecordEnvelope(json)
             ? JsonSerializer.Deserialize<List<BackupRecord>>(json, BackupJsonOptions)
-            : DecodeDocument(json).Records;
+            : DecodeDocument(json, checkedValues: true).Records;
         if (records is null || records.Count > 10000) throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
         return records;
     }
 
-    private static BackupDocument DecodeDocument(string json)
+    private static BackupDocument DecodeDocument(string json, bool checkedValues = false)
     {
+        if (!checkedValues) ValidateRecordEnvelope(json);
         var document = JsonSerializer.Deserialize<BackupDocument>(json, BackupJsonOptions);
         if (document is not null && document.SchemaVersion != 2)
             throw new BackupCompatibilityException(Str.T("Str.BackupFormatInvalid"));
@@ -47,15 +69,22 @@ public static partial class BackupService
     }
 
     internal static List<BackupRecord> ReadRecords(string file, bool requireLocalOrigin = false)
+        => ReadSnapshotRecords(file, requireLocalOrigin, out _);
+
+    private static List<BackupRecord> ReadSnapshotRecords(string file, bool requireLocalOrigin, out DateTime? createdAt)
     {
+        createdAt = null;
         if (new FileInfo(file).Length > 10 * 1024 * 1024) throw new InvalidDataException(Str.T("Str.BackupImportLimit"));
         var json = File.ReadAllText(file, Encoding.UTF8);
-        if (requireLocalOrigin && Path.GetFileName(file).StartsWith(V2BackupPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            var document = DecodeDocument(json);
-            if (document.OriginId != GetOriginId()) throw new BackupCompatibilityException(Str.T("Str.BackupOtherOrigin"));
-        }
-        return DecodeRecords(json);
+        if (!Path.GetFileName(file).StartsWith(V2BackupPrefix, StringComparison.OrdinalIgnoreCase))
+            return DecodeRecords(json);
+
+        var document = DecodeDocument(json);
+        if (requireLocalOrigin && document.OriginId != GetOriginId())
+            throw new BackupCompatibilityException(Str.T("Str.BackupOtherOrigin"));
+        if (document.Records.Count > 10000) throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
+        createdAt = document.CreatedAt.LocalDateTime;
+        return document.Records;
     }
 
     private static string GetOriginId()
@@ -79,10 +108,10 @@ public static partial class BackupService
     private static string SerializeRecords(string file, IReadOnlyList<BackupRecord> records)
     {
         if (!Path.GetFileName(file).StartsWith(V2BackupPrefix, StringComparison.OrdinalIgnoreCase))
-            return JsonSerializer.Serialize(records, BackupJsonOptions);
+            return RecoveryValueGuard.Check(JsonSerializer.Serialize(records, BackupJsonOptions));
         var document = File.Exists(file) ? DecodeDocument(File.ReadAllText(file)) : new BackupDocument { OriginId = GetOriginId() };
         document.Records = records.ToList();
-        return JsonSerializer.Serialize(document, BackupJsonOptions);
+        return RecoveryValueGuard.Check(JsonSerializer.Serialize(document, BackupJsonOptions));
     }
 
     internal static IReadOnlyList<BackupRecord> AppendCapture(string file, string id, string? gamePath)
@@ -117,7 +146,13 @@ public static partial class BackupService
         var records = ReadRecords(file, requireLocalOrigin: true);
         foreach (var record in records.Where(r => r.Id == result.Id))
         {
-            if (result.Ok && !result.Changed) { record.Restored = true; record.MutationState = "unchanged"; continue; }
+            if (result.Ok && !result.Changed || result.Issue is { Write: WriteState.None, Stage: "launch" }
+                or { Write: WriteState.None, Cause: FailureKind.TargetChanged })
+            {
+                record.Restored = true;
+                record.MutationState = "unchanged";
+                continue;
+            }
             record.MutationState = result.Ok ? "applied" : "uncertain";
             CapturePostState(record);
             if (record.Kind == "power-plan" && result.Ok && result.Changed && record.CreatedPlanGuid is not null)
@@ -131,6 +166,11 @@ public static partial class BackupService
         if (record.Kind == "registry")
         {
             var snapshot = RegistryHelper.ReadSnapshot(Enum.Parse<Microsoft.Win32.RegistryHive>(record.Hive), record.Path, record.Name);
+            var expected = record.Id == "gpu-pstate-lock" ? 1 : SimpleRegistryTweak.For(record.Id)?.Value;
+            if (expected.HasValue && (snapshot.Kind != Microsoft.Win32.RegistryValueKind.DWord ||
+                !snapshot.Existed || !Equals(snapshot.Value, expected.Value)) &&
+                !(snapshot.Existed == record.Existed && SameValue(snapshot.Value, record.OldValue)))
+                throw new NativeOptimizationEngine.ReadbackFailure();
             record.PostExisted = snapshot.Existed; record.PostValue = snapshot.Value;
             if (record.SecondaryExisted.HasValue)
             {
@@ -170,6 +210,7 @@ public static partial class BackupService
             record.PostDelayedValue = delayed.Existed ? (int)delayed.Value! : null;
         }
         else if (record.Kind == "bcdedit") record.PostState = NativeSystem.GetDynamicTickState().ToString().ToLowerInvariant();
+        else if (record.Kind == MemoryCompression.Kind) record.PostState = MemoryCompression.State();
         else if (record.Kind == "hibernate") record.PostState = NativeSystem.IsHibernateEnabled() ? "on" : "off";
     }
 
@@ -180,19 +221,36 @@ public static partial class BackupService
     private static void VerifyRestorableState(BackupRecord record)
     {
         if (record.Id == GpuIdentityService.BackupId) GpuIdentityService.VerifyIdentity(record);
-        if (record.MutationState == "legacy") return;
+        if (record.Id == "gpu-pstate-lock") GpuIdentityService.VerifyDriverTarget(record);
+        if (record.MutationState == "legacy")
+        {
+            var expected = record.Id == "gpu-pstate-lock" ? 1 : SimpleRegistryTweak.For(record.Id)?.Value;
+            if (record.Kind == "registry" && expected is int target)
+            {
+                var current = RegistryHelper.ReadSnapshot(Enum.Parse<Microsoft.Win32.RegistryHive>(record.Hive), record.Path, record.Name);
+                var original = current.Existed == record.Existed && SameValue(current.Value, record.OldValue);
+                if (current.Existed && current.Kind != Microsoft.Win32.RegistryValueKind.DWord ||
+                    !original && !(current.Existed && Equals(current.Value, target)))
+                    throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+            }
+            return;
+        }
         if (record.MutationState is not ("applied" or "uncertain" or "unchanged"))
             throw new BackupCompatibilityException(Str.T("Str.BackupPendingWrite"));
         if (record.Kind == "registry")
         {
             if (!record.PostExisted.HasValue) throw new BackupCompatibilityException(Str.T("Str.BackupPendingWrite"));
             var current = RegistryHelper.ReadSnapshot(Enum.Parse<Microsoft.Win32.RegistryHive>(record.Hive), record.Path, record.Name);
+            if (current.Existed && current.Kind.ToString() != record.ValueKind)
+                throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
             if (!(current.Existed == record.PostExisted && SameValue(current.Value, record.PostValue)) &&
                 !(current.Existed == record.Existed && SameValue(current.Value, record.OldValue)))
                 throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
             if (record.SecondaryExisted.HasValue)
             {
                 var second = RegistryHelper.ReadSnapshot(Enum.Parse<Microsoft.Win32.RegistryHive>(record.SecondaryHive!), record.SecondaryPath!, record.SecondaryName!);
+                if (second.Existed && second.Kind != Microsoft.Win32.RegistryValueKind.DWord)
+                    throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
                 if (!(second.Existed == record.SecondaryPostExisted && SameValue(second.Value, record.SecondaryPostValue)) &&
                     !(second.Existed == record.SecondaryExisted && SameValue(second.Value, record.SecondaryValue)))
                     throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
@@ -212,11 +270,15 @@ public static partial class BackupService
                   delayed.Existed == record.OldDelayedExisted && SameValue(delayed.Value, record.OldDelayedValue)))
                 throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
         }
-        else if (record.Kind is "bcdedit" or "hibernate")
+        else if (record.Kind is "bcdedit" or "hibernate" or MemoryCompression.Kind)
         {
             if (record.PostState is null) throw new BackupCompatibilityException(Str.T("Str.BackupPendingWrite"));
-            var current = record.Kind == "bcdedit" ? NativeSystem.GetDynamicTickState().ToString().ToLowerInvariant()
-                : NativeSystem.IsHibernateEnabled() ? "on" : "off";
+            var current = record.Kind switch
+            {
+                MemoryCompression.Kind => MemoryCompression.State(),
+                "bcdedit" => NativeSystem.GetDynamicTickState().ToString().ToLowerInvariant(),
+                _ => NativeSystem.IsHibernateEnabled() ? "on" : "off"
+            };
             if (current != record.PostState && current != record.OldState)
                 throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
         }

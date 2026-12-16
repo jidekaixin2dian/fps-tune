@@ -136,9 +136,10 @@ public sealed class StartupPolishUiTests
             {
                 window.NavigateTo("deltafix"); window.UpdateLayout();
                 var page = ((ContentControl)window.FindName("PageHost")).Content;
-                Assert.IsType<DeltaFixView>(page);
-                Assert.NotNull(((FrameworkElement)page).FindName("PsoFixButton"));
-                DlssFeedbackTests.PumpUntil(() => ((Button)((FrameworkElement)page).FindName("RescanButton")).IsEnabled);
+                var workspace = Assert.IsType<GameTuningWorkspace>(page);
+                Assert.Null(workspace.Current);
+                Assert.True(((FrameworkElement)workspace.FindName("Picker")).IsVisible);
+                Assert.True(((Button)workspace.FindName("LibraryButton")).IsEnabled);
             }
             finally { window.Close(); }
         });
@@ -205,7 +206,7 @@ public sealed class StartupPolishUiTests
     }
 
     [Fact]
-    public void Frame_fix_page_is_a_three_step_wizard_with_per_step_revert()
+    public void Frame_fix_requires_selected_game_and_keeps_both_game_files_and_rebuilt_shared_cache()
     {
         if (!IsChild()) { DlssFeedbackTests.RunIsolated(testType: typeof(StartupPolishUiTests)); return; }
         RunUi((app, root) =>
@@ -221,7 +222,11 @@ public sealed class StartupPolishUiTests
             var active = AppState.GamePath;
             var running = 1;
             var checks = 0;
-            DeltaFrameFixService.DxCacheDirOverride = Path.Combine(root, "FakeDxCache");
+            var shared = Path.Combine(root, "FakeDxCache");
+            Directory.CreateDirectory(shared);
+            File.WriteAllText(Path.Combine(shared, "shader"), "shader");
+            DeltaFrameFixService.DxCacheDirOverride = shared;
+            StateStore.AddGame(exe);
             DeltaFrameFixService.GameRunningOverride = () =>
             {
                 Interlocked.Increment(ref checks);
@@ -258,15 +263,23 @@ public sealed class StartupPolishUiTests
             {
                 window.OpenDeltaFix(exe);
                 window.UpdateLayout();
-                var page = (DeltaFixView)((ContentControl)window.FindName("PageHost")).Content;
+                var workspace = Assert.IsType<GameTuningWorkspace>(((ContentControl)window.FindName("PageHost")).Content);
+                Assert.Null(workspace.Current);
+                Assert.Equal(active, AppState.GamePath);
+                Assert.True(GameContextService.SwitchTo(exe));
+                window.NavigateTo("filters:delta-fix");
+                window.UpdateLayout();
+                var tuning = Assert.IsType<GameTuningView>(workspace.Current);
+                Assert.True(((RadioButton)tuning.FindName("FrameFixTab")).IsChecked);
+                var page = (DeltaFixView)tuning.FindName("FrameFixPanel");
                 var rescan = (Button)page.FindName("RescanButton");
-                var fix = (Button)page.FindName("PsoFixButton");
-                var restore = (Button)page.FindName("PsoRestoreButton");
+                var fix = (Button)page.FindName("SharedFixButton");
+                var restore = (Button)page.FindName("SharedRestoreButton");
                 var scanText = (TextBlock)page.FindName("ScanText");
 
-                DlssFeedbackTests.PumpUntil(() => rescan.IsEnabled);
+                DlssFeedbackTests.PumpUntil(() => page.IsLoaded && rescan.IsEnabled && Volatile.Read(ref checks) > 0);
                 Assert.Equal(1, Volatile.Read(ref checks));
-                Assert.Equal(active, AppState.GamePath);
+                Assert.Equal(exe, AppState.GamePath);
                 Assert.Contains(selected, scanText.Text);
                 Assert.Contains(Str.T("Str.DeltaFixCloseGame"), scanText.Text);
                 Assert.False(fix.IsEnabled);
@@ -278,38 +291,39 @@ public sealed class StartupPolishUiTests
                 Assert.Equal(2, Volatile.Read(ref checks));
                 Assert.True(fix.IsEnabled);
                 Assert.False(restore.IsEnabled);
-                Assert.Equal(Str.T("Str.DeltaFixStateDone"), ((TextBlock)page.FindName("StepState1")).Text);
-                Assert.False(((Button)page.FindName("LegacyRestoreButton")).IsEnabled);
+                Assert.Equal(Str.T("Str.TuneCacheNoOld"), ((TextBlock)page.FindName("GameBackupText")).Text);
 
                 dialogTimer.Start();
                 fix.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 DlssFeedbackTests.PumpUntil(() => restore.IsEnabled);
-                Assert.False(Directory.Exists(pso));
+                Assert.False(Directory.Exists(shared));
                 foreach (var theme in new[] { "light", "dark" })
                 {
                     ThemeManager.SetMode(theme);
                     ReadabilityAndFramesUiTests.Render(page, "delta-cache-" + theme);
                 }
 
-                Directory.CreateDirectory(pso);
-                File.WriteAllText(Path.Combine(pso, "shader"), "rebuilt");
+                Directory.CreateDirectory(shared);
+                File.WriteAllText(Path.Combine(shared, "shader"), "rebuilt");
                 rescan.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 DlssFeedbackTests.PumpUntil(() => rescan.IsEnabled);
                 Assert.True(restore.IsEnabled);
 
                 checkingRestore = true;
                 restore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Equal(Str.T("Str.DeltaFixKeepAndRestore"), restoreCaption);
-                Assert.Contains(pso, restoreMessage);
-                Assert.Equal("rebuilt", File.ReadAllText(Path.Combine(pso, "shader")));
+                Assert.Equal(Str.T("Str.TuneCacheUndo"), restoreCaption);
+                Assert.Contains(shared, restoreMessage);
+                Assert.Equal("rebuilt", File.ReadAllText(Path.Combine(shared, "shader")));
 
                 acceptRestore = true;
                 restore.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 DlssFeedbackTests.PumpUntil(() => rescan.IsEnabled);
                 Assert.False(restore.IsEnabled);
-                Assert.Equal("shader", File.ReadAllText(Path.Combine(pso, "shader")));
-                var kept = Assert.Single(Directory.GetDirectories(Path.GetDirectoryName(pso)!, "PSOCache.preserved-*"));
+                Assert.Equal("shader", File.ReadAllText(Path.Combine(shared, "shader")));
+                var kept = Assert.Single(Directory.GetDirectories(Path.GetDirectoryName(shared)!, "FakeDxCache.preserved-*"));
                 Assert.Equal("rebuilt", File.ReadAllText(Path.Combine(kept, "shader")));
+                Assert.Equal("shader", File.ReadAllText(Path.Combine(pso, "shader")));
+                Assert.Equal("fixture", File.ReadAllText(exe));
                 Assert.Contains(kept, ((TextBlock)page.FindName("ResultText")).Text);
             }
             finally

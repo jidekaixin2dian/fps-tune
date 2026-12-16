@@ -591,7 +591,7 @@ public sealed class GameAutomationTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public void Delta_frame_fix_renames_pso_and_saved_as_reversible_backups(bool modernLayout)
+    public void Delta_frame_fix_rejects_cache_inside_the_game_tree(bool modernLayout)
     {
         var root = Path.Combine(Path.GetTempPath(), "fps-tune-tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(root, "Saved", "PSOCache"));
@@ -616,22 +616,16 @@ public sealed class GameAutomationTests : IDisposable
             Assert.Equal(root, scan.GameDir);
             Assert.Equal(5, scan.PsoCacheBytes);
             Assert.Equal(8, scan.SavedBytes);
-            var pso = DeltaFrameFixService.FixPsoCache(gameExe);
-            Assert.True(pso.Succeeded);
-            Assert.False(Directory.Exists(Path.Combine(root, "Saved", "PSOCache")));
-            var renamed = Directory.GetDirectories(Path.Combine(root, "Saved"), "PSOCache.bak-*");
-            Assert.Single(renamed);
+            Assert.Null(scan.CachePlan);
+            Assert.NotNull(scan.DxError);
+            Assert.False(DeltaFrameFixService.FixPsoCache(gameExe).Succeeded);
+            Assert.False(Assert.Single(DeltaFrameFixService.FixLegacy(gameExe)).Succeeded);
+            Assert.Empty(Directory.GetDirectories(root, "Saved.bak-*"));
+            Assert.Empty(Directory.GetDirectories(Path.Combine(root, "Saved"), "PSOCache.bak-*"));
             if (modernLayout) Assert.True(Directory.Exists(decoy));
-            // 7.31：Saved 改名 + DXCache（无目录则跳过）
-            var steps = DeltaFrameFixService.FixLegacy(gameExe);
-            Assert.All(steps, s => Assert.True(s.Succeeded, s.Detail));
-            Assert.False(Directory.Exists(Path.Combine(root, "Saved")));
-            Assert.False(Directory.Exists(fakeDx)); // DXCache 已改名
-            var savedBak = Directory.GetDirectories(root, "Saved.bak-*");
-            Assert.Single(savedBak);
-            // 可逆：改回原名即恢复
-            Directory.Move(savedBak[0], Path.Combine(root, "Saved"));
-            Assert.True(File.Exists(Path.Combine(root, "Saved", "Settings", "user.cfg")));
+            Assert.Equal("graphics", File.ReadAllText(Path.Combine(root, "Saved", "Settings", "user.cfg")));
+            Assert.Equal("12345", File.ReadAllText(Path.Combine(root, "Saved", "PSOCache", "shader.bin")));
+            Assert.Equal("stub", File.ReadAllText(Path.Combine(fakeDx, "shader.bin")));
         }
         finally
         {
@@ -644,50 +638,40 @@ public sealed class GameAutomationTests : IDisposable
     [Fact]
     public void Delta_frame_fix_steps_revert_individually_and_keep_the_backup_on_conflict()
     {
-        var root = Path.Combine(Path.GetTempPath(), "fps-tune-tests", Guid.NewGuid().ToString("N"));
+        var sandbox = Directory.CreateTempSubdirectory("fps-cache-").FullName;
+        var root = Path.Combine(sandbox, "Game");
         Directory.CreateDirectory(Path.Combine(root, "Saved", "PSOCache"));
         File.WriteAllText(Path.Combine(root, "Saved", "PSOCache", "shared.bin"), "shader");
         Directory.CreateDirectory(Path.Combine(root, "Saved", "Settings"));
         File.WriteAllText(Path.Combine(root, "Saved", "Settings", "user.cfg"), "graphics");
         File.WriteAllText(Path.Combine(root, "DeltaForceClient-Win64-Shipping.exe"), "stub");
         var gameExe = Path.Combine(root, "DeltaForceClient-Win64-Shipping.exe");
-        var fakeDx = Path.Combine(root, "DxCache");
+        var fakeDx = Path.Combine(sandbox, "DxCache");
         Directory.CreateDirectory(fakeDx);
         File.WriteAllText(Path.Combine(fakeDx, "shader.bin"), "stub");
         DeltaFrameFixService.DxCacheDirOverride = fakeDx;
         DeltaFrameFixService.GameRunningOverride = () => false;
         try
         {
-            // 执行 → 扫描能看见备份 → 还原后目录与内容原样回来
-            Assert.True(DeltaFrameFixService.FixPsoCache(gameExe).Succeeded);
-            Assert.NotNull(DeltaFrameFixService.Scan(gameExe).PsoBackup);
-            var restored = DeltaFrameFixService.RestorePsoCache(gameExe);
-            Assert.True(restored.Succeeded, restored.Detail);
-            Assert.Equal("shader", File.ReadAllText(Path.Combine(root, "Saved", "PSOCache", "shared.bin")));
-            Assert.Null(DeltaFrameFixService.Scan(gameExe).PsoBackup);
-
-            // 冲突：备份还在，但游戏已重建同名目录 → 不覆盖新数据，备份保留
-            Assert.True(DeltaFrameFixService.FixPsoCache(gameExe).Succeeded);
-            Directory.CreateDirectory(Path.Combine(root, "Saved", "PSOCache"));
-            var conflict = DeltaFrameFixService.RestorePsoCache(gameExe);
-            Assert.False(conflict.Succeeded);
-            Assert.True(Directory.Exists(Path.Combine(root, "Saved", "PSOCache")));
-            Assert.NotNull(DeltaFrameFixService.Scan(gameExe).PsoBackup);
-
-            // Saved + DXCache 一步还原（DXCache 没有备份时如实报"没有可还原的备份"）
-            var steps = DeltaFrameFixService.FixLegacy(gameExe);
-            Assert.All(steps, s => Assert.True(s.Succeeded, s.Detail));
-            Assert.True(DeltaFrameFixService.RestoreSaved(gameExe).Succeeded);
-            Assert.True(File.Exists(Path.Combine(root, "Saved", "Settings", "user.cfg")));
-            Assert.True(DeltaFrameFixService.RestoreDxCache(gameExe).Succeeded);
-            Assert.True(Directory.Exists(fakeDx));
-            Assert.False(DeltaFrameFixService.RestoreDxCache(gameExe).Succeeded);
+            string[] Snapshot() => Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)
+                .Order().Select(file => file + "|" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(file)))).ToArray();
+            var original = Snapshot();
+            var first = Assert.IsType<SharedCachePlan>(DeltaFrameFixService.Scan(gameExe).CachePlan);
+            Assert.True(DeltaFrameFixService.ChangeSharedCache(gameExe, first, false).Succeeded);
+            Assert.False(Directory.Exists(fakeDx));
+            var second = Assert.IsType<SharedCachePlan>(DeltaFrameFixService.Scan(gameExe).CachePlan);
+            Assert.NotNull(second.Restore);
+            Assert.False(DeltaFrameFixService.ChangeSharedCache(gameExe, first, true).Succeeded);
+            Assert.True(DeltaFrameFixService.ChangeSharedCache(gameExe, second, true).Succeeded);
+            Assert.Equal("stub", File.ReadAllText(Path.Combine(fakeDx, "shader.bin")));
+            Assert.Null(DeltaFrameFixService.Scan(gameExe).DxBackup);
+            Assert.Equal(original, Snapshot());
         }
         finally
         {
             DeltaFrameFixService.DxCacheDirOverride = null;
             DeltaFrameFixService.GameRunningOverride = null;
-            try { Directory.Delete(root, recursive: true); } catch { /* 清理失败可忽略 */ }
+            try { Directory.Delete(sandbox, recursive: true); } catch { /* 清理失败可忽略 */ }
         }
     }
 

@@ -8,10 +8,11 @@
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <DockPanel Margin="22,18,16,14">
                 <Button x:Name="DismissButton" DockPanel.Dock="Right" Content="{DynamicResource Str.Close}" Click="Close_Click" Style="{StaticResource GhostButtonStyle}"/>
+                <ContentControl Style="{StaticResource DialogHeading}" Tag="{StaticResource ConsoleSearchIcon}">
                 <StackPanel>
                     <TextBlock Text="{DynamicResource Str.CommandTitle}" Style="{StaticResource CardTitleStyle}" Margin="0"/>
                     <TextBlock Text="{DynamicResource Str.CommandSubtitle}" Style="{StaticResource MutedTextStyle}" Margin="0,5,0,0"/>
-                </StackPanel>
+                </StackPanel></ContentControl>
             </DockPanel>
             <TextBox x:Name="QueryBox" Grid.Row="1" Style="{StaticResource InputTextBoxStyle}" Margin="20,0,20,12" MinHeight="44"
                 MaxLength="160" FontSize="16" TextChanged="Query_Changed" AutomationProperties.Name="{DynamicResource Str.CommandQuery}"/>
@@ -30,7 +31,9 @@
                                 <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="15" FontWeight="{DynamicResource SmallEmphasisWeight}"/>
                                 <TextBlock Text="{Binding Description}" Foreground="{DynamicResource TextMutedBrush}" FontSize="13" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
-                            <TextBlock Grid.Column="1" Text="{Binding Group}" Foreground="{DynamicResource TextMutedBrush}" FontSize="13" VerticalAlignment="Center"/>
+                            <Border Grid.Column="1" Background="{DynamicResource ConsoleSelectedBrush}" CornerRadius="5" Padding="9,4" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Group}" Foreground="{DynamicResource ConsoleAccentBrush}" FontSize="13"/>
+                            </Border>
                         </Grid>
                     </DataTemplate></ListBox.ItemTemplate>
                 </ListBox>

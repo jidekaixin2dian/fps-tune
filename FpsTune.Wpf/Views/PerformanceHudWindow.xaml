@@ -11,7 +11,7 @@
         <StackPanel x:Name="HudBody" Margin="8">
             <Border x:Name="InteractionBar" Background="{DynamicResource ConsoleStripBrush}" CornerRadius="{DynamicResource RadiusControl}" Padding="6,1">
             <Grid x:Name="DragArea" Background="Transparent" MouseLeftButtonDown="DragArea_MouseLeftButtonDown"><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBlock x:Name="HudCaption" Text="{DynamicResource Str.AppNameShort}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="14" FontWeight="{DynamicResource SmallEmphasisWeight}" VerticalAlignment="Center" Cursor="SizeAll"/>
+                <TextBlock x:Name="HudCaption" TextTrimming="CharacterEllipsis" Text="{DynamicResource Str.AppNameShort}" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="14" FontWeight="{DynamicResource SmallEmphasisWeight}" VerticalAlignment="Center" Cursor="SizeAll"/>
                 <StackPanel x:Name="HudActions" Grid.Column="1" Orientation="Horizontal">
                     <CheckBox x:Name="Pin" Content="{DynamicResource Str.HudPin}" IsChecked="True" Checked="Pin_Changed" Unchecked="Pin_Changed" Margin="0,0,8,0"/>
                     <Button x:Name="EvidenceButton" Content="{DynamicResource Str.HudEvidence}" Style="{StaticResource GhostButtonStyle}" Padding="8,0" Height="26" MinHeight="26" Click="Evidence_Click" Focusable="False" Visibility="Collapsed"/>
@@ -22,10 +22,10 @@
             </Grid>
             </Border>
             <UniformGrid x:Name="HudMetrics" Columns="2" Margin="4,6,4,2">
-                <StackPanel x:Name="FpsPanel"><TextBlock x:Name="FpsLabel" Text="FPS" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/><TextBlock x:Name="FpsText" Text="—" Style="{StaticResource StatValueStyle}" FontSize="24"/></StackPanel>
-                <StackPanel x:Name="LowPanel"><TextBlock x:Name="LowLabel" Text="1% LOW" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/><TextBlock x:Name="LowText" Text="—" Style="{StaticResource StatValueStyle}" FontSize="24"/></StackPanel>
-                <TextBlock x:Name="CpuText" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="14" VerticalAlignment="Center" Margin="0,6"/>
-                <TextBlock x:Name="GpuText" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="14" VerticalAlignment="Center" Margin="0,6"/>
+                <StackPanel x:Name="FpsPanel"><TextBlock x:Name="FpsLabel" Text="FPS" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/><TextBlock x:Name="FpsText" Typography.NumeralAlignment="Tabular" FontWeight="SemiBold" Text="—" Style="{StaticResource StatValueStyle}" FontSize="24"/></StackPanel>
+                <StackPanel x:Name="LowPanel"><TextBlock x:Name="LowLabel" Text="1% LOW" Style="{StaticResource SectionLabelStyle}" VerticalAlignment="Center"/><TextBlock x:Name="LowText" Typography.NumeralAlignment="Tabular" FontWeight="SemiBold" Text="—" Style="{StaticResource StatValueStyle}" FontSize="24"/></StackPanel>
+                <TextBlock x:Name="CpuText" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="14" VerticalAlignment="Center" Margin="0,6"/>
+                <TextBlock x:Name="GpuText" Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="14" VerticalAlignment="Center" Margin="0,6"/>
                 <TextBlock x:Name="MemoryText" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="13" VerticalAlignment="Center" Margin="0,6"/>
                 <TextBlock x:Name="VramText" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="13" VerticalAlignment="Center" Margin="0,6"/>
             </UniformGrid>

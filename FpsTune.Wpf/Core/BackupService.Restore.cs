@@ -257,7 +257,10 @@ public static partial class BackupService
                 try
                 {
                     ValidateRecord(record);
-                    VerifyRestorableState(record);
+                    // 压缩项在下方即将还原时读回。此时同批的 SysMain 已先恢复，
+                    // 即使系统接口不可用也只保留这一项待重试，不阻断其他有效记录。
+                    if (record.Kind != MemoryCompression.Kind && (selection is null || selection.Contains(record.Id)))
+                        VerifyRestorableState(record);
                 }
                 catch (BackupCompatibilityException ex)
                 {
@@ -292,7 +295,14 @@ public static partial class BackupService
 
             foreach (var record in targets.Reverse().Where(r => !incompatible.Contains(r)))
             {
-                try { VerifyRestorableState(record); }
+                try
+                {
+                    VerifyRestorableState(record);
+                    // 逆序执行到此处时，同批的电源细项已经还原。指纹不符时尚未写系统，不留未决标记。
+                    if (record.Kind == "power-plan" && record.CreatedPlanGuid is { } plan &&
+                        (record.CreatedPlanFingerprint is null || NativePowerSettings.Fingerprint(plan) != record.CreatedPlanFingerprint))
+                        throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+                }
                 catch (Exception ex) { result.Failures.Add($"{fileName} / {record.Id}: {ex.Message}"); continue; }
                 var recordIndex = records.IndexOf(record);
                 try
@@ -408,6 +418,9 @@ public static partial class BackupService
             case "power-aspm":
                 RestorePowerAspm(r);
                 break;
+            case MemoryCompression.Kind:
+                MemoryCompression.Restore(r);
+                break;
             case "hibernate":
                 RestoreHibernate(r);
                 break;
@@ -423,10 +436,21 @@ public static partial class BackupService
     {
         var hive = Enum.Parse<RegistryHive>(r.Hive);
         var kind = Enum.Parse<RegistryValueKind>(r.ValueKind);
-        if (r.Existed && r.OldValue is not null)
-            RegistryHelper.SetValue(hive, r.Path, r.Name, ConvertValue(r.OldValue, kind), kind);
-        else
-            RegistryHelper.DeleteValue(hive, r.Path, r.Name);
+        var fixedTarget = SimpleRegistryTweak.For(r.Id);
+        if (r.Existed)
+        {
+            var old = ConvertValue(r.OldValue ?? throw new InvalidDataException(Str.T("Str.BackupFormatInvalid")), kind);
+            if (fixedTarget?.KeyMustExist == true || r.Id == "gpu-pstate-lock")
+                RegistryHelper.SetExisting(hive, r.Path, r.Name, (int)old, fixedTarget?.ExistingMax.HasValue == true);
+            else RegistryHelper.SetValue(hive, r.Path, r.Name, old, kind);
+        }
+        else RegistryHelper.DeleteValue(hive, r.Path, r.Name);
+        if (fixedTarget is not null || r.Id == "gpu-pstate-lock")
+        {
+            var check = RegistryHelper.ReadSnapshot(hive, r.Path, r.Name);
+            if (check.Existed != r.Existed || r.Existed && (check.Kind != kind || !SameValue(check.Value, r.OldValue)))
+                throw new NativeOptimizationEngine.ReadbackFailure();
+        }
 
         // 第二个关联值（AllowAutoGameMode / AllowGameDVR 策略）按原值恢复；
         // 旧版本备份没有 SecondaryExisted 字段时保持不动，避免覆盖或误删用户原有设置。
@@ -490,12 +514,6 @@ public static partial class BackupService
     {
         if (string.IsNullOrWhiteSpace(r.OldActiveGuid))
             throw new InvalidOperationException("备份缺少原电源计划 GUID");
-
-        if (r.CreatedPlanGuid is not null)
-        {
-            if (r.CreatedPlanFingerprint is null || NativePowerSettings.Fingerprint(r.CreatedPlanGuid) != r.CreatedPlanFingerprint)
-                throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
-        }
 
         EnsureNativeSuccess(
             NativeSystem.Run("powercfg.exe", "-setactive", r.OldActiveGuid),

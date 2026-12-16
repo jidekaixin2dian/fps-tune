@@ -2,7 +2,7 @@
   "_comment": "优化项与预设的唯一数据源。C# GUI 与 PowerShell CLI 都从这里加载；修改时只改本文件。",
   "_i18n": "name/description/sideEffect 为中文（zh-CN），*En 为英文（en-US）。英文缺失时界面回退中文，绝不显示空白。详见 docs/dev/PLAN-P2-1-catalog-i18n.md。",
   "_lock": "目录形状由 catalog.lock.json 守门。加项/删项/改 admin·reboot·default·common·group·kind 之后，运行 tools/update-catalog-lock.ps1 更新锁文件；只改文案不用动锁。",
-  "catalogVersion": 1,
+  "catalogVersion": 3,
   "items": [
     {
       "id": "wifi-performance-ac",
@@ -197,6 +197,9 @@
     },
     {
       "id": "hags",
+      "targets": [
+        {"root": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers", "name": "HwSchMode", "kind": "DWord", "value": 2, "appliedMessageKey": "Str.TweakHagsApplied"}
+      ],
       "common": true,
       "name": "开启硬件加速 GPU 计划（HAGS）",
       "nameEn": "Enable hardware-accelerated GPU scheduling (HAGS)",
@@ -212,6 +215,9 @@
     },
     {
       "id": "transparency-off",
+      "targets": [
+        {"root": "HKCU", "path": "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "name": "EnableTransparency", "kind": "DWord", "value": 0, "appliedMessageKey": "Str.TweakTransparencyOffApplied"}
+      ],
       "common": true,
       "name": "关闭窗口透明特效",
       "nameEn": "Disable window transparency effects",
@@ -256,6 +262,9 @@
     },
     {
       "id": "mpo-off",
+      "targets": [
+        {"root": "HKLM", "path": "SOFTWARE\\Microsoft\\Windows\\Dwm", "name": "OverlayTestMode", "kind": "DWord", "value": 5, "appliedMessageKey": "Str.TweakMpoOffApplied"}
+      ],
       "name": "禁用 MPO 多平面叠加",
       "nameEn": "Disable MPO (multi-plane overlay)",
       "description": "DWM OverlayTestMode=5，规避已知的 MPO 闪烁/掉帧问题。",
@@ -284,6 +293,9 @@
     },
     {
       "id": "dx-vrr-optimize",
+      "targets": [
+        {"root": "HKCU", "path": "Software\\Microsoft\\DirectX\\GraphicsSettings", "name": "VRROptimizeEnable", "kind": "DWord", "value": 1, "appliedMessageKey": "Str.TweakDxVrrApplied"}
+      ],
       "name": "启用 DirectX 可变刷新率优化",
       "nameEn": "Enable DirectX variable refresh rate optimization",
       "description": "让 Windows 在支持的显示器上走可变刷新率优化路径，减少全屏游戏里帧率波动带来的撕裂与卡顿。需要显示器和连接线支持可变刷新率。",
@@ -298,6 +310,9 @@
     },
     {
       "id": "large-system-cache",
+      "targets": [
+        {"root": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management", "name": "LargeSystemCache", "kind": "DWord", "value": 1, "appliedMessageKey": "Str.TweakLargeSystemCacheApplied"}
+      ],
       "name": "启用大系统缓存",
       "nameEn": "Enable the large system cache",
       "description": "把更多空闲内存用作文件系统缓存，减少读盘等待；内存 16 GB 以上更合适。",
@@ -312,6 +327,9 @@
     },
     {
       "id": "gpu-preemption-off",
+      "targets": [
+        {"root": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\Scheduler", "name": "EnablePreemption", "kind": "DWord", "value": 0, "appliedMessageKey": "Str.TweakGpuPreemptionOffApplied"}
+      ],
       "name": "尝试关闭显卡命令抢占",
       "nameEn": "Try disabling GPU command preemption",
       "description": "在显卡调度器键写入 EnablePreemption=0，让渲染命令跑完再切换，理论上减少抢占带来的帧时间抖动。",
@@ -326,6 +344,9 @@
     },
     {
       "id": "startup-delay-off",
+      "targets": [
+        {"root": "HKCU", "path": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize", "name": "StartupDelayInMSec", "kind": "DWord", "value": 0, "appliedMessageKey": "Str.TweakStartupDelayOffApplied"}
+      ],
       "name": "取消开机启动项延迟",
       "nameEn": "Remove the startup app delay",
       "description": "把资源管理器给启动项加的约 10 秒延迟设成 0，开机后托盘程序更早到位。",
@@ -340,6 +361,9 @@
     },
     {
       "id": "svchost-merge",
+      "targets": [
+        {"root": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Control", "name": "SvcHostSplitThresholdInKB", "kind": "DWord", "value": -1, "appliedMessageKey": "Str.TweakSvchostMergeApplied"}
+      ],
       "name": "合并系统服务宿主进程",
       "nameEn": "Merge service host processes",
       "description": "把 SvcHostSplitThresholdInKB 抬到上限，服务共享宿主进程，减少常驻进程数量与内存开销。",
@@ -354,6 +378,9 @@
     },
     {
       "id": "net-throttling-off",
+      "targets": [
+        {"root": "HKLM", "path": "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile", "name": "NetworkThrottlingIndex", "kind": "DWord", "value": -1, "appliedMessageKey": "Str.TweakNetThrottlingOffApplied"}
+      ],
       "name": "解除多媒体网络限流",
       "nameEn": "Remove multimedia network throttling",
       "description": "将 NetworkThrottlingIndex 设为 0xffffffff，调整多媒体网络节流策略。",
@@ -454,6 +481,9 @@
     },
     {
       "id": "usb-power-save-off",
+      "targets": [
+        {"root": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Services\\USB", "name": "DisableSelectiveSuspend", "kind": "DWord", "value": 1, "appliedMessageKey": "Str.TweakFixedApplied"}
+      ],
       "name": "禁用 USB 选择性暂停",
       "nameEn": "Disable USB selective suspend",
       "description": "写入 USB DisableSelectiveSuspend=1，调整全局 USB 选择性暂停策略。",
@@ -498,6 +528,9 @@
     },
     {
       "id": "prio-separation",
+      "targets": [
+        {"root": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Control\\PriorityControl", "name": "Win32PrioritySeparation", "kind": "DWord", "value": 40, "appliedMessageKey": "Str.TweakPrioSeparationApplied"}
+      ],
       "name": "前台进程调度权重提升",
       "nameEn": "Boost foreground process scheduling",
       "description": "Win32PrioritySeparation=0x28（短/变长量子、前台提升 2），让前台游戏进程获得更高调度优先级。",
@@ -512,6 +545,9 @@
     },
     {
       "id": "wer-off",
+      "targets": [
+        {"root": "HKLM", "path": "SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting", "name": "Disabled", "kind": "DWord", "value": 1, "appliedMessageKey": "Str.TweakWerOffApplied"}
+      ],
       "name": "关闭 Windows 错误报告",
       "nameEn": "Disable Windows Error Reporting",
       "description": "关闭 WER 弹窗与后台转储，减少崩溃时的磁盘/CPU 开销。",
@@ -526,6 +562,9 @@
     },
     {
       "id": "sys-responsiveness",
+      "targets": [
+        {"root": "HKLM", "path": "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile", "name": "SystemResponsiveness", "kind": "DWord", "value": 10, "appliedMessageKey": "Str.TweakSysResponsivenessApplied"}
+      ],
       "name": "系统后台响应保留设为最低",
       "nameEn": "Set system background responsiveness to minimum",
       "description": "SystemResponsiveness=10（MMCSS 文档允许的最低值），把更多 CPU 留给前台游戏。",
@@ -610,6 +649,9 @@
     },
     {
       "id": "paging-exec",
+      "targets": [
+        {"root": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management", "name": "DisablePagingExecutive", "kind": "DWord", "value": 1, "appliedMessageKey": "Str.TweakPagingExecApplied"}
+      ],
       "name": "内核代码常驻内存",
       "nameEn": "Keep kernel code resident in memory",
       "description": "将 DisablePagingExecutive 设为 1，调整可分页内核代码的驻留策略。",
@@ -624,17 +666,16 @@
     },
     {
       "id": "mem-compress-off",
-      "available": false,
-      "name": "内存压缩（暂不可用）",
-      "nameEn": "Memory compression (unavailable)",
-      "description": "暂不执行。EnableCompression 注册表写法未验证能控制内存压缩，保留旧备份还原支持。",
-      "descriptionEn": "Currently unavailable. The former EnableCompression registry write does not verify control of memory compression; legacy restoration remains supported.",
-      "sideEffect": "待验证受支持的配置接口后开放。",
-      "sideEffectEn": "Requires verification of a supported interface before enabling.",
+      "name": "关闭内存压缩",
+      "nameEn": "Disable memory compression",
+      "description": "让 Windows 停止压缩内存页。内存充足时，可以对比关闭前后的帧时间。",
+      "descriptionEn": "Turn off Windows memory compression to compare frame times when there is memory to spare.",
+      "sideEffect": "可用内存可能减少，内存紧张时更容易读写磁盘。重启后再对比，可从备份还原。",
+      "sideEffectEn": "Less memory may be available and paging may increase. Restart before comparing. Restore from backup to undo.",
       "admin": true,
       "default": false,
       "reboot": true,
-      "kind": "registry",
+      "kind": "memory-compression",
       "group": "系统与调度"
     },
     {
@@ -667,6 +708,9 @@
     },
     {
       "id": "visual-fx-perf",
+      "targets": [
+        {"root": "HKCU", "path": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Visual Effects", "name": "VisualFXSetting", "kind": "DWord", "value": 2, "appliedMessageKey": "Str.TweakFixedApplied"}
+      ],
       "name": "视觉效果最佳性能",
       "nameEn": "Visual effects: best performance",
       "description": "将 Windows 视觉效果方案切换为\"调整为最佳性能\"，关闭动画与花哨特效，桌面合成开销降到最低。",
@@ -681,6 +725,9 @@
     },
     {
       "id": "delivery-opt-off",
+      "targets": [
+        {"root": "HKLM", "path": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization", "name": "DODownloadMode", "kind": "DWord", "value": 0, "appliedMessageKey": "Str.TweakFixedApplied"}
+      ],
       "name": "关闭传递优化 P2P 上传",
       "nameEn": "Disable Delivery Optimization P2P upload",
       "description": "将传递优化 DODownloadMode 设为 0，关闭其对等下载模式。",
@@ -695,6 +742,9 @@
     },
     {
       "id": "bg-apps-off",
+      "targets": [
+        {"root": "HKCU", "path": "Software\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications", "name": "GlobalUserDisabled", "kind": "DWord", "value": 1, "appliedMessageKey": "Str.TweakFixedApplied"}
+      ],
       "name": "限制应用后台活动",
       "nameEn": "Restrict application background activity",
       "description": "将 GlobalUserDisabled 设为 1，限制支持此策略的应用后台活动。",
@@ -709,6 +759,9 @@
     },
     {
       "id": "telemetry-off",
+      "targets": [
+        {"root": "HKLM", "path": "SOFTWARE\\Policies\\Microsoft\\Windows\\Data Collection", "name": "AllowTelemetry", "kind": "DWord", "value": 0, "appliedMessageKey": "Str.TweakFixedApplied"}
+      ],
       "name": "关闭诊断遥测",
       "nameEn": "Disable diagnostic telemetry",
       "description": "将 AllowTelemetry 设为 0；最低诊断级别取决于 Windows 版本和版本类型。",
@@ -723,6 +776,9 @@
     },
     {
       "id": "nvme-idle-power-off",
+      "targets": [
+        {"root": "HKLM", "path": "SYSTEM\\CurrentControlSet\\Services\\stornvme\\Parameters\\Device", "name": "IdlePowerMode", "kind": "DWord", "value": 0, "appliedMessageKey": "Str.TweakNvmeIdleOffApplied", "keyMustExist": true}
+      ],
       "name": "关闭 NVMe 空闲降功耗",
       "nameEn": "Keep NVMe drives out of idle low-power states",
       "description": "把 stornvme 的空闲省电模式设为不进入低功耗态，减少加载场景里的存储延迟抖动。多数机器本来就是这个值，只有被厂商工具调高过时才会变化。",
@@ -734,6 +790,54 @@
       "reboot": true,
       "kind": "registry",
       "group": "系统与调度"
+    },
+    {
+      "id": "alt-tab-windows-only",
+      "name": "Str.WindowSwitchName",
+      "description": "Str.WindowSwitchDescription",
+      "sideEffect": "Str.WindowSwitchEffect",
+      "admin": false,
+      "default": false,
+      "manualOnly": true,
+      "reboot": false,
+      "kind": "registry",
+      "group": "系统与调度",
+      "targets": [
+        {
+          "root": "HKCU",
+          "path": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "name": "MultiTaskingAltTabFilter",
+          "kind": "DWord",
+          "value": 3,
+          "appliedMessageKey": "Str.TweakFixedApplied",
+          "keyMustExist": true,
+          "existingMax": 3
+        }
+      ]
+    },
+    {
+      "id": "gamebar-startup-panel-off",
+      "name": "Str.GameBarPanelName",
+      "description": "Str.GameBarPanelDescription",
+      "sideEffect": "Str.GameBarPanelEffect",
+      "admin": false,
+      "default": false,
+      "manualOnly": true,
+      "reboot": false,
+      "kind": "registry",
+      "group": "系统与调度",
+      "targets": [
+        {
+          "root": "HKCU",
+          "path": "Software\\Microsoft\\GameBar",
+          "name": "ShowStartupPanel",
+          "kind": "DWord",
+          "value": 0,
+          "appliedMessageKey": "Str.TweakFixedApplied",
+          "keyMustExist": true,
+          "existingMax": 1
+        }
+      ]
     }
   ],
   "presets": {

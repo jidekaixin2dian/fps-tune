@@ -189,10 +189,11 @@ public sealed class ReadabilityAndFramesUiTests
                 gamePath = AppState.GamePath,
                 hardware = new { cpu = "Fixture CPU", gpu = "NVIDIA GeForce RTX 4060", ramGB = 16, os = "Windows 11", isLaptop = false, isAdmin = false },
                 checks = new[] { new { name = "内存频率", status = "ok", message = "5600 MHz" }, new { name = "VC++ 运行库", status = "attention", message = "缺少 x86" } },
-                items = OptimizationCatalog.Items.Where(d => d.Available).Select(d => new { id = d.Id, name = d.Name, desc = d.Description, sideEffect = d.SideEffect,
+                items = OptimizationCatalog.Items.Select(d => new { id = d.Id, name = d.Name, desc = d.Description, sideEffect = d.SideEffect,
                     admin = d.Admin, reboot = d.Reboot, optimized = false, current = "测试原值", group = d.Group })
             }))!.AsObject();
             StateStore.SaveDetect(data);
+            StateStore.SaveDetectMeta(DateTime.Now, 100);
             var window = new MainWindow { Width = 1180, Height = 800 }; app.MainWindow = window;
             DlssFeedbackTests.PrepareBackgroundWindow(window); window.Show();
             GpuIdentityService.DeviceIdsOverride = () => [];
@@ -584,8 +585,12 @@ public sealed class ReadabilityAndFramesUiTests
         RunUi((app, root) =>
         {
             var original = AppState.GamePath!;
-            // 不可用项的数量取决于本机能力（例如没有 Win11 电源滑块时多一项），取第一项即可。
-            var unavailable = OptimizationCatalog.Items.FirstOrDefault(d => !d.Available) ?? OptimizationCatalog.Items[0] with { Available = false };
+            // 本机可能支持所有项目。让目录和视图模型都使用非混合 CPU 的能力，而非伪造一个同 ID 的副本。
+            CpuTopology.EfficiencyClassesOverride = () => [0];
+            OptimizationCatalog.Invalidate();
+            var unavailable = OptimizationCatalog.Items.Single(i => i.Id == "cpu-pcore-sched");
+            Assert.False(unavailable.Available);
+            AppState.Items.RemoveAll(i => i.Id == unavailable.Id);
             var unavailableItem = new OptimizationItem(unavailable.Id, unavailable.DisplayName, unavailable.DisplayDescription, unavailable.DisplaySideEffect,
                 unavailable.Admin, unavailable.Reboot, false, "not available", false, unavailable.Group);
             AppState.Items.Add(unavailableItem);
@@ -648,7 +653,10 @@ public sealed class ReadabilityAndFramesUiTests
                 Assert.Equal(new[] { "dvr-off", "game-mode", "gpu-pref" }, optimization.Items.Where(i => i.IsChecked).Select(i => i.Id).Order());
                 ((RadioButton)optimization.FindName("PresetFull")).IsChecked = true;
                 Assert.False(optimization.Items.Single(i => i.Id == unavailable.Id).IsChecked);
-                Assert.Equal(availableCount, optimization.Items.Count(i => i.IsChecked));
+                var eligible = OptimizationCatalog.Items.Where(i => i.Available && !i.ManualOnly).Select(i => i.Id).Order().ToArray();
+                Assert.Equal(eligible, optimization.Items.Where(i => i.IsChecked).Select(i => i.Id).Order());
+                Assert.False(optimization.Items.Single(i => i.Id == "alt-tab-windows-only").IsChecked);
+                Assert.False(optimization.Items.Single(i => i.Id == "gamebar-startup-panel-off").IsChecked);
                 window.NavigateTo("home"); window.UpdateLayout();
                 Render(page, "home-before-busy-dark");
                 // Rejecting a game switch must also restore the visible selected label.
@@ -668,7 +676,13 @@ public sealed class ReadabilityAndFramesUiTests
                 finally { timer.Stop(); GameContextService.IsBusyProvider = oldBusy; }
                 File.WriteAllText(Path.Combine(Output(), "home-interaction-audit.json"), JsonSerializer.Serialize(report));
             }
-            finally { GameContextService.IsBusyProvider = oldBusy; window.Close(); }
+            finally
+            {
+                CpuTopology.EfficiencyClassesOverride = null;
+                OptimizationCatalog.Invalidate();
+                GameContextService.IsBusyProvider = oldBusy;
+                window.Close();
+            }
         });
     }
 

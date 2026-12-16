@@ -14,11 +14,11 @@
         Background="Transparent"
         FontFamily="{DynamicResource FontBody}">
     <Border Margin="18"
-            Background="{DynamicResource AppBackdropBrush}"
-            BorderBrush="{DynamicResource BorderHoverBrush}"
+            Background="{DynamicResource ConsolePanelBrush}"
+            BorderBrush="{DynamicResource ConsoleRuleBrush}"
             BorderThickness="1"
             CornerRadius="{DynamicResource RadiusCard}"
-            Padding="22">
+            Padding="24">
         <Border.Effect>
             <DropShadowEffect BlurRadius="22"
                               ShadowDepth="4"
@@ -54,7 +54,7 @@
                 <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center" Background="Transparent" MouseLeftButtonDown="Header_Drag">
                     <TextBlock x:Name="TitleTextBlock"
                                Text="{DynamicResource Str.Prompt}"
-                               FontSize="18"
+                               FontSize="20"
                                FontWeight="{DynamicResource SmallEmphasisWeight}"
                                Foreground="{DynamicResource TextPrimaryBrush}" TextWrapping="Wrap"/>
                     <TextBlock x:Name="SubTextBlock"
@@ -65,7 +65,7 @@
                 </StackPanel>
             </Grid>
 
-            <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto" Margin="0,18,0,0"><TextBlock x:Name="MessageTextBlock"
+            <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,1,0,0" Padding="0,14,0,0" Margin="0,16,0,0"><TextBlock x:Name="MessageTextBlock"
                        Text=""
                        FontSize="14"
                        LineHeight="24"

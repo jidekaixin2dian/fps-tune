@@ -1,4 +1,5 @@
 using System.IO;
+using FpsTune.Wpf.Core;
 using System.Security.Cryptography;
 
 namespace FpsTune.Wpf.Services;
@@ -29,6 +30,9 @@ internal static class BundledToolExtract
     internal static string EnsurePresentMon()
     {
         var path = PresentMonPath;
+        if (BundledAssets.Digest("PresentMon-x64.exe") != PresentMonSha256 ||
+            new FileInfo(path).LinkTarget is not null || new DirectoryInfo(PresentMonInstallDir).LinkTarget is not null)
+            throw new InvalidDataException(Str.T("Str.AssetUntrusted"));
         if (File.Exists(path) && Sha256Matches(path, PresentMonSha256))
             return path;
         Directory.CreateDirectory(PresentMonInstallDir);
@@ -43,6 +47,7 @@ internal static class BundledToolExtract
                 resource.CopyTo(target);
                 target.Flush(flushToDisk: true);
             }
+            if (!Sha256Matches(tmp, PresentMonSha256)) throw new InvalidDataException(Str.T("Str.AssetUntrusted"));
             File.Move(tmp, path, overwrite: true);
         }
         finally
@@ -65,6 +70,7 @@ internal static class BundledToolExtract
     {
         try
         {
+            if (new FileInfo(path).LinkTarget is not null) return false;
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             var hash = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
             return string.Equals(hash, expected, StringComparison.Ordinal);

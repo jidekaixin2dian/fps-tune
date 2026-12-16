@@ -54,6 +54,25 @@ public partial class ResolutionPanel : UserControl
         else if (!_busy && IsVisible) await RefreshAsync();
     }));
     private async void RefreshClick(object sender, RoutedEventArgs e) => await RefreshAsync();
+    private void ScreenTest_Click(object sender, RoutedEventArgs e)
+    {
+        if (_trial || _busy || _syncing) return;
+        if (Target.SelectedItem is not TargetChoice target)
+        {
+            CurrentText.Text = Str.T("Str.DisplayDisconnected");
+            return;
+        }
+        try
+        {
+            var display = DisplayTopology.RequireOutput(target.Identity);
+            var mode = new WindowsDisplayModeApi().Read(display);
+            var window = new ScreenTestWindow { Owner = Window.GetWindow(this) };
+            window.ShowOn(mode);
+        }
+        catch (InvalidOperationException ex) { CurrentText.Text = ex.Message; }
+        catch (Exception) { CurrentText.Text = Str.T("Str.ScreenTestError"); }
+    }
+
     private async void TargetChanged(object sender, SelectionChangedEventArgs e)
     {
         if (_syncing || _busy || _trial || Target.SelectedItem is not TargetChoice target) return;

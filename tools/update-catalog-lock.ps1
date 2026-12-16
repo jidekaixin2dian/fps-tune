@@ -1,4 +1,4 @@
-# 更新 catalog/catalog.lock.json
+﻿# 更新 catalog/catalog.lock.json
 #
 # 什么时候跑：catalog/catalog.json 里"加了项、删了项、改了 admin/reboot/default/common/group/kind"
 # 之一。只改文案（name/description/sideEffect 及英文侧）不需要跑，指纹不含文案。

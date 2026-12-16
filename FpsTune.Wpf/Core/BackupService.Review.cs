@@ -54,6 +54,7 @@ public static partial class BackupService
         {
             var records = ReadRecords(file, requireLocalOrigin: true);
             var original = File.ReadAllBytes(file);
+            RecoveryValueGuard.Check(Encoding.UTF8.GetString(original).TrimStart('\uFEFF'));
             var touched = false;
             for (var index = 0; index < records.Count; index++)
             {
@@ -71,7 +72,11 @@ public static partial class BackupService
                 var before = DescribeReviewValue(record, true);
                 if (!record.Restored)
                 {
-                    CapturePostState(record);
+                    try { CapturePostState(record); }
+                    catch (NativeOptimizationEngine.ReadbackFailure ex)
+                    {
+                        throw new InvalidOperationException(Str.T("Str.RecoveryReviewChanged"), ex);
+                    }
                     if (record.Kind == "power-plan" && record.CreatedPlanGuid is not null)
                         record.CreatedPlanFingerprint = NativePowerSettings.Fingerprint(record.CreatedPlanGuid);
                     record.MutationState = "uncertain";

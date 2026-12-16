@@ -46,6 +46,8 @@ public static class DetectionService
             checks = Array.Empty<Check>();
         }
 
+        try { BundledAssets.CheckWritableCatalog(); }
+        catch (Exception) { checks = [new Check(Str.T("Str.AssetCheck"), "attention", Str.T("Str.AssetUntrusted")), .. checks]; }
         return new(hardware, gamePath, items, checks);
     }
 
@@ -217,6 +219,18 @@ public static class DetectionService
             ServiceStartType.Disabled => Str.T("Str.ServiceStartDisabled"),
             _ => Str.T("Str.Unavailable")
         };
+
+    internal static int? PrimaryDisplayHz()
+    {
+        try
+        {
+            var mode = new DevMode { dmSize = (short)Marshal.SizeOf<DevMode>() };
+            if (EnumDisplaySettings(null, EnumCurrentSettings, ref mode) && mode.dmDisplayFrequency is >= 20 and <= 1000)
+                return (int)mode.dmDisplayFrequency;
+        }
+        catch { }
+        return null;
+    }
 
     private static (string Status, string Message) GetDisplayRefreshRateCheck()
     {
@@ -449,29 +463,18 @@ public static class DetectionService
 
     internal static (bool Optimized, string Current) GetItemState(OptimizationItemDefinition item, string? gamePath)
     {
-        if (item.Id == "mem-compress-off") return (false, Str.T("Str.MemoryCompressionUnavailable"));
-        if (SimpleRegistryTweak.For(item.Id) is { KeyMustExist: true } missing
-            && !RegistryHelper.KeyExists(missing.Hive, missing.Path))
-            return (false, Str.T("Str.TweakKeyMissing"));
-
-        var target = SimpleRegistryTweak.For(item.Id) is { } tweak
-            ? (tweak.Hive, tweak.Path, tweak.Name, tweak.Value.ToString(System.Globalization.CultureInfo.InvariantCulture))
-            : item.Id switch
+        if (item.Id == MemoryCompression.Id) return MemoryCompression.Detect();
+        if (SimpleRegistryTweak.For(item.Id) is { } target)
         {
-            "menu-delay-off" => (RegistryHive.CurrentUser, @"Control Panel\Desktop", "MenuShowDelay", "0"),
-            "usb-power-save-off" => (RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Services\USB", "DisableSelectiveSuspend", "1"),
-            "visual-fx-perf" => (RegistryHive.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Visual Effects", "VisualFXSetting", "2"),
-            "delivery-opt-off" => (RegistryHive.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", "DODownloadMode", "0"),
-            "bg-apps-off" => (RegistryHive.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications", "GlobalUserDisabled", "1"),
-            "telemetry-off" => (RegistryHive.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\Data Collection", "AllowTelemetry", "0"),
-            _ => default
-        };
-
-        if (target != default)
+            if (target.SkipReason() is { } reason) return (false, reason);
+            var current = RegistryHelper.ReadSnapshot(target.Hive, target.Path, target.Name);
+            return (current is { Kind: RegistryValueKind.DWord, Existed: true, Value: int n } && n == target.Value,
+                current.Value is int value ? value.ToString(System.Globalization.CultureInfo.InvariantCulture) : Str.T("Str.FixedUnset"));
+        }
+        if (item.Id == "menu-delay-off")
         {
-            var value = RegistryHelper.ReadValue(target.Item1, target.Item2, target.Item3);
-            var text = value?.ToString();
-            return (text == target.Item4, text ?? "未设置");
+            var text = RegistryHelper.ReadValue(RegistryHive.CurrentUser, @"Control Panel\Desktop", "MenuShowDelay")?.ToString();
+            return (text == "0", text ?? Str.T("Str.FixedUnset"));
         }
 
         return item.Id switch
@@ -546,24 +549,26 @@ public static class DetectionService
             Str.T(hotkey ? "Str.FilterKeysHotkeyOn" : "Str.FilterKeysHotkeyOff")));
     }
 
-    private static (bool Optimized, string Current) GetProcessorPowerState(string id)
+    internal static (bool Optimized, string Current) GetProcessorPowerState(string id, string? plan = null)
     {
         try
         {
             var option = PowerOption.For(id);
-            var value = option.Read(NativePowerSettings.RequireActiveGuid());
-            var current = id switch
-            {
-                "wifi-performance-ac" => value == 0 ? Str.T("Str.PowerWifiPerformance") : Str.T("Str.PowerWifiLevel", value),
-                "disk-awake-ac" => value == 0 ? Str.T("Str.PowerDiskAwake") : Str.T("Str.PowerDiskTimeout", value),
-                "cpu-freq-unlock" => value == 0 ? Str.T("Str.PowerFreqUnlimited") : Str.T("Str.PowerFreqCapped", value),
-                "cpu-pcore-sched" => value == 2 ? Str.T("Str.PowerSchedPcore") : Str.T("Str.PowerSchedMode", value),
-                _ => value + "% (AC)"
-            };
+            var value = option.Read(plan ?? NativePowerSettings.RequireActiveGuid());
+            var current = DescribePowerValue(id, value);
             return (value == option.Target, current);
         }
         catch (Exception ex) { return (false, PrivacyScrub.Sanitize(ex.Message)); }
     }
+
+    internal static string DescribePowerValue(string id, int value) => id switch
+    {
+        "wifi-performance-ac" => value == 0 ? Str.T("Str.PowerWifiPerformance") : Str.T("Str.PowerWifiLevel", value),
+        "disk-awake-ac" => value == 0 ? Str.T("Str.PowerDiskAwake") : Str.T("Str.PowerDiskTimeout", value),
+        "cpu-freq-unlock" => value == 0 ? Str.T("Str.PowerFreqUnlimited") : Str.T("Str.PowerFreqCapped", value),
+        "cpu-pcore-sched" => value == 2 ? Str.T("Str.PowerSchedPcore") : Str.T("Str.PowerSchedMode", value),
+        _ => value + "% (AC)"
+    };
 
     private static (bool Optimized, string Current) GetMouseAccelState()
     {
@@ -835,9 +840,9 @@ public static class DetectionService
 
     private static (bool Optimized, string Current) GetGpuPstateLockState()
     {
-        var path = NativeSystem.GetMainGpuDriverKeyPath();
+        var path = GpuIdentityService.UniqueNvidiaDriver()?.Path;
         if (path is null)
-            return (false, "未找到 GPU 驱动项");
+            return (false, Str.T("Str.NoUniqueGpu"));
 
         var value = RegistryHelper.ReadValue(RegistryHive.LocalMachine, path, "DisableDynamicPstate");
         return (value?.ToString() == "1", value?.ToString() ?? "未设置");

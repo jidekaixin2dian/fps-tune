@@ -22,7 +22,10 @@ public sealed class OptimizationItemViewModel : INotifyPropertyChanged
     public string Current { get; }
     public string Group { get; }
     public bool Available => Core.OptimizationCatalog.Items.FirstOrDefault(item => item.Id == Id)?.Available != false;
-    public string StatusText => Str.T(!Available ? "Str.Unavailable" : Optimized ? "Str.OptStateAtTarget" : "Str.OptStatePending");
+    public string StatusText => Str.T(!Available ? "Str.Unavailable" : Optimized ? "Str.OptStateAtTarget"
+        : Current == Str.T("Str.StatusNotDetected") || Id == Core.MemoryCompression.Id && Current != Str.T("Str.CompressionOn")
+            ? "Str.StatusNotDetected" : "Str.OptStatePending");
+    public bool ManualOnly => _definition?.ManualOnly == true;
     public bool Common => _definition?.Common == true;
     public bool Recommended => _definition?.Default == true;
     public bool HasSideEffect => !string.IsNullOrWhiteSpace(SideEffect);

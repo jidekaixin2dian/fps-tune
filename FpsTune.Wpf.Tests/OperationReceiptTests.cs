@@ -140,6 +140,29 @@ public sealed class OperationReceiptTests : IDisposable
     }
 
     [Fact]
+    public void Audit_uses_the_recorded_game_and_original_creation_time_after_partial_restoration()
+    {
+        const string a = @"C:\Games\Alpha.exe", b = @"C:\Games\Beta.exe";
+        RegistryHelper.SnapshotOverride = (_, _, key) => new(true,
+            key == a ? "GpuPreference=2;" : "GpuPreference=1;", RegistryValueKind.String);
+        var old = BackupService.Capture(["gpu-pref"], a);
+        var newer = BackupService.Capture(["gpu-pref"], a);
+        var other = BackupService.Capture(["gpu-pref"], b);
+        var original = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(old))!;
+        original["CreatedAt"] = DateTimeOffset.Now.AddDays(-1);
+        File.WriteAllText(old, original.ToJsonString());
+        File.SetLastWriteTime(old, DateTime.Now.AddMinutes(5));
+        var rows = ChangeAudit.CollectPending();
+        Assert.Equal(2, rows.Count);
+        var alpha = rows.Single(r => r.BackupFileName == Path.GetFileName(newer));
+        var beta = rows.Single(r => r.BackupFileName == Path.GetFileName(other));
+        Assert.True(alpha.OptimizedNow);
+        Assert.False(beta.OptimizedNow);
+        Assert.Contains("Alpha.exe", alpha.ItemName);
+        Assert.Contains("Beta.exe", beta.ItemName);
+    }
+
+    [Fact]
     public void Power_targets_follow_the_plan_created_by_the_previous_item_and_restore_in_reverse()
     {
         var original = "381b4222-f694-41f0-9685-ff5bb260df2e";
@@ -163,6 +186,11 @@ public sealed class OperationReceiptTests : IDisposable
         var records = BackupService.ReadRecords(file);
         Assert.Equal(records[0].CreatedPlanGuid, records[1].TargetPlanGuid);
         Assert.NotEqual(original, active);
+        var blocked = BackupService.RestoreOperationBackup(file, ["power-ultimate"]);
+        Assert.Single(blocked.Failures);
+        Assert.Empty(blocked.Restored);
+        Assert.False(File.Exists(Path.Combine(_dir, ".restore-inflight.json")));
+        Assert.Equal(records[0].CreatedPlanGuid, active);
         var restored = BackupService.RestoreSystemBackups(null, file);
         Assert.Empty(restored.Failures);
         Assert.Equal(original, active); Assert.Equal(2, index);

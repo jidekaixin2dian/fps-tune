@@ -71,6 +71,27 @@ public sealed class ResolutionTests
         Assert.Empty(ResolutionService.BackupTargets());
     }
     [Fact]
+    public void History_round_trips_only_with_a_valid_resolution_receipt_and_no_nested_sensitive_values()
+    {
+        using var f = new Fixture();
+        var token = f.Begin(1024, 768, scale: 2);
+        ResolutionService.Confirm("monitor-A", token);
+        Assert.True(ResolutionService.Restore("monitor-A"));
+        var history = Assert.Single(Directory.GetFiles(Path.Combine(ResolutionService.DirectoryPath, "history")));
+        var zip = Path.Combine(f.Root, "resolution.zip");
+        Assert.Equal(1, Core.BackupService.ExportBackups(zip));
+        UserDataPaths.RootOverride = Path.Combine(f.Root, "fresh");
+        Assert.Equal((1, 0, 0), Core.BackupService.ImportBackups(zip));
+        Assert.Empty(ResolutionService.BackupTargets());
+        var copy = Assert.Single(Directory.GetFiles(Path.Combine(ResolutionService.DirectoryPath, "history")));
+        Assert.Equal(File.ReadAllBytes(history), File.ReadAllBytes(copy));
+        var parsed = JsonNode.Parse(File.ReadAllText(copy))!;
+        parsed["Unexpected"] = new JsonObject { ["Token"] = Guid.NewGuid().ToString("N") };
+        File.WriteAllText(copy, parsed.ToJsonString());
+        Assert.Throws<Core.SensitiveBackupException>(() => Core.BackupService.ExportBackups(zip));
+    }
+
+    [Fact]
     public void Custom_modes_are_saved_only_on_confirmation_and_unconfirmed_modes_revert()
     {
         using var f = new Fixture();

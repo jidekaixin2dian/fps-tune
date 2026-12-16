@@ -10,10 +10,17 @@ internal static class DisplayTopology
     internal static string Identity(IccDisplayInfo display) => display.Identity ?? display.AssociationSubKey;
     internal static IccDisplayInfo Require(string? identity)
     {
+        var display = RequireOutput(identity);
+        if (!display.Independent) throw new InvalidOperationException(Str.T("Str.DisplayMirrored"));
+        return display;
+    }
+
+    // Only for presenting a read-only pattern. Mirrored screens share one GDI surface.
+    internal static IccDisplayInfo RequireOutput(string? identity)
+    {
         var displays = GetDisplays();
         var matches = displays.Where(d => identity is null ? d.IsPrimary : Identity(d).Equals(identity, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (matches.Length != 1) throw new InvalidOperationException(Str.T("Str.DisplayDisconnected"));
-        if (!matches[0].Independent) throw new InvalidOperationException(Str.T("Str.DisplayMirrored"));
         return matches[0];
     }
     internal static void ValidateConnection(IccDisplayInfo captured)

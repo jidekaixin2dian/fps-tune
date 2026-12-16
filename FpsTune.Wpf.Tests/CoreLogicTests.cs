@@ -131,8 +131,12 @@ public class CoreLogicTests
     // ---------- 预设展开（NativeOptimizationEngine.GetPresetIds）----------
 
     [Fact]
-    public void Full_preset_contains_every_item()
-        => Assert.Equal(OptimizationCatalog.Items.Count, NativeOptimizationEngine.GetPresetIds("full").Count);
+    public void Full_preset_preserves_every_existing_item_and_excludes_manual_preferences()
+    {
+        string[] manual = ["alt-tab-windows-only", "gamebar-startup-panel-off"];
+        Assert.Equal(manual, OptimizationCatalog.Items.Where(i => i.ManualOnly).Select(i => i.Id));
+        Assert.Equal(OptimizationCatalog.ItemOrder.Except(manual), NativeOptimizationEngine.GetPresetIds("full"));
+    }
 
     [Fact]
     public void Balanced_preset_is_an_explicit_default_allowlist()

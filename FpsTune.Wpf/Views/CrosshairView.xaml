@@ -28,10 +28,12 @@
         <Border Style="{StaticResource PageHeaderBarStyle}">
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel>
-                    <TextBlock Text="{DynamicResource Str.CrosshairTitle}" Style="{StaticResource PageTitleStyle}"/>
-                    <TextBlock Text="{DynamicResource Str.CrosshairHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,5,0,0"/>
-                </StackPanel>
+                <ContentControl Style="{StaticResource WorkspaceHeading}" Tag="{StaticResource ConsoleCrosshairIcon}">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Str.CrosshairTitle}" Style="{StaticResource PageTitleStyle}"/>
+                        <TextBlock Text="{DynamicResource Str.CrosshairHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                    </StackPanel>
+                </ContentControl>
                 <CheckBox Grid.Column="1" x:Name="CrosshairCheck" Content="{DynamicResource Str.CrosshairToggle}"
                           Style="{StaticResource ToggleSwitchStyle}" VerticalAlignment="Center" Margin="20,0,0,0"
                           Checked="Crosshair_Changed" Unchecked="Crosshair_Changed"/>
@@ -58,7 +60,16 @@
                                         AutomationProperties.Name="{DynamicResource Str.CrosshairColorCurrent}"/>
                                 <TextBlock Text="{DynamicResource Str.CrosshairPreviewTitle}" Style="{StaticResource CardTitleStyle}" Margin="0" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <Border Height="196" Background="#0B0F17" BorderBrush="{DynamicResource ConsoleRuleBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusControl}">
+                            <Border Height="176" x:Name="PreviewSurface" BorderBrush="{DynamicResource ConsoleRuleBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusControl}">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="Background" Value="#0B0F17"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsChecked, ElementName=PreviewGray}" Value="True"><Setter Property="Background" Value="#808080"/></DataTrigger>
+                                            <DataTrigger Binding="{Binding IsChecked, ElementName=PreviewWhite}" Value="True"><Setter Property="Background" Value="#F8F9FC"/></DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
                                 <Grid>
                                     <!-- 精密十字准线参考辅助线 -->
                                     <Border Height="1" Background="#16FFFFFF" VerticalAlignment="Center" IsHitTestVisible="False"/>
@@ -67,6 +78,13 @@
                                                     AutomationProperties.AutomationId="CrosshairPreviewHost"
                                                     AutomationProperties.Name="{DynamicResource Str.CrosshairPreviewTitle}"/>
                                 </Grid>
+                            </Border>
+                            <Border Style="{StaticResource BlueprintSegmentedRailStyle}" Margin="0,10,0,0" AutomationProperties.Name="{DynamicResource Str.ContrastHint}">
+                                <UniformGrid Columns="3">
+                                    <RadioButton Style="{StaticResource BlueprintSegmentRadioStyle}" GroupName="PreviewTone" Content="{DynamicResource Str.ContrastDark}" IsChecked="True"/>
+                                    <RadioButton x:Name="PreviewGray" Style="{StaticResource BlueprintSegmentRadioStyle}" GroupName="PreviewTone" Content="{DynamicResource Str.ContrastMid}"/>
+                                    <RadioButton x:Name="PreviewWhite" Style="{StaticResource BlueprintSegmentRadioStyle}" GroupName="PreviewTone" Content="{DynamicResource Str.ContrastLight}"/>
+                                </UniformGrid>
                             </Border>
                             <TextBlock Text="{DynamicResource Str.CrosshairPreviewHint}" Style="{StaticResource MutedTextStyle}" FontSize="13" TextWrapping="Wrap" Margin="0,10,0,0"/>
                         </StackPanel>

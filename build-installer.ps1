@@ -125,7 +125,7 @@ if ($expectedZip -notin $oldHashes) { throw 'Portable zip changed since publicat
 $stage = Assert-ReleaseOutputPath (Join-Path $dist ('installer-build-' + [guid]::NewGuid().ToString('N'))) $dist
 $art = Join-Path $stage 'art'
 try {
-    & (Join-Path $root 'tools\generate-installer-art.ps1') -OutputDirectory $art
+    & (Join-Path $root 'tools\generate-installer-art.ps1') -OutputDirectory $art -Candidate:$Candidate
 
     foreach ($flavor in @(@{ Name = 'offline'; Payload = $offlineDir }, @{ Name = 'lite'; Payload = $liteDir })) {
         Write-Host "Building $($flavor.Name) installer..."

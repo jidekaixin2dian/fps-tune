@@ -31,6 +31,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="..\catalog\catalog.json" LogicalName="FpsTune.Wpf.Catalog.catalog.json" />
+    <EmbeddedResource Include="..\catalog\assets.sha256.json" LogicalName="FpsTune.AssetManifest" />
+    <EmbeddedResource Include="Resources\Strings.zh-CN.xaml" LogicalName="FpsTune.ChineseText" WithCulture="false" />
     <EmbeddedResource Include="..\catalog\games.json" LogicalName="FpsTune.GameCatalog.json" />
     <EmbeddedResource Include="..\LICENSE" LogicalName="FpsTune.Legal.LICENSE" />
     <EmbeddedResource Include="..\THIRD-PARTY-NOTICES.txt" LogicalName="FpsTune.Legal.THIRD-PARTY-NOTICES" />

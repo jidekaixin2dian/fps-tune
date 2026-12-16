@@ -10,7 +10,7 @@
 #   $p = Start-App; $win = Wait-MainWindow $p; $tabs = Get-NavTabs $win
 #   Select-Nav $tabs[2]; Invoke-Button $win '我的配置方案'; ...
 #
-# 实测坑（详见 docs/dev/AI-WORKFLOW.md §四）：
+# 实测注意事项：
 #  - ShowInTaskbar=False 的工具窗在 UIA Root 子查询里不可见 → 用 Find-ToolWindow（EnumWindows）；
 #  - AppDialogWindow 的窗口 Title 恒为应用名，小确认框用高度 < 500 区分；
 #  - 物理鼠标点击不可靠 → 一律控件模式（Invoke/SelectionItem/Value pattern）；

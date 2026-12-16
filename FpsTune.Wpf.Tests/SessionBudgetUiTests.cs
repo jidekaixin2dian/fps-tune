@@ -27,9 +27,20 @@ public sealed class SessionBudgetUiTests
             "Application,ProcessID,SwapChainAddress,PresentRuntime,SyncInterval,PresentFlags,AllowsTearing,PresentMode,CPUStartTime,FrameTime,CPUBusy,CPUWait,GPULatency,GPUTime,GPUBusy,GPUWait,DisplayLatency,DisplayedTime,AnimationError,ClickToPhotonLatency",
         };
         for (var i = 0; i < 120; i++)
-            lines.Add($"game.exe,1,0x1,DXGI,0,0,0,Composed: Flip,10,{16.0 + (i % 3) * 0.4:0.000},2.5,3.0,1.0,14.0,{15.5:0.000},1.0,{4.0 + (i % 2):0.000},16.5,0.4,25.0");
-        File.WriteAllLines(Path.Combine(dir, "frames.csv"), lines);
-        File.WriteAllText(Path.Combine(dir, "run.json"), System.Text.Json.JsonSerializer.Serialize(new { frames = lines.Count - 1 }));
+            lines.Add(FormattableString.Invariant($"game.exe,1,0x1,DXGI,0,0,0,Composed: Flip,{10 + 16 * i},{16.0 + (i % 3) * 0.4:0.000},2.5,3.0,1.0,14.0,{15.5:0.000},1.0,{4.0 + (i % 2):0.000},16.5,0.4,25.0"));
+        var csv = Path.Combine(dir, "frames.csv");
+        var json = Path.Combine(dir, "run.json");
+        File.WriteAllLines(csv, lines);
+        Assert.Null(SessionView.LoadLatestCaptureSeries());
+        var run = new CaptureRun(Path.GetFileName(dir), DateTimeOffset.Now, 2, null, 120, 61, 59, 16.8, 0,
+            null, null, csv, json, null, null) { TargetProcessId = 1 };
+        File.WriteAllText(json, System.Text.Json.JsonSerializer.Serialize(run with
+        {
+            Frames = 0, Error = Str.T("Str.TuneTooFewRendered"), ReasonCode = CaptureGuidance.DisplayOnly
+        }, CaptureOrchestrator.JsonOpts));
+        Assert.Null(SessionView.LoadLatestCaptureSeries());
+        File.WriteAllText(json, System.Text.Json.JsonSerializer.Serialize(run, CaptureOrchestrator.JsonOpts));
+        Assert.NotNull(SessionView.LoadLatestCaptureSeries());
     }
 
     private static void OpenSessionPage(Application app, MainWindow main, out SessionView page, out ListBox games)
@@ -63,7 +74,7 @@ public sealed class SessionBudgetUiTests
                     ReadabilityAndFramesUiTests.Render((FrameworkElement)main.FindName("ChromeRoot"), "session-budget-empty-" + theme);
                 }
 
-                // 2) 有数据：伪造 captures 目录，刷新后出现三段数值。
+                // 2) CSV 与成功回执配对后，刷新才会出现三段数值。
                 WriteCaptureCsv(root);
                 main.Dispatcher.Invoke(() => { ((Button)page.FindName("BudgetRefreshButton")!).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); });
                 DlssFeedbackTests.PumpUntil(() => summary.Text.Contains("输入段"));

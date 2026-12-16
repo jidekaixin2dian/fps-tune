@@ -288,7 +288,7 @@ public class CatalogConsistencyTests
     // ---------- catalog 文案国际化（P2-1，见 docs/dev/PLAN-P2-1-catalog-i18n.md） ----------
 
     [Fact]
-    public void Every_catalog_item_has_complete_english_text_free_of_chinese()
+    public void Catalog_preserves_existing_English_and_resolves_new_preferences_from_Chinese_resources()
     {
         // 纯数据守卫：直接读 catalog JSON、不经 LangService，因此与当前界面语言无关，
         // 不会与并行测试类里改语言的用例竞态。
@@ -307,6 +307,21 @@ public class CatalogConsistencyTests
                          ("sideEffect", "sideEffectEn"),
                      })
             {
+                if (id is "alt-tab-windows-only" or "gamebar-startup-panel-off")
+                {
+                    Assert.True(it.GetProperty("manualOnly").GetBoolean());
+                    Assert.False(it.TryGetProperty(enKey, out _));
+                    var resourceKey = it.GetProperty(zhKey).GetString()!;
+                    Assert.StartsWith("Str.", resourceKey);
+                    var resolved = OptimizationCatalog.CatalogText(resourceKey);
+                    Assert.Matches(cjk, resolved);
+                    var def = OptimizationCatalog.Items.Single(item => item.Id == id);
+                    Assert.Equal(resolved, zhKey switch
+                    {
+                        "name" => def.DisplayName, "description" => def.DisplayDescription, _ => def.DisplaySideEffect
+                    });
+                    continue;
+                }
                 if (!it.TryGetProperty(enKey, out var enNode))
                 {
                     problems.Add($"{id}: 缺少 {enKey}");

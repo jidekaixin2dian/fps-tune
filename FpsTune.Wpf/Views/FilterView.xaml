@@ -10,10 +10,12 @@
         <Border Style="{StaticResource PageHeaderBarStyle}">
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel>
-                    <TextBlock Text="{DynamicResource Str.NavFilters}" Style="{StaticResource PageTitleStyle}"/>
-                    <TextBlock Text="{DynamicResource Str.FilterPageIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,5,0,0"/>
-                </StackPanel>
+                <ContentControl Style="{StaticResource WorkspaceHeading}" Tag="{StaticResource ConsoleFilterIcon}">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Str.NavFilters}" Style="{StaticResource PageTitleStyle}"/>
+                        <TextBlock Text="{DynamicResource Str.FilterPageIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                    </StackPanel>
+                </ContentControl>
                 <Border Grid.Column="1" Style="{StaticResource BlueprintSegmentedRailStyle}" VerticalAlignment="Center" Margin="20,0,0,0">
                     <StackPanel Orientation="Horizontal">
                         <RadioButton x:Name="ModeScreen" GroupName="filterWorkspaceMode" Style="{StaticResource BlueprintSegmentRadioStyle}"
@@ -26,9 +28,9 @@
         </Border>
 
         <!-- 目标显示器与当前游戏是整页上下文；切换应用范围不丢失它。 -->
-        <Border x:Name="CardDisplayTarget" Grid.Row="1" Style="{StaticResource CardStyle}" Padding="16,12" Margin="0,0,0,14">
+        <Border x:Name="CardDisplayTarget" Grid.Row="1" Style="{StaticResource CardStyle}" Padding="14,9" Margin="0,0,0,12">
             <Grid>
-                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="340"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="310"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,12,0">
                     <Border Style="{StaticResource BlueprintIconBadgeStyle}" Width="24" Height="24" CornerRadius="6" Margin="0,0,8,0">
                         <Path Data="{StaticResource ConsoleMonitorIcon}" Width="12" Height="12" Stretch="Uniform"

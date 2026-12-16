@@ -22,7 +22,7 @@
                                 <Button x:Name="BottleneckButton" Content="{DynamicResource Str.ConsoleBottleneckOk}" Tag="{StaticResource ConsoleAlertIcon}"
                                         Style="{StaticResource ConsoleLinkStyle}" Visibility="Collapsed" Click="Bottleneck_Click"/>
                                 <Button x:Name="HeaderQuickButton" Content="{DynamicResource Str.HomeQuickCardTitle}" Style="{StaticResource ConsoleLinkStyle}" Click="HomeQuickCard_Click"/>
-                                <Button x:Name="QuickDeltaFixButton" Content="{DynamicResource Str.HomeEntryDeltaFix}" Style="{StaticResource ConsoleLinkStyle}" Click="QuickDeltaFix_Click"/>
+                                <Button x:Name="QuickTuningButton" Content="{DynamicResource Str.TunePage}" AutomationProperties.Name="{DynamicResource Str.TunePage}" Style="{StaticResource ConsoleLinkStyle}" Click="QuickTuning_Click"/>
                                 <Button x:Name="HomeStutterHistoryButton" Content="{DynamicResource Str.StutterHistory}" Style="{StaticResource ConsoleLinkStyle}" Click="StutterHistory_Click"/>
                                 <Button x:Name="UtilitiesButton" Content="{DynamicResource Str.ConsoleUtilities}" Tag="{StaticResource ConsoleListIcon}"
                                         Style="{StaticResource ConsoleLinkStyle}" Padding="10,0,4,0" Click="Utilities_Click"/>

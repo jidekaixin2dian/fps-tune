@@ -3,6 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              Background="{DynamicResource AppBackgroundBrush}"
              FontFamily="{StaticResource FontBody}">
+    <ScrollViewer x:Name="QuickScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <Grid Margin="28,16,28,20">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
@@ -14,10 +15,12 @@
         <Border Grid.Row="0" Style="{StaticResource PageHeaderBarStyle}">
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel>
-                    <TextBlock Text="{DynamicResource Str.QuickOptTitle}" Style="{StaticResource PageTitleStyle}"/>
-                    <TextBlock Text="{DynamicResource Str.QuickOptIntro}" Style="{StaticResource MutedTextStyle}" Margin="0,5,0,0" TextWrapping="Wrap"/>
-                </StackPanel>
+                <ContentControl Style="{StaticResource WorkspaceHeading}" Tag="{StaticResource ConsoleBoltIcon}">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Str.QuickOptTitle}" Style="{StaticResource PageTitleStyle}"/>
+                        <TextBlock Text="{DynamicResource Str.QuickOptIntro}" Style="{StaticResource MutedTextStyle}" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </ContentControl>
                 <Button x:Name="AddGameShortcutButton" Grid.Column="1" Content="{DynamicResource Str.QuickNoGameAction}"
                         Style="{StaticResource SecondaryButtonStyle}" VerticalAlignment="Center" Margin="16,0,0,0"
                         Visibility="Collapsed" Click="OpenGames_Click"/>
@@ -29,13 +32,13 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="16"/>
-                <ColumnDefinition Width="340"/>
+                <ColumnDefinition Width="330"/>
             </Grid.ColumnDefinitions>
 
             <!-- 左：目标、方案与可选增强 -->
-            <Border Grid.Column="0" Style="{StaticResource CardStyle}" Padding="22,20">
+            <Border x:Name="InputCard" Grid.Column="0" Style="{StaticResource CardStyle}" Padding="22,20">
                 <StackPanel>
-                    <!-- 第一排：目标游戏 + 方案（并排双列） -->
+                    <TextBlock Text="{DynamicResource Str.QuickBase}" Style="{StaticResource CardTitleStyle}"/>
                     <UniformGrid Columns="2">
                         <StackPanel Margin="0,0,14,0">
                             <TextBlock Text="{DynamicResource Str.QuickOptGameLabel}" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,6"/>
@@ -54,9 +57,9 @@
                     </UniformGrid>
 
                     <!-- 发丝分割线 -->
-                    <Border Height="1" Background="{DynamicResource ConsoleLineBrush}" Margin="0,18,0,16"/>
+                    <Border Height="1" Background="{DynamicResource ConsoleLineBrush}" Margin="0,14,0,12"/>
 
-                    <!-- 第二排：2x2 可选增强项 -->
+                    <TextBlock Text="{DynamicResource Str.QuickExtras}" Style="{StaticResource CardTitleStyle}"/>
                     <UniformGrid Columns="2">
                         <StackPanel Margin="0,0,14,14">
                             <TextBlock Text="{DynamicResource Str.QuickOptResolutionLabel}" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,6"/>
@@ -75,14 +78,16 @@
                         </StackPanel>
                         <StackPanel VerticalAlignment="Bottom" Margin="0,0,0,4">
                             <TextBlock Text="{DynamicResource Str.QuickOptPowerLabel}" Style="{StaticResource SectionLabelStyle}" Margin="0,0,0,8"/>
+                            <TextBlock x:Name="PowerIncluded" Visibility="Collapsed" VerticalAlignment="Center" Height="26"
+                                       Foreground="{DynamicResource ConsoleAccentBrush}" Text="{DynamicResource Str.QuickPowerIncluded}"/>
                             <CheckBox x:Name="PowerCheck" Content="{DynamicResource Str.QuickOptPowerToggle}" Style="{StaticResource ToggleSwitchStyle}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
                         </StackPanel>
                     </UniformGrid>
 
                     <!-- 主操作行 -->
-                    <Border BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,1,0,0" Margin="0,18,0,0" Padding="0,16,0,0">
+                    <Border BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,1,0,0" Margin="0,14,0,0" Padding="0,12,0,0">
                         <DockPanel>
-                            <Button x:Name="RunButton" DockPanel.Dock="Left" Content="{DynamicResource Str.QuickOptRun}"
+                            <Button x:Name="RunButton" IsEnabled="False" DockPanel.Dock="Left" Content="{DynamicResource Str.QuickOptRun}"
                                     Style="{StaticResource PrimaryButtonStyle}" MinWidth="154" Height="42" FontSize="14" Click="Run_Click"/>
                             <TextBlock x:Name="RunStatus" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13"
                                        VerticalAlignment="Center" Margin="16,0,0,0" TextWrapping="Wrap"/>
@@ -103,11 +108,22 @@
                         </Border>
                         <TextBlock Text="{DynamicResource Str.QuickOptPlanPreviewTitle}" Style="{StaticResource CardTitleStyle}" Margin="0" VerticalAlignment="Center"/>
                     </StackPanel>
-                    <Border Background="{DynamicResource SurfaceAltBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="1"
-                            CornerRadius="{DynamicResource RadiusControl}" Padding="14,12">
-                        <TextBlock x:Name="PlanPreviewText" Foreground="{DynamicResource TextPrimaryBrush}" FontSize="13.5" LineHeight="21" TextWrapping="Wrap"/>
-                    </Border>
+                    <TextBlock x:Name="PlanPreviewText" Foreground="{DynamicResource ConsoleAccentBrush}" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <ItemsControl x:Name="PlanGroups" Margin="0,8,0,0">
+                        <ItemsControl.ItemTemplate><DataTemplate>
+                            <Grid Margin="0,5">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="*"/><ColumnDefinition Width="34"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="{Binding Label}" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <ProgressBar Grid.Column="1" Maximum="100" Value="{Binding Share, Mode=OneWay}" Style="{StaticResource ThinMeterStyle}"
+                                             Foreground="{DynamicResource ConsoleAccentBrush}" VerticalAlignment="Center" AutomationProperties.Name="{Binding Label}"/>
+                                <TextBlock Grid.Column="2" Text="{Binding Count}" FontFamily="{StaticResource ConsoleNumbers}" HorizontalAlignment="Right"
+                                           Foreground="{DynamicResource TextPrimaryBrush}" FontSize="16"/>
+                            </Grid>
+                        </DataTemplate></ItemsControl.ItemTemplate>
+                    </ItemsControl>
                     <Border Height="1" Background="{DynamicResource ConsoleLineBrush}" Margin="0,14,0,12"/>
+                    <TextBlock x:Name="FullNotice" Visibility="Collapsed" Text="{DynamicResource Str.QuickFullNotice}"
+                               Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" Margin="0,0,0,10"/>
                     <TextBlock x:Name="PlanPreviewExtras" Foreground="{DynamicResource TextSecondaryBrush}" FontSize="13" LineHeight="20" TextWrapping="Wrap"/>
                     <TextBlock Text="{DynamicResource Str.QuickOptBackupHint}" Foreground="{DynamicResource TextMutedBrush}" FontSize="13" LineHeight="19" TextWrapping="Wrap" Margin="0,14,0,0"/>
                 </StackPanel>
@@ -115,7 +131,7 @@
         </Grid>
 
         <!-- 执行结果 -->
-        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0" Visibility="Collapsed" x:Name="ResultCard">
+        <Border Grid.Row="2" Style="{StaticResource CardStyle}" Padding="0" Visibility="Collapsed" x:Name="ResultCard" MaxHeight="460">
             <Grid>
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                 <Border Grid.Row="0" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,0,1" Padding="20,14">
@@ -157,4 +173,5 @@
             </Grid>
         </Border>
     </Grid>
+    </ScrollViewer>
 </UserControl>

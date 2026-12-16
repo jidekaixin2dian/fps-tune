@@ -23,10 +23,15 @@ public sealed class WorkspaceCommands
             ("drs", "Str.CommandDrs", "NVIDIA DRS 3D VSync texture shader cache"),
             ("advice", "Str.CommandAdvice", "AMD Intel NVIDIA driver checklist advice") })
             Add("display:" + target, title, "Str.NavDisplay", "display", target, aliases);
-        foreach (var (target, title, aliases) in new[] {
-            ("color", "Str.CommandColor", "ICC ICM digital vibrance saturation color monitor"),
-            ("delta-fix", "Str.DeltaFixTab", "Str.FilterAppsHint") })
-            Add("filters:" + target, title, "Str.NavFilters", "filters", target, aliases);
+        Add("filters:color", "Str.CommandColor", "Str.NavFilters", "filters", "color",
+            "ICC ICM digital vibrance saturation color monitor");
+        Add("filters:delta-fix", "Str.TuneDeltaCache", "Str.TunePage", "tuning", "cache", Str.T("Str.TuneDeltaAliases"));
+        Add("tuning:delta", "Str.TuneDeltaTitle", "Str.TunePage", "tuning", "delta", Str.T("Str.TuneDeltaAliases"));
+        Add("tuning:valorant", "Str.TuneValorant", "Str.TunePage", "tuning", "valorant", Str.T("Str.TuneValorantAliases"));
+        Add("tuning:cpu", "Str.TuneValCpu", "Str.TunePage", "tuning", "cpu", Str.T("Str.TuneCpuAliases"));
+        Add("tuning:dpc", "Str.TuneValDpc", "Str.TunePage", "tuning", "dpc", Str.T("Str.TuneDpcAliases"));
+        Add("tuning:config", "Str.TuneCheck", "Str.TunePage", "tuning", "config", Str.T("Str.TuneConfigAliases"));
+        Add("tuning:benchmark", "Str.TuneBenchTab", "Str.TunePage", "tuning", "bench", Str.T("Str.TuneBenchmarkAliases"));
         foreach (var (target, title, alias) in new[] {
             ("appearance", "Str.SettingsAppearance", "Str.CommandAliasAppearance"), ("startup", "Str.SettingsStartup", "Str.CommandAliasStartup"), ("game", "Str.SettingsGame", "Str.CommandAliasGames"),
             ("data", "Str.SettingsData", "Str.CommandAliasData"), ("wallpaper", "Str.Wallpaper", "Str.CommandAliasWallpaper"), ("about", "Str.SectionAbout", "Str.CommandAliasUpdate") })
@@ -35,6 +40,9 @@ public sealed class WorkspaceCommands
         foreach (var item in OptimizationCatalog.Items)
             entries.Add(new("item:" + item.Id, item.DisplayName, item.DisplayDescription, Str.T("Str.ItemsTitle"),
                 "opt", item.Id, string.Join(" ", item.Id, item.Name, item.NameEn, item.Description, item.DescriptionEn, item.Group)));
+        Add("tools:health", "Str.HealthTitle", "Str.NavTools", "tools", "health", Str.T("Str.HealthKeywords"));
+        Add("tools:memory", "Str.MemoryTitle", "Str.NavTools", "tools", "memory", Str.T("Str.MemoryUsage"));
+        Add("display:resolution", "Str.ScreenTestName", "Str.NavDisplay", "display", "resolution", Str.T("Str.ScreenTestKeywords"));
         entries.Add(new("tools:network", Str.T("Str.NetworkProbeTitle"), Str.T("Str.NetworkProbeDescription"), Str.T("Str.NavTools"), "tools", "network", Str.T("Str.NetworkProbeKeywords")));
         entries.Add(new("tools:ports", Str.T("Str.NetworkPortsTitle"), Str.T("Str.NetworkPortsDescription"), Str.T("Str.NavTools"), "tools", "ports", Str.T("Str.NetworkPortsKeywords")));
         return entries;

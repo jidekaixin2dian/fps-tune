@@ -6,50 +6,53 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <Border Style="{StaticResource PageHeaderBarStyle}">
             <DockPanel>
-                <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <WrapPanel x:Name="LibraryActions" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center">
                     <Button x:Name="DiscoverButton" Content="{DynamicResource Str.LibraryDiscover}" Style="{StaticResource SecondaryButtonStyle}" Click="Discover_Click" Margin="0,0,8,0"/>
                     <Button x:Name="AddGameButton" Content="{DynamicResource Str.LibraryAdd}" Style="{StaticResource PrimaryButtonStyle}" Click="Add_Click"/>
                 </WrapPanel>
-                <StackPanel Margin="0,0,12,0">
-                    <TextBlock Text="{DynamicResource Str.NavGames}" Style="{StaticResource PageTitleStyle}"/>
-                    <TextBlock Text="{DynamicResource Str.LibraryIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,5,0,0"/>
-                </StackPanel>
+                <ContentControl Style="{StaticResource WorkspaceHeading}" Tag="{StaticResource ConsoleGamesIcon}">
+                    <StackPanel Margin="0,0,12,0">
+                        <TextBlock Text="{DynamicResource Str.NavGames}" Style="{StaticResource PageTitleStyle}"/>
+                        <TextBlock Text="{DynamicResource Str.LibraryIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                    </StackPanel>
+                </ContentControl>
             </DockPanel>
         </Border>
-        <Grid Grid.Row="1" Margin="0,0,0,16">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <Grid>
-                <TextBox x:Name="SearchBox" Style="{StaticResource InputTextBoxStyle}" MaxLength="160" TextChanged="Search_Changed" AutomationProperties.Name="{DynamicResource Str.LibrarySearch}"/>
-                <TextBlock Text="{DynamicResource Str.LibrarySearch}" Foreground="{DynamicResource TextMutedBrush}" FontSize="13" Margin="14,0" VerticalAlignment="Center" IsHitTestVisible="False">
-                    <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
-                </TextBlock>
-            </Grid>
-            <Button Grid.Column="1" x:Name="RefreshButton" Content="{DynamicResource Str.Refresh}" Style="{StaticResource GhostButtonStyle}" Click="Refresh_Click" Margin="10,0,0,0"/>
-        </Grid>
         <Grid Grid.Row="2">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="346"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
             <!-- 左：游戏列表 -->
-            <Border Style="{StaticResource CardStyle}" Padding="8">
+            <Border x:Name="LibraryRail" Style="{StaticResource CardStyle}" Padding="8">
                 <Grid>
-                    <ListBox x:Name="GameList" BorderThickness="0" Background="Transparent" ItemContainerStyle="{StaticResource CardListItemStyle}" SelectionChanged="Game_Changed" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-                        <ListBox.ItemTemplate><DataTemplate><StackPanel Margin="0,3">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+                    <Grid Margin="4,4,2,10">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Grid>
+                            <TextBox x:Name="SearchBox" Style="{StaticResource InputTextBoxStyle}" MaxLength="160" TextChanged="Search_Changed" AutomationProperties.Name="{DynamicResource Str.LibrarySearch}"/>
+                            <TextBlock Text="{DynamicResource Str.LibrarySearch}" Foreground="{DynamicResource TextMutedBrush}" FontSize="13" Margin="14,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                                <TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value=""><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                        <Button Grid.Column="1" x:Name="RefreshButton" Content="{DynamicResource Str.Refresh}" Style="{StaticResource GhostButtonStyle}" Click="Refresh_Click" Margin="6,0,0,0" Padding="8,0"/>
+                    </Grid>
+                    <ListBox Grid.Row="1" x:Name="GameList" BorderThickness="0" Background="Transparent" ItemContainerStyle="{StaticResource CardListItemStyle}" SelectionChanged="Game_Changed" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemTemplate><DataTemplate><StackPanel Margin="0,6">
                             <DockPanel>
                                 <TextBlock Text="{Binding CurrentLabel}" DockPanel.Dock="Right" Foreground="{DynamicResource ConsoleAccentBrush}" FontSize="13" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/>
-                                <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="{DynamicResource SmallEmphasisWeight}" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" Foreground="{DynamicResource TextPrimaryBrush}" FontWeight="{DynamicResource SmallEmphasisWeight}" TextTrimming="CharacterEllipsis"/>
                             </DockPanel>
                             <TextBlock Text="{Binding ProcessLabel}" Foreground="{DynamicResource TextMutedBrush}" FontSize="13" Margin="0,4,0,0"/>
                             <controls:FileNameLabel Text="{Binding Profile.ExePath}" Foreground="{DynamicResource TextMutedBrush}" FontSize="13" ToolTip="{Binding Profile.ExePath}" Margin="0,3,0,0"/>
                         </StackPanel></DataTemplate></ListBox.ItemTemplate>
                     </ListBox>
-                    <TextBlock x:Name="EmptyText" Text="{DynamicResource Str.LibraryEmpty}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" Margin="18"/>
+                    <TextBlock x:Name="EmptyText" Grid.Row="1" Text="{DynamicResource Str.LibraryEmpty}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" Margin="18"/>
                 </Grid>
             </Border>
 
             <!-- 右空态：未添加任何游戏时展示清爽蓝图引导，而非一排灰掉的空卡 -->
-            <Border x:Name="EmptyStatePanel" Grid.Column="2" Style="{StaticResource CardStyle}" Padding="36,42" Visibility="Collapsed">
+            <Border x:Name="EmptyStatePanel" Grid.ColumnSpan="3" Style="{StaticResource CardStyle}" Padding="36,42" Visibility="Collapsed">
                 <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="460">
-                    <Border Width="52" Height="52" CornerRadius="14" Background="{DynamicResource ConsoleSelectedBrush}" HorizontalAlignment="Center" Margin="0,0,0,18">
-                        <Path Data="{StaticResource ConsoleGamesIcon}" Width="24" Height="24" Stretch="Uniform"
+                    <Border Width="68" Height="68" CornerRadius="18" Background="{DynamicResource ConsoleSelectedBrush}" HorizontalAlignment="Center" Margin="0,0,0,18">
+                        <Path Data="{StaticResource ConsoleGamesIcon}" Width="32" Height="32" Stretch="Uniform"
                               Stroke="{DynamicResource ConsoleAccentBrush}" StrokeThickness="1.5"
                               StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -66,6 +69,18 @@
             </Border>
 
             <!-- 右详情：选中游戏工作区 -->
+            <Border x:Name="LoadFailure" Grid.Column="2" Style="{StaticResource CardStyle}" Visibility="Collapsed">
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <TextBlock Style="{StaticResource CardTitleStyle}" Text="{DynamicResource Str.LibraryReadFailed}"/>
+                    <Button Click="Refresh_Click" HorizontalAlignment="Center" Style="{StaticResource SecondaryButtonStyle}" Content="{DynamicResource Str.Refresh}"/>
+                </StackPanel>
+            </Border>
+            <Border x:Name="NoMatchPanel" Grid.Column="2" Style="{StaticResource CardStyle}" Visibility="Collapsed">
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+                    <TextBlock Style="{StaticResource CardTitleStyle}" Text="{DynamicResource Str.LibraryNoMatch}"/>
+                    <Button Click="ClearSearch_Click" HorizontalAlignment="Center" Style="{StaticResource SecondaryButtonStyle}" Content="{DynamicResource Str.LibraryResetFilter}"/>
+                </StackPanel>
+            </Border>
             <ScrollViewer x:Name="DetailScroll" Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel x:Name="DetailPanel" IsEnabled="False" Margin="0,0,6,0">
                     <Border x:Name="GameDetailCard" Style="{StaticResource CardStyle}" Padding="22,18">
@@ -104,12 +119,11 @@
                             </Border>
                             <WrapPanel>
                                 <Button x:Name="PlanButton" Content="{DynamicResource Str.PrepareSettings}" Style="{StaticResource SecondaryButtonStyle}" Click="Plan_Click" Margin="0,0,8,8"/>
-                                <Button x:Name="TuningButton" Content="{DynamicResource Str.TuningTitle}" Style="{StaticResource PrimaryButtonStyle}" Click="Tuning_Click" Margin="0,0,8,8" Visibility="Collapsed"/>
+                                <Button x:Name="TuningButton" Content="{DynamicResource Str.TunePage}" Style="{StaticResource PrimaryButtonStyle}" Click="Tuning_Click" Margin="0,0,8,8" Visibility="Collapsed"/>
                                 <Button x:Name="RecordButton" Content="{DynamicResource Str.NavSession}" Style="{StaticResource SecondaryButtonStyle}" Click="Route_Click" Tag="session" Margin="0,0,8,8"/>
                                 <Button x:Name="DisplayButton" Content="{DynamicResource Str.NavDisplay}" Style="{StaticResource SecondaryButtonStyle}" Click="Route_Click" Tag="display" Margin="0,0,8,8"/>
                                 <Button x:Name="PreparationHistoryButton" Content="{DynamicResource Str.PreparationHistory}" Style="{StaticResource GhostButtonStyle}" Click="PreparationHistory_Click" Margin="0,0,8,8"/>
                                 <Button x:Name="AutoRecordButton" Content="{DynamicResource Str.AutoRecordTitle}" Style="{StaticResource GhostButtonStyle}" Click="AutoRecord_Click" Margin="0,0,8,8"/>
-                                <Button x:Name="DeltaFixButton" Content="{DynamicResource Str.DeltaFixTab}" Style="{StaticResource GhostButtonStyle}" Click="Route_Click" Tag="deltafix" Margin="0,0,0,8" Visibility="Collapsed"/>
                             </WrapPanel>
                         </StackPanel>
                     </Border>
@@ -146,7 +160,7 @@
             </ScrollViewer>
         </Grid>
         <DockPanel Grid.Row="3" Margin="0,14,0,0" LastChildFill="True">
-            <Button x:Name="UndoRemoveButton" Content="{DynamicResource Str.LibraryUndoRemove}" Style="{StaticResource SecondaryButtonStyle}" DockPanel.Dock="Right" IsEnabled="False" Click="UndoRemove_Click" Margin="12,0,0,0"/>
+            <Button x:Name="UndoRemoveButton" Visibility="{Binding IsEnabled, RelativeSource={RelativeSource Self}, Converter={StaticResource BoolToVis}}" Content="{DynamicResource Str.LibraryUndoRemove}" Style="{StaticResource SecondaryButtonStyle}" DockPanel.Dock="Right" IsEnabled="False" Click="UndoRemove_Click" Margin="12,0,0,0"/>
             <TextBlock x:Name="StatusText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
         </DockPanel>
     </Grid>

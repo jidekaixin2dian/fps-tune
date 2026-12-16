@@ -67,6 +67,60 @@ public sealed class CaptureOrchestratorTests : IDisposable
             return Task.FromResult(new PresentMonSampler.CaptureOutcome(true));
         };
 
+    internal static void WriteGeneratedCsv(string path, int pid, int rendered = 0)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var header = "ProcessID,SwapChainAddress,CPUStartQPCTimeInMs,FrameTime,FrameType,DisplayedTime,Dropped";
+        File.WriteAllLines(path, new[] { header }.Concat(Enumerable.Range(1, 6000).Select(i =>
+            $"{pid},0xAA,{1_000_000 + i * 10},10,{(i <= rendered ? "Application" : "Generated")},10,0")));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(20)]
+    [InlineData(99)]
+    public async Task Benchmark_keeps_display_only_evidence_but_never_reports_a_rendered_average(int rendered)
+    {
+        UseDefaultInjection();
+        var path = Path.Combine(_root, "VALORANT-Win64-Shipping.exe");
+        File.WriteAllText(path, "fixture");
+        CaptureOrchestrator.ForegroundOverride = _ => true;
+        CaptureOrchestrator.SamplerOverride = (_, pid, _, _, csv, _) =>
+        {
+            WriteGeneratedCsv(csv, pid!.Value, rendered);
+            return Task.FromResult(new PresentMonSampler.CaptureOutcome(true) { SampleElapsedMs = 60_000 });
+        };
+        var request = GameBenchmark.Request(path, CompetitiveGame.Valorant, null, true,
+            ComparisonFrameGeneration.On) with { IncludeGpu = false, IncludeBackground = false };
+        var run = await CaptureOrchestrator.CaptureAsync(request, CancellationToken.None);
+        Assert.Equal(CaptureGuidance.DisplayOnly, run.ReasonCode);
+        Assert.NotNull(run.Error);
+        Assert.True(run.IsDisplayOnly);
+        Assert.Equal(0, run.Frames);
+        Assert.Equal(0, run.AvgFps);
+        var key = SessionConditionRules.CaptureGame(path, null).GameKey!;
+        Assert.Equal(key, run.GameKey);
+        var sample = TuningAdvice.FromCapture(run, key, CancellationToken.None);
+        Assert.Equal(100d, sample.DisplayedFps);
+        Assert.Null(sample.RenderedFps);
+        Assert.NotNull(sample.EvidenceNote);
+        Assert.Empty(sample.Findings);
+        Assert.Null(GameBenchmark.Compare(sample, sample with
+            { Run = run with { Id = "later", StartedAt = run.StartedAt.AddMinutes(1) } }, out _));
+        Assert.Equal(sample.DisplayedFps, TuningAdvice.FindLatestResult(key, CancellationToken.None)!.DisplayedFps);
+        Assert.Null(TuningAdvice.FromCapture(run, "different", CancellationToken.None).DisplayedFps);
+        Assert.Null(TuningAdvice.FromCapture(run with { EventsLost = 1 }, key, CancellationToken.None).DisplayedFps);
+        Assert.Null(TuningAdvice.FromCapture(run with { ForegroundInterrupted = true }, key, CancellationToken.None).DisplayedFps);
+        Assert.Null(TuningAdvice.FromCapture(run with { SampleElapsedMs = 900 }, key, CancellationToken.None).DisplayedFps);
+        WriteGeneratedCsv(run.CsvPath, run.TargetProcessId!.Value + 1);
+        Assert.Null(TuningAdvice.FromCapture(run, key, CancellationToken.None).DisplayedFps);
+        if (rendered < 30)
+        {
+            var ordinary = await CaptureOrchestrator.CaptureAsync(request with { KeepDisplayOnly = false }, CancellationToken.None);
+            Assert.Equal(CaptureGuidance.ParseFailed, ordinary.ReasonCode);
+        }
+    }
+
     [Fact]
     public async Task Capture_success_persists_run_json_and_roundtrips()
     {

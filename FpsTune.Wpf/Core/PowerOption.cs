@@ -27,13 +27,13 @@ internal sealed record PowerOption(string Setting, int Target, string? Group = n
         if (Read(plan) == value) return false;
         var result = NativeSystem.Run("powercfg.exe", "-setacvalueindex", plan, Group ?? ProcessorGroup, Setting,
             value.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        if (result.ExitCode != 0) throw new InvalidOperationException(result.Output);
+        if (result.ExitCode != 0) throw new NativeExecutionException(result);
         if (string.Equals(NativePowerSettings.RequireActiveGuid(), plan, StringComparison.OrdinalIgnoreCase))
         {
             result = NativeSystem.Run("powercfg.exe", "-setactive", plan);
-            if (result.ExitCode != 0) throw new InvalidOperationException(result.Output);
+            if (result.ExitCode != 0) throw new NativeExecutionException(result, previousWrite: true);
         }
-        if (Read(plan) != value) throw new InvalidOperationException("Processor power setting did not persist.");
+        if (Read(plan) != value) throw new NativeOptimizationEngine.ReadbackFailure();
         return true;
     }
 }

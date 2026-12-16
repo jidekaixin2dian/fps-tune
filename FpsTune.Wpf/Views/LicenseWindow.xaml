@@ -5,11 +5,13 @@
         WindowStartupLocation="CenterOwner" Background="{DynamicResource ConsoleBackgroundBrush}">
     <Grid Margin="24">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-        <StackPanel Margin="0,0,0,16">
-            <TextBlock Text="{DynamicResource Str.LicenseTitle}" Style="{StaticResource CardTitleStyle}"/>
-            <TextBlock Text="{DynamicResource Str.LicenseRights}"
-                       Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
-        </StackPanel>
+        <ContentControl Style="{StaticResource DialogHeading}" Tag="{StaticResource ConsoleReportIcon}" Margin="0,0,0,16">
+            <StackPanel>
+                <TextBlock Text="{DynamicResource Str.LicenseTitle}" Style="{StaticResource CardTitleStyle}"/>
+                <TextBlock Text="{DynamicResource Str.LicenseRights}"
+                           Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
+            </StackPanel>
+        </ContentControl>
         <TabControl Grid.Row="1" Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextPrimaryBrush}">
             <TabItem Header="MIT"><TextBox x:Name="ProjectText" IsReadOnly="True" TextWrapping="Wrap"
                 VerticalScrollBarVisibility="Auto" Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextPrimaryBrush}" Padding="16"/></TabItem>

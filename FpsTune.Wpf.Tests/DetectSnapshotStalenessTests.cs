@@ -4,11 +4,7 @@ using Xunit;
 
 namespace FpsTune.Wpf.Tests;
 
-/// <summary>
-/// 检测快照的「过期」判定：目录改过（加/删优化项）之后，页面上「已达标 17/42」
-/// 的分母会一直是老数字。以前没有任何地方能判断这件事，用户只能把离开的项当成 bug。
-/// 现在元数据里记目录指纹，跟当前目录对不上就在状态行加一句「重新检测一次」。
-/// </summary>
+/// <summary>只有当前目录下的完整检测结果才能参与推荐和计数。</summary>
 [Collection("BackupService serial")]
 public class DetectSnapshotStalenessTests
 {
@@ -16,11 +12,13 @@ public class DetectSnapshotStalenessTests
         => CatalogLock.ComputeFingerprint(OptimizationCatalog.Items);
 
     [Fact]
-    public void Meta_without_fingerprint_is_not_flagged()
+    public void Missing_meta_fingerprint_or_wrong_catalog_version_requires_detection()
     {
-        // 升级前的旧文件没记指纹：无法判断，宁可不提示，也不每次打开都吵一遍。
-        Assert.False(StateStore.IsDetectSnapshotOutdated(new StateStore.DetectMeta(DateTime.Now, 1234)));
-        Assert.False(StateStore.IsDetectSnapshotOutdated(null));
+        Assert.True(StateStore.IsDetectSnapshotOutdated(new StateStore.DetectMeta(DateTime.Now, 1234)));
+        Assert.True(StateStore.IsDetectSnapshotOutdated(null));
+        var meta = StateStore.CurrentDetectMeta(DateTime.Now, 10);
+        Assert.True(StateStore.IsDetectSnapshotOutdated(meta with { CatalogVersion = meta.CatalogVersion - 1 }));
+        Assert.True(StateStore.IsDetectSnapshotOutdated(meta with { CatalogFingerprint = null }));
     }
 
     [Fact]

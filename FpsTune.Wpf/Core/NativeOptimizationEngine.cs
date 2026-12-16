@@ -6,7 +6,12 @@ using Microsoft.Win32;
 
 namespace FpsTune.Wpf.Core;
 
-public sealed record OptimizationApplyResult(string Id, string Name, bool Ok, bool Changed, bool Skipped, string Message, bool StateUncertain = false, string? Detail = null);
+public sealed record OptimizationApplyResult(string Id, string Name, bool Ok, bool Changed, bool Skipped, string Message, bool StateUncertain = false, string? Detail = null)
+{
+    internal OperationIssue? Issue { get; init; }
+    internal WriteState Write => StateUncertain ? WriteState.Uncertain : Changed ? WriteState.Confirmed : WriteState.None;
+    internal bool NeedsRestart => (Changed || StateUncertain) && OptimizationCatalog.Items.Any(i => i.Id == Id && i.Reboot);
+}
 
 public static partial class NativeOptimizationEngine
 {
@@ -19,8 +24,18 @@ public static partial class NativeOptimizationEngine
         Func<string, IReadOnlyList<BackupRecord>>? beforeApply = null,
         Action<OptimizationApplyResult>? afterApply = null)
     {
+        BundledAssets.CheckWritableCatalog();
         var results = new List<OptimizationApplyResult>();
-        foreach (var id in ids)
+        // 部分 Windows 版本停止 SysMain 后会改变压缩状态。先保存并设置压缩，逆序还原时先恢复服务。
+        var ordered = ids.ToList();
+        var service = ordered.IndexOf("sysmain-off");
+        var compression = ordered.IndexOf(MemoryCompression.Id);
+        if (service >= 0 && compression > service)
+        {
+            ordered.RemoveAt(compression);
+            ordered.Insert(service, MemoryCompression.Id);
+        }
+        foreach (var id in ordered)
         {
             var def = OptimizationCatalog.Items.FirstOrDefault(x => x.Id == id);
             if (def is null)
@@ -32,40 +47,63 @@ public static partial class NativeOptimizationEngine
             if (!def.Available)
             {
                 results.Add(new(id, def.Name, true, false, true,
-                    id == "mem-compress-off" ? Str.T("Str.MemoryCompressionUnavailable") : Str.T("Str.OptItemUnavailable")));
+                    Str.T("Str.OptItemUnavailable")));
                 continue;
             }
 
-            // 键本身就不存在的机器，连预写备份都不该产生：跳过发生在前置判定里，
-            // 否则 beforeApply 会先落一条「待还原」记录，事后既不改也没法消掉。
-            if (SimpleRegistryTweak.For(id) is { KeyMustExist: true } need &&
-                !RegistryHelper.KeyExists(need.Hive, need.Path))
-            {
-                results.Add(new OptimizationApplyResult(id, def.Name, false, false, true, Str.T("Str.TweakKeyMissing")));
-                continue;
-            }
-
-            var started = false;
+            var stage = "precheck";
+            OptimizationApplyResult result;
             try
             {
+                var skip = SimpleRegistryTweak.For(id)?.SkipReason();
+                if (id == "gpu-pstate-lock" && GpuIdentityService.UniqueNvidiaDriver() is null)
+                    skip = Str.T("Str.NoUniqueGpu");
+                if (skip is not null)
+                {
+                    results.Add(new(id, def.Name, false, false, true, skip));
+                    continue;
+                }
+                stage = "capture";
                 var records = beforeApply?.Invoke(id);
-                started = true;
+                stage = "apply";
                 var (ok, changed, skipped, message) = ApplyOne(def, gamePath, records?.FirstOrDefault());
-                var result = new OptimizationApplyResult(id, def.Name, ok, changed, skipped, message);
-                afterApply?.Invoke(result);
-                results.Add(result);
+                result = new(id, def.Name, ok, changed, skipped,
+                    RecoveryValueGuard.ContainsCredential(message) ? Str.T("Str.OptFailUnknown") : message);
+                if (!ok && !skipped)
+                    result = result with { Issue = new(stage, FailureKind.Unknown, result.Write) };
             }
             catch (Exception ex)
             {
-                // 界面只显示翻译后的人话；原始异常文本进诊断回执，排查时仍可追溯。
-                var result = new OptimizationApplyResult(id, def.Name, false, false, false,
-                    OptimizationFailureText.Describe(ex), started, ex.GetType().Name + ": " + ex.Message);
-                if (started) { try { afterApply?.Invoke(result); } catch { /* 预写记录仍保留 pending */ } }
-                results.Add(result);
+                result = Failure(def, ex, stage, stage == "apply");
             }
+            if (stage == "apply" && afterApply is not null)
+            {
+                try { afterApply(result); }
+                catch (Exception ex)
+                {
+                    // The pre-write record is durable. Never re-run capture on a failed finalization.
+                    result = Failure(def, ex, "finalize", result.Write != WriteState.None);
+                }
+            }
+            results.Add(result);
         }
 
         return results;
+    }
+
+    private static OptimizationApplyResult Failure(OptimizationItemDefinition item, Exception error, string stage, bool started)
+    {
+        var issue = OperationIssue.From(error, stage, started);
+        var hidden = RecoveryValueGuard.ContainsCredential(error.Message);
+        var message = hidden ? Str.T("Str.OptFailUnknown") : issue.Cause switch
+        {
+            FailureKind.Sensitive or FailureKind.TargetChanged or FailureKind.Readback or FailureKind.Integrity => error.Message,
+            FailureKind.Backup => Str.T("Str.ActionBackup"),
+            _ => OptimizationFailureText.Describe(error)
+        };
+        var detail = hidden ? error.GetType().Name : OperationDiagnostics.Scrub(error.GetType().Name + ": " + error.Message);
+        return new(item.Id, item.Name, false, false, false, message, issue.Write == WriteState.Uncertain, detail)
+            { Issue = issue };
     }
 
     private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyHkcuStringTweaks(
@@ -110,7 +148,7 @@ public static partial class NativeOptimizationEngine
         var readback = RegistryHelper.ReadValue(RegistryHive.CurrentUser, path, name)?.ToString();
         if (DirectXUserSettings.TryGet(readback, "SwapEffectUpgradeEnable", out var after) && after == "1")
             return (true, true, false, Str.T("Str.WindowedGamesApplied"));
-        throw new IOException(Str.T("Str.WindowedGamesReadbackMismatch"));
+        throw new ReadbackFailure();
     }
 
     private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyNagleOff()
@@ -165,11 +203,14 @@ public static partial class NativeOptimizationEngine
     private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyOne(
         OptimizationItemDefinition item, string? gamePath, BackupRecord? backup = null)
     {
-        if (SimpleRegistryTweak.For(item.Id) is { } tweak)        {
-            // 驱动/硬件不存在时键也不存在：写下去只会造出一个空键，检测还会永远报未达标。
-            if (tweak.KeyMustExist && !RegistryHelper.KeyExists(tweak.Hive, tweak.Path))
-                return (false, false, true, Str.T("Str.TweakKeyMissing"));
-            return RegistrySetIfDifferent(tweak.Hive, tweak.Path, tweak.Name, tweak.Value, RegistryValueKind.DWord, tweak.AppliedMessageKey);
+        if (SimpleRegistryTweak.For(item.Id) is { } tweak)
+        {
+            if (tweak.SkipReason() is { } skip)
+            {
+                if (backup is not null) throw new BeforeWriteConflict();
+                return (false, false, true, skip);
+            }
+            return ApplyFixed(tweak, backup);
         }
 
         switch (item.Id)
@@ -209,24 +250,14 @@ public static partial class NativeOptimizationEngine
             case "menu-delay-off":
                 return ApplyHkcuStringTweaks(@"Control Panel\Desktop", new[] { ("MenuShowDelay", "0") },
                     changed => changed ? "菜单延迟已归零" : "菜单延迟本已为 0");
-            case "usb-power-save-off":
-                return RegistrySetIfDifferent(RegistryHive.LocalMachine, @"SYSTEM\CurrentControlSet\Services\USB", "DisableSelectiveSuspend", 1, RegistryValueKind.DWord, "已禁用 USB 选择性暂停");
             case "net-nagle-off":
                 return ApplyNagleOff();
             case "nic-power-save-off":
                 return ApplyNicPowerSaveOff();
-            case "visual-fx-perf":
-                return RegistrySetIfDifferent(RegistryHive.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Explorer\Visual Effects", "VisualFXSetting", 2, RegistryValueKind.DWord, "视觉效果已切换为最佳性能");
-            case "delivery-opt-off":
-                return RegistrySetIfDifferent(RegistryHive.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", "DODownloadMode", 0, RegistryValueKind.DWord, "已关闭传递优化 P2P 上传");
-            case "bg-apps-off":
-                return RegistrySetIfDifferent(RegistryHive.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\BackgroundAccessApplications", "GlobalUserDisabled", 1, RegistryValueKind.DWord, "已关闭桌面应用后台运行");
-            case "telemetry-off":
-                return RegistrySetIfDifferent(RegistryHive.LocalMachine, @"SOFTWARE\Policies\Microsoft\Windows\Data Collection", "AllowTelemetry", 0, RegistryValueKind.DWord, "诊断遥测已设为最低");
             case "mmcss-games":
                 return ApplyMmcssGames();
             case "mem-compress-off":
-                return (true, false, true, Str.T("Str.MemoryCompressionUnavailable"));
+                return MemoryCompression.Disable(backup);
             case "fso-off":
                 return ApplyFsoOff(gamePath);
             case "gpu-pref":
@@ -261,7 +292,7 @@ public static partial class NativeOptimizationEngine
             case "game-priority":
                 return ApplyGamePriority(gamePath);
             case "gpu-pstate-lock":
-                return ApplyGpuPstateLock();
+                return ApplyGpuPstateLock(backup);
             default:
                 return (false, false, false, "暂未移植：" + item.Id);
         }
@@ -381,7 +412,7 @@ public static partial class NativeOptimizationEngine
 
         var r = NativeSystem.Run("sc.exe", "config", serviceName, "start=", "disabled");
         if (!r.Success)
-            return (false, false, false, $"禁用 {serviceName} 失败：{r.Error.Trim()}");
+            throw new NativeExecutionException(r);
 
         // 只改 Start 值不停止运行中的服务，会出现"已禁用但服务仍在跑"；
         // 停止失败不回滚配置，但如实报告完全生效需要重启。
@@ -404,7 +435,7 @@ public static partial class NativeOptimizationEngine
 
         var r = NativeSystem.Run("powercfg.exe", "/h", "off");
         if (!r.Success)
-            return (false, false, false, $"关闭休眠失败：{r.Error.Trim()}");
+            throw new NativeExecutionException(r);
 
         return (true, true, false, "已关闭休眠");
     }
@@ -426,7 +457,7 @@ public static partial class NativeOptimizationEngine
 
         var r = NativeSystem.Run("bcdedit.exe", "/set", "{current}", "disabledynamictick", "yes");
         if (!r.Success)
-            return (false, false, false, $"禁用动态计时器失败：{r.Error.Trim()}");
+            throw new NativeExecutionException(r);
 
         return (true, true, false, "已禁用动态计时器");
     }
@@ -441,12 +472,12 @@ public static partial class NativeOptimizationEngine
             throw new InvalidOperationException("A durable target plan is required.");
         var dup = NativeSystem.Run("powercfg.exe", "-duplicatescheme", UltimatePowerGuid, newGuid);
         if (!dup.Success)
-            throw new InvalidOperationException("无法激活或创建卓越性能电源计划：" + dup.Error.Trim());
+            throw new NativeExecutionException(dup);
 
         var rename = NativeSystem.Run("powercfg.exe", "-changename", newGuid, "FPS 帧律 · 卓越性能");
         var activate = NativeSystem.Run("powercfg.exe", "-setactive", newGuid);
         if (!activate.Success)
-            throw new InvalidOperationException("创建后激活失败：" + activate.Error.Trim());
+            throw new NativeExecutionException(activate, previousWrite: true);
 
         var nameNote = rename.Success ? "" : $"；计划命名失败（{NativeDetail(rename)}）";
         return (true, true, false, "已切换到卓越性能（自动创建）" + nameNote);
@@ -607,14 +638,36 @@ public static partial class NativeOptimizationEngine
     internal static string NativeDetail(NativeResult r)
         => string.IsNullOrWhiteSpace(r.Error) ? $"退出码 {r.ExitCode}" : r.Error.Trim();
 
-    private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyGpuPstateLock()
-    {
-        var gpuPath = NativeSystem.GetMainGpuDriverKeyPath();
-        if (gpuPath is null)
-            return (false, false, false, "未找到 GPU 驱动项");
+    internal sealed class BeforeWriteConflict() : IOException(Str.T("Str.BackupTargetChanged"));
 
-        return RegistrySetIfDifferent(RegistryHive.LocalMachine, gpuPath, "DisableDynamicPstate", 1, RegistryValueKind.DWord, "已锁定 GPU 性能状态");
+    private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyGpuPstateLock(BackupRecord? backup)
+    {
+        if (backup is null || GpuIdentityService.UniqueNvidiaDriver() is not { } target ||
+            backup.DeviceFingerprint != target.Fingerprint || !target.Path.Equals(backup.Path, StringComparison.OrdinalIgnoreCase))
+            throw new BeforeWriteConflict();
+        return ApplyFixed(new("HKLM", target.Path, "DisableDynamicPstate", "DWord", 1, "Str.PstateApplied", true), backup);
     }
+
+    private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyFixed(SimpleRegistryTweak target, BackupRecord? backup)
+    {
+        var snapshot = RegistryHelper.ReadSnapshot(target.Hive, target.Path, target.Name);
+        if (snapshot.Existed && (snapshot.Kind != RegistryValueKind.DWord || snapshot.Value is not int) ||
+            target.ExistingMax is int max && (snapshot.Value is not int old || old < 0 || old > max) ||
+            backup is not null && (backup.Path != target.Path || backup.Name != target.Name ||
+                backup.Hive != target.Hive.ToString() || backup.Existed != snapshot.Existed || !Equals(backup.OldValue, snapshot.Value)))
+            throw new BeforeWriteConflict();
+        if (Equals(snapshot.Value, target.Value)) return (true, false, false, AlreadyDoneMessage);
+        if (target.KeyMustExist)
+            RegistryHelper.SetExisting(target.Hive, target.Path, target.Name, target.Value, target.ExistingMax.HasValue);
+        else
+            RegistryHelper.SetValue(target.Hive, target.Path, target.Name, target.Value, RegistryValueKind.DWord);
+        var actual = RegistryHelper.ReadSnapshot(target.Hive, target.Path, target.Name);
+        if (!actual.Existed || actual.Kind != RegistryValueKind.DWord || !Equals(actual.Value, target.Value))
+            throw new ReadbackFailure();
+        return (true, true, false, Str.T(target.AppliedMessageKey));
+    }
+
+    internal sealed class ReadbackFailure() : IOException(Str.T("Str.FixedReadFailed"));
 
     private static (bool Ok, bool Changed, bool Skipped, string Message) RegistrySetIfDifferent(
         RegistryHive hive, string path, string name, object value, RegistryValueKind kind, string successMessageKey)

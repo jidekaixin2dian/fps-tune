@@ -33,6 +33,20 @@ function Resolve-ReleaseOutputDirectory {
     return Assert-ReleaseOutputPath $dist $dist -AllowBoundary
 }
 
+function Assert-TrackedFiles {
+    param([Parameter(Mandatory)][AllowEmptyCollection()][string[]]$Paths)
+    $public = @('README.md', 'README.en.md', 'SKILL.md', 'CHANGELOG.md', 'SECURITY.md')
+    $blocked = foreach ($path in $Paths) {
+        $name = $path.Replace('\', '/')
+        if ($name -match '^(docs|dev-docs|development|work|dist|review-output|\.agents|\.codex|\.cursor)/' -or
+            $name -eq '.cursorrules' -or
+            ($name -match '\.(md|mdc|rst|adoc|docx?|pdf|html?)$' -and $name -notin $public)) {
+            $path
+        }
+    }
+    if ($blocked) { throw ('Development documents must remain local: ' + ($blocked -join ', ')) }
+}
+
 function Get-ReleaseSourceIdentity {
     param([string]$Root, [switch]$Candidate)
     if (-not $Candidate) {
@@ -49,13 +63,9 @@ function Get-ReleaseSourceIdentity {
                 [Environment]::NewLine + ($unexpected -join [Environment]::NewLine))
         }
 
-        $allowed = @('README.md', 'README.en.md', 'SKILL.md', 'CHANGELOG.md', 'SECURITY.md')
-        $trackedDocs = @(& git -C $Root -c core.quotePath=false ls-files | Where-Object {
-            $_ -match '^(docs|dev-docs|development|\.agents|\.codex)/' -or
-            ($_ -match '\.(md|rst|adoc|docx?|pdf|html?)$' -and $_ -notin $allowed)
-        })
+        $tracked = @(& git -C $Root -c core.quotePath=false ls-files)
         if ($LASTEXITCODE -ne 0) { throw 'Cannot check tracked publication contents.' }
-        if ($trackedDocs.Count) { throw ('Development documents must remain local: ' + ($trackedDocs -join ', ')) }
+        Assert-TrackedFiles -Paths $tracked
 
         return $head
     }

@@ -14,7 +14,7 @@ public partial class DetectView : UserControl
     private sealed record CheckItemViewModel(string Name, string Summary, Brush Foreground, string Details = "");
     private List<OptimizationItemViewModel> _detectedItems = new();
 
-    private bool _hasSavedState;
+    private StateStore.DetectMeta? _lastDetect;
     private bool _detectionInFlight;
 
     private MetricsSampler? _sampler;
@@ -28,7 +28,7 @@ public partial class DetectView : UserControl
         RefreshLastDetectText();
         Loaded += (_, _) =>
         {
-            if (!_hasSavedState)
+            if (_lastDetect is null)
             {
                 _ = RunDetectionAsync();
             }
@@ -163,21 +163,23 @@ public partial class DetectView : UserControl
             GameSwitcher.Items.Add(new ComboBoxItem { Content = Str.T("Str.NoInstalledGame"), IsEnabled = false });
         GameSwitcher.Items.Add(new ComboBoxItem { Content = Str.T("Str.ManualSpecify"), Tag = "manual" });
 
-        var current = StateStore.LoadGamePath() ?? AppState.GamePath;
+        SelectCurrentGame();
+    }
+
+    private void SelectCurrentGame()
+    {
+        _suppressGameSwitch = true;
+        var current = AppState.GamePath ?? StateStore.LoadGamePath();
         var idx = -1;
         if (!string.IsNullOrWhiteSpace(current))
         {
-            // 保存的路径可能指向同游戏的另一层 exe(启动器 vs Shipping 真进程):
-            // 依次按 精确路径 → 文件名 → 显示名 匹配
-            var currentName = System.IO.Path.GetFileName(current);
+            // 同名程序也可能分属不同安装目录，显示与快照一致的完整目标。
             var currentLabel = GamePathService.LabelFor(current);
             for (var i = 0; i < GameSwitcher.Items.Count; i++)
             {
                 if (GameSwitcher.Items[i] is not ComboBoxItem ci || ci.Tag is not string path || path.Length == 0)
                     continue;
-                if (string.Equals(path, current, StringComparison.OrdinalIgnoreCase)
-                    || System.IO.Path.GetFileName(path).Equals(currentName, StringComparison.OrdinalIgnoreCase)
-                    || GamePathService.LabelFor(path) == currentLabel)
+                if (string.Equals(path, current, StringComparison.OrdinalIgnoreCase))
                 {
                     idx = i;
                     break;
@@ -222,14 +224,14 @@ public partial class DetectView : UserControl
         catch (Exception ex) { DialogService.Warning(Str.T("Str.LibraryAdd"), PrivacyScrub.Sanitize(ex.Message)); return; }
         if (!GameContextService.SwitchTo(game.ExePath, detectIfMissing: true))
             DialogService.Warning(Str.T("Str.AppName"), Str.T("Str.SwitchBlockedDetecting"));
-        RefreshGamePathText();
+        SelectCurrentGame();
     }
 
     private void RescanGames_Click(object sender, RoutedEventArgs e) => StartGameScan(refresh: true);
 
     private void RefreshGamePathText()
     {
-        var path = StateStore.LoadGamePath() ?? AppState.GamePath;
+        var path = AppState.GamePath ?? StateStore.LoadGamePath();
         GamePathText.Text = string.IsNullOrWhiteSpace(path)
             ? Str.T("Str.NoInstalledGameHint")
             : path;
@@ -260,17 +262,19 @@ public partial class DetectView : UserControl
             sw.Stop();
             var root = DetectionService.CreateSnapshot(scan);
             StateStore.SaveDetect(root);
-            StateStore.SaveDetectMeta(DateTime.Now, sw.ElapsedMilliseconds);
+            var meta = StateStore.CurrentDetectMeta(DateTime.Now, sw.ElapsedMilliseconds);
+            StateStore.SaveDetectMeta(meta);
             // 0.2.0 M2：同步写入当前游戏的逐游戏快照（未建档的游戏只写全局，不建档）。
             var currentGameId = StateStore.FindGameByPath(scan.GamePath)?.Id;
             if (currentGameId is not null)
             {
                 StateStore.SaveDetectForGame(currentGameId, root);
-                StateStore.SaveDetectMetaForGame(currentGameId, new StateStore.DetectMeta(DateTime.Now, sw.ElapsedMilliseconds));
+                StateStore.SaveDetectMetaForGame(currentGameId, meta);
             }
+            AppState.GamePath = scan.GamePath;
             ApplyDetectData(root, showDetails: true, scan.Items);
+            _lastDetect = meta;
             RefreshLastDetectText();
-            _hasSavedState = true;
             return true;
         }
         catch (Exception ex)
@@ -289,43 +293,35 @@ public partial class DetectView : UserControl
 
     private void LoadSavedState()
     {
-        // 0.2.0 M2：优先当前游戏的逐游戏快照；没有（未建档/未检测）再回退全局 last-detect.json。
-        var gid = StateStore.FindGameByPath(AppState.GamePath)?.Id;
-        var saved = gid is null
-            ? StateStore.LoadDetect()
-            : (StateStore.LoadDetectForGame(gid) ?? StateStore.LoadDetect());
-        if (saved is not JsonObject root)
-            return;
-
-        _hasSavedState = true;
-        ApplyDetectData(root, showDetails: false);
-        OutputBox.Text = Str.T("Str.LoadedLastScan");
+        if (StateStore.LoadCurrentDetection(AppState.GamePath) is not { } saved) return;
+        try
+        {
+            ApplyDetectData(saved.Root, showDetails: false, saved.Items);
+            _lastDetect = saved.Meta;
+            OutputBox.Text = Str.T("Str.LoadedLastScan");
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException)
+        {
+            FailureLog.Record("detect.view-restore", ex);
+            ResetDetectedState();
+        }
     }
 
-    /// <summary>0.2.2：检测进行中标志（GameContextService 忙检数据源）。</summary>
     public bool DetectionInFlight => _detectionInFlight;
 
-    /// <summary>0.2.0 M2：概览页切换游戏后同步本页——有快照灌快照，无快照清空待自动检测。</summary>
     public void OnGameSwitched()
     {
         if (_detectionInFlight) return;
-        var gid = StateStore.FindGameByPath(AppState.GamePath)?.Id;
-        var root = gid is null ? null : StateStore.LoadDetectForGame(gid);
-        if (root is not null)
-        {
-            ApplyDetectData(root, showDetails: false);
-            _hasSavedState = true;
-        }
-        else
-        {
-            _hasSavedState = false;
-            ResetDetectedState();
-        }
+        ResetDetectedState();
+        LoadSavedState();
+        if (IsLoaded) SelectCurrentGame();
         RefreshLastDetectText();
     }
 
     private void ResetDetectedState()
     {
+        ++_gpuIdentityGeneration;
+        _lastDetect = null;
         AppState.DetectJson = null;
         AppState.Items = new List<OptimizationItem>();
         _detectedItems.Clear(); FilterDetectionItems();
@@ -373,24 +369,14 @@ public partial class DetectView : UserControl
     /// <summary>P3-4：页头状态行——上次检测的完成时间与耗时（未检测过时给出动作指引）。</summary>
     private void RefreshLastDetectText()
     {
-        // 0.2.0 M2：显示当前游戏的检测元数据（无逐游戏快照时回退全局）。
-        var meta = StateStore.FindGameByPath(AppState.GamePath) is { } g
-            ? StateStore.LoadDetectMetaForGame(g.Id)
-            : StateStore.LoadDetectMeta();
-        if (meta is null)
-        {
-            LastDetectText.Text = Str.T("Str.NeverDetected");
-            return;
-        }
-
-        var text = Str.T("Str.LastDetectLabel", meta.At.ToString("yyyy-MM-dd HH:mm"), meta.ElapsedMs / 1000.0);
-        // 目录改过（加/删了优化项）而这份结果还是旧的：分母会一直是老数字，容易被当成 bug。
-        LastDetectText.Text = StateStore.IsDetectSnapshotOutdated(meta)
-            ? text + Str.T("Str.LastDetectOutdated", OptimizationCatalog.Items.Count)
-            : text;
+        DetectHeading.Text = AppState.GamePath is { Length: > 0 } game
+            ? GameContextService.DisplayNameFor(game) : "";
+        LastDetectText.Text = _lastDetect is { } meta
+            ? Str.T("Str.LastDetectLabel", meta.At.ToString("yyyy-MM-dd HH:mm"), meta.ElapsedMs / 1000.0)
+            : Str.T("Str.NeverDetected");
     }
 
-    private void ApplyDetectData(JsonObject root, bool showDetails, IReadOnlyList<OptimizationItem>? items = null)
+    private void ApplyDetectData(JsonObject root, bool showDetails, IReadOnlyList<OptimizationItem> items)
     {
         AppState.DetectJson = root;
         var hardware = root["hardware"]?.AsObject();
@@ -405,7 +391,6 @@ public partial class DetectView : UserControl
             AdminText.Text = hardware["isAdmin"]?.GetValue<bool>() == true ? Str.T("Str.Admin") : Str.T("Str.NormalUser");
         }
 
-        AppState.GamePath = root["gamePath"]?.GetValue<string>();
         GamePathText.Text = AppState.GamePath ?? "--";
 
         // 伪装状态是只读推导：概览页读到哪个型号就按那个型号对齐设备。
@@ -415,8 +400,7 @@ public partial class DetectView : UserControl
         var checks = root["checks"]?.AsArray();
         CheckList.ItemsSource = BuildCheckItems(checks);
 
-        // 0.2.0 M2：解析逻辑抽到 DetectionData 共用（概览页切游戏灌快照走同一口径）。
-        AppState.Items = items?.ToList() ?? DetectionData.ParseItems(root);
+        AppState.Items = items.ToList();
         var viewModels = AppState.Items
             .Select(i => new OptimizationItemViewModel(i))
             .ToList();

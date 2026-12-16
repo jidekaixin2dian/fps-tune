@@ -1,5 +1,6 @@
 using System.IO;
 using Microsoft.Win32;
+using FpsTune.Wpf.Core;
 
 namespace FpsTune.Wpf.Services;
 
@@ -17,8 +18,8 @@ internal sealed class CommunityPreferences(string keyPath = @"Software\FpsTune\P
             if (readOverride is not null) return readOverride();
             try
             {
-                using var key = Registry.CurrentUser.OpenSubKey(keyPath);
-                return key?.GetValue(ValueName) is int value && value == 1;
+                return RegistryHelper.ReadSnapshot(RegistryHive.CurrentUser, keyPath, ValueName)
+                    is { Kind: RegistryValueKind.DWord, Value: 1 };
             }
             catch { return false; }
         }
@@ -27,10 +28,8 @@ internal sealed class CommunityPreferences(string keyPath = @"Software\FpsTune\P
     internal void Suppress()
     {
         if (writeOverride is not null) { writeOverride(); return; }
-        using var key = Registry.CurrentUser.CreateSubKey(keyPath, writable: true);
-        key.SetValue(ValueName, 1, RegistryValueKind.DWord);
-        key.Flush();
-        if (key.GetValue(ValueName) is not int value || value != 1)
+        RegistryHelper.SetValue(RegistryHive.CurrentUser, keyPath, ValueName, 1, RegistryValueKind.DWord);
+        if (!IsSuppressed)
             throw new IOException("Community preference could not be verified.");
     }
 }

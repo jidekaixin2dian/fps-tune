@@ -1,9 +1,9 @@
-﻿param([Parameter(Mandatory=$true)][string]$OutputDirectory)
+﻿param([Parameter(Mandatory=$true)][string]$OutputDirectory, [switch]$Candidate)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$output = [IO.Path]::GetFullPath($OutputDirectory)
-$dist = [IO.Path]::GetFullPath((Join-Path $root 'dist')) + [IO.Path]::DirectorySeparatorChar
-if (-not $output.StartsWith($dist, [StringComparison]::OrdinalIgnoreCase)) { throw 'Installer artwork must remain under dist.' }
+. (Join-Path $PSScriptRoot 'release-build-context.ps1')
+$boundary = if ($Candidate) { 'work' } else { 'dist' }
+$output = Assert-ReleaseOutputPath $OutputDirectory (Join-Path $root $boundary)
 Add-Type -AssemblyName System.Drawing
 New-Item -ItemType Directory -Path $output -Force | Out-Null
 $iconBitmap = [Drawing.Image]::FromFile((Join-Path $root 'FpsTune.Wpf\Assets\app-icon.png'))

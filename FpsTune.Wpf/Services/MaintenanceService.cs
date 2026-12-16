@@ -69,6 +69,7 @@ internal static class MaintenanceService
         if (uri is not null) return new(uri) { UseShellExecute = true };
         var (file, argument) = id switch
         {
+            "performance" => ("SystemPropertiesPerformance.exe", ""),
             "reliability" => ("perfmon.exe", "/rel"),
             "resources" => ("perfmon.exe", "/res"),
             "taskmanager" => ("Taskmgr.exe", ""),

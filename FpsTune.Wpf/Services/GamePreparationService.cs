@@ -61,6 +61,12 @@ internal sealed class GamePreparationService(MemoryCleanupService? memory = null
         catch (Exception) { return false; } // 正常执行时回报读不到的原因，此处不为不确定的操作请求提升。
     }
 
+    internal string ReadPressureHint(string path)
+    {
+        try { return PressureSkipReason(path, _memory.Read()) ?? Str.T("Str.TunePressureReady"); }
+        catch { return Str.T("Str.TunePressureMissing"); }
+    }
+
     private string? PressureSkipReason(string? gamePath, MemorySnapshot snapshot)
     {
         var threshold = SettingsService.Current.MemoryAutoCleanup.Normalize().ThresholdMiB;

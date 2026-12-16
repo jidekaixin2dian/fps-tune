@@ -25,7 +25,7 @@
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <Border Width="36" Height="36" CornerRadius="{DynamicResource RadiusControl}"
-                        Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentBrush}"
+                        Background="{DynamicResource ConsoleSelectedBrush}" BorderBrush="Transparent"
                         BorderThickness="1" VerticalAlignment="Center">
                     <!-- 电源细项图标：Lucide zap -->
                     <Viewbox Width="20" Height="20">
@@ -37,10 +37,10 @@
                     </Viewbox>
                 </Border>
                 <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
-                    <TextBlock Text="{DynamicResource Str.PowerDetailsTitle}" FontSize="18"
+                    <TextBlock Text="{DynamicResource Str.PowerDetailsTitle}" FontSize="20"
                                FontWeight="{DynamicResource SmallEmphasisWeight}"
                                Foreground="{DynamicResource TextPrimaryBrush}"/>
-                    <TextBlock x:Name="PlanLabel" Style="{StaticResource MutedTextStyle}" Margin="0,2,0,0"/>
+                    <TextBlock x:Name="PlanLabel" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Style="{StaticResource MutedTextStyle}" Margin="0,2,0,0"/>
                 </StackPanel>
                 <TextBlock x:Name="CountText" Grid.Column="2" Style="{StaticResource MutedTextStyle}"
                            VerticalAlignment="Center" Margin="12,0,14,0"/>
@@ -116,6 +116,9 @@
                                  IsSynchronizedWithCurrentItem="False"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                                  SelectionChanged="SettingList_SelectionChanged">
+                            <ListBox.Resources>
+                                <SolidColorBrush x:Key="{x:Static SystemColors.ControlBrushKey}" Color="Transparent"/>
+                            </ListBox.Resources>
                             <ListBox.GroupStyle>
                                 <GroupStyle>
                                     <GroupStyle.HeaderTemplate>

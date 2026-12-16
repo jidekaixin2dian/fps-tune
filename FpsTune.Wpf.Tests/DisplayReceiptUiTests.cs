@@ -136,8 +136,9 @@ public sealed class DisplayReceiptUiTests
                     gamePath = fixture,
                     hardware = new { cpu = "Fixture CPU", gpu = "NVIDIA GeForce RTX 3070", ramGB = 16, os = "Windows 11", isLaptop = true, isAdmin = false },
                     checks = Array.Empty<object>(),
-                    items = Array.Empty<object>(),
+                    items = OptimizationCatalog.Items.Select(item => new { id = item.Id, name = item.DisplayName }),
                 }))!.AsObject());
+                StateStore.SaveDetectMeta(DateTime.Now, 100);
                 var detect = new DetectView();
                 var detectHost = new Window { Content = detect, Width = 1100, Height = 900 };
                 app.MainWindow = detectHost;

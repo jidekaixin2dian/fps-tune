@@ -74,6 +74,7 @@ public static partial class NativeOptimizationEngine
         try
         {
             trace.Stage("precheck");
+            BundledAssets.CheckWritableCatalog();
             using var mutation = SystemMutationGate.Acquire();
             if (ids.Count == 0 || ids.Any(id => !OptimizationCatalog.Items.Any(item => item.Id == id)))
                 throw new ArgumentException("Unknown or empty optimization selection.", nameof(ids));
@@ -106,7 +107,7 @@ public static partial class NativeOptimizationEngine
                         ? Str.T("Str.OptItemFailureDetail", result.Message, raw)
                         : result.Message
                 };
-                trace.Item(result.Id, outcome, detail);
+                trace.Item(result.Id, outcome, detail, result);
             }
             trace.Stage("finalize");
             var failed = results.Count(r => !r.Ok && !r.Skipped);

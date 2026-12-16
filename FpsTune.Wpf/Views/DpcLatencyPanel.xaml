@@ -18,6 +18,8 @@
                     </ComboBox>
                     <Button x:Name="DpcRunButton" Content="{DynamicResource Str.DpcStart}" Style="{StaticResource PrimaryButtonStyle}"
                             Margin="10,0,0,0" MinWidth="112" Click="Run_Click"/>
+                    <Button x:Name="DpcStopButton" Content="{DynamicResource Str.TuneStopCapture}" Style="{StaticResource SecondaryButtonStyle}"
+                            Margin="10,0,0,0" Visibility="Collapsed" Click="Stop_Click"/>
                 </StackPanel>
             </Grid>
             <TextBlock x:Name="DpcAdminText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,10,0,0"/>

@@ -38,7 +38,9 @@ public static class CatalogLock
                 i.Admin ? "1" : "0",
                 i.Reboot ? "1" : "0",
                 i.Default ? "1" : "0",
-                i.Common ? "1" : "0"))
+                i.Common ? "1" : "0",
+                i.ManualOnly ? "1" : "0",
+                i.Targets is [var t] ? FormattableString.Invariant($"{t.Root}|{t.Path}|{t.Name}|{t.Kind}|{t.Value}|{t.KeyMustExist}|{t.ExistingMax}") : ""))
             .OrderBy(line => line, StringComparer.Ordinal)
             .ToArray();
 

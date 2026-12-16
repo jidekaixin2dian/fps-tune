@@ -154,24 +154,25 @@ public sealed class TuningAdviceUiTests
                 profile.Settings[DisplayQualityService.FrameRateLimitId] = 90;
                 return api;
             };
-            var window = new GameTuningWindow(exe, [ini]) { Width = 860, Height = 580 };
+            var view = new GameTuningView(exe, [ini]);
+            var window = new Window { Content = view, Width = 860, Height = 580 };
             app.MainWindow = window;
             DlssFeedbackTests.PrepareBackgroundWindow(window);
             window.Show();
             try
             {
-                var settings = (TextBlock)window.FindName("AdviceGameSettings");
-                var driver = (TextBlock)window.FindName("AdviceDriverSettings");
+                var settings = (TextBlock)view.FindName("AdviceGameSettings");
+                var driver = (TextBlock)view.FindName("AdviceDriverSettings");
                 DlssFeedbackTests.PumpUntil(() => settings.Text.Contains("120") && driver.Text.Contains("90"));
-                Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("AdvicePanel")).Visibility);
-                Assert.Single((System.Collections.IEnumerable)((ItemsControl)window.FindName("AdviceFindings")).ItemsSource);
+                Assert.Equal(Visibility.Visible, ((FrameworkElement)view.FindName("AdvicePanel")).Visibility);
+                Assert.Single((System.Collections.IEnumerable)((ItemsControl)view.FindName("AdviceFindings")).ItemsSource);
                 foreach (var theme in new[] { "light", "dark" })
                 {
                     ThemeManager.SetMode(theme);
                     ReadabilityAndFramesUiTests.Render(window, "tuning-advice-" + theme);
                 }
-                ((Button)window.FindName("AdviceDriverButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("DriverPanel")).Visibility);
+                ((Button)view.FindName("AdviceDriverButton")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(Visibility.Visible, ((FrameworkElement)view.FindName("DriverPanel")).Visibility);
             }
             finally
             {

@@ -145,7 +145,7 @@
       <!-- 应用到：桌面 / 全部游戏（全自动模板）/ 进游戏时·xxx.exe -->
       <Grid Margin="0,10,0,0">
        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" SharedSizeGroup="applyBarLabel"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-       <TextBlock Text="{DynamicResource Str.ColorApplyTarget}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+       <TextBlock x:Name="ColorApplyTargetLabel" Text="{DynamicResource Str.ColorApplyTarget}" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
        <ComboBox x:Name="ApplyTargetCombo" Grid.Column="1" MinWidth="230" MaxWidth="320"
                  Style="{StaticResource SelectComboBoxStyle}" SelectionChanged="ApplyTarget_Changed" DropDownOpened="ApplyTarget_DropDownOpened"
                  AutomationProperties.Name="{DynamicResource Str.ColorApplyTarget}"/>
@@ -155,7 +155,7 @@
       <!-- 存下来的滤镜方案：载入回来继续调，或直接删掉；可整体导出/导入备份 -->
       <Grid Margin="0,8,0,0">
        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" SharedSizeGroup="applyBarLabel"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-       <TextBlock Text="{DynamicResource Str.FilterSchemeTitle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+       <TextBlock x:Name="ColorSchemeLabel" Text="{DynamicResource Str.FilterSchemeTitle}" Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" Margin="0,0,10,0"/>
        <ComboBox x:Name="SchemeCombo" Grid.Column="1" MinWidth="230" MaxWidth="320"
                  Style="{StaticResource SelectComboBoxStyle}" AutomationProperties.Name="{DynamicResource Str.FilterSchemeTitle}"/>
        <Button x:Name="LoadSchemeButton" Grid.Column="2" Content="{DynamicResource Str.FilterSchemeLoad}" Style="{StaticResource SecondaryButtonStyle}"

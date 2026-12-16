@@ -18,6 +18,9 @@ public sealed record OptimizationItemDefinition(
 {
     public bool Available { get; init; } = true;
     public bool Common { get; init; }
+    public bool ManualOnly { get; init; }
+    [System.Text.Json.Serialization.JsonInclude]
+    internal IReadOnlyList<SimpleRegistryTweak>? Targets { get; init; }
     /// <summary>按当前界面语言取显示名（英文缺失回退中文，绝不返回空串）。</summary>
     public string DisplayName => Pick(Name, NameEn);
 

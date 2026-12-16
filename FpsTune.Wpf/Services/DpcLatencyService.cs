@@ -6,6 +6,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using FpsTune.Wpf.Core;
 
 namespace FpsTune.Wpf.Services;
 
@@ -23,6 +24,12 @@ public sealed record DpcLatencyReport(
     int DpcCount, int IsrCount, double DpcCpuPercent, double IsrCpuPercent,
     IReadOnlyList<DpcDriverSample> Drivers, string Verdict, string Severity, string? Error)
 {
+    internal OperationIssue? Issue { get; init; }
+    internal static DpcLatencyReport Failed(OperationIssue issue)
+        => Failed(issue.Cause == FailureKind.Cancelled
+            ? Str.T(issue.Stage == "launch" ? "Str.DpcElevationCancelled" : "Str.DpcCancelled")
+            : issue.Advice) with { Issue = issue };
+
     public static DpcLatencyReport Failed(string error) => new(false, DateTimeOffset.Now, 0, 0,
         0, 0, 0, 0, 0, 0, 0, 0, Array.Empty<DpcDriverSample>(), Str.T("Str.DpcVerdictUnknown"), "unknown", error);
 }
@@ -297,27 +304,16 @@ public static class DpcLatencyService
         if (seconds is < MinSeconds or > MaxSeconds)
             return DpcLatencyReport.Failed(Str.T("Str.DpcDurationInvalid", MinSeconds, MaxSeconds));
         if (AdminHelper.IsAdministrator()) return await MeasureAsync(seconds, token).ConfigureAwait(false);
-        var exe = Environment.ProcessPath;
-        if (string.IsNullOrWhiteSpace(exe)) return DpcLatencyReport.Failed(Str.T("Str.DpcCannotStart"));
+        var stage = "launch";
         var outPath = Path.Combine(UserDataPaths.Root, $"dpc-latency-{Guid.NewGuid():N}.json");
         var stopPath = outPath + ".stop";
         var removeFiles = true;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
-            using var parent = Process.GetCurrentProcess();
-            var psi = new ProcessStartInfo
-            {
-                FileName = exe,
-                UseShellExecute = true,
-                Verb = "runas",
-                WindowStyle = ProcessWindowStyle.Hidden,
-            };
-            foreach (var argument in new[] { "-DpcLatencyWorker", seconds.ToString(CultureInfo.InvariantCulture), outPath,
-                parent.Id.ToString(CultureInfo.InvariantCulture), parent.StartTime.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture) })
-                psi.ArgumentList.Add(argument);
-            using var process = Process.Start(psi);
-            if (process is null) return DpcLatencyReport.Failed(Str.T("Str.DpcCannotStart"));
+            token.ThrowIfCancellationRequested();
+            using var process = AdminHelper.StartDpc(seconds, outPath);
+            stage = "measure";
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(token);
             wait.CancelAfter(TimeSpan.FromSeconds(seconds + 45));
             try { await process.WaitForExitAsync(wait.Token).ConfigureAwait(false); }
@@ -331,18 +327,17 @@ public static class DpcLatencyService
                     try { await process.WaitForExitAsync(stop.Token).ConfigureAwait(false); removeFiles = true; }
                     catch (OperationCanceledException) { /* Keep the stop signal available for the worker. */ }
                 }
-                return DpcLatencyReport.Failed(Str.T(token.IsCancellationRequested ? "Str.DpcCancelled" : "Str.DpcTimeout"));
+                return DpcLatencyReport.Failed(new OperationIssue(stage, token.IsCancellationRequested ? FailureKind.Cancelled : FailureKind.Timeout, WriteState.None));
             }
-            if (!File.Exists(outPath)) return DpcLatencyReport.Failed(Str.T("Str.DpcAdminProcessExited", process.ExitCode));
+            stage = "receipt";
+            if (!File.Exists(outPath) || process.ExitCode is not (0 or 1))
+                return DpcLatencyReport.Failed(new OperationIssue(stage, process.ExitCode == 0 ? FailureKind.Receipt :
+                    OperationIssue.ExitKind(process.ExitCode), WriteState.None, process.ExitCode));
+            if (new FileInfo(outPath).Length > 256 * 1024) throw new InvalidDataException();
             var json = await File.ReadAllTextAsync(outPath, token).ConfigureAwait(false);
-            return JsonSerializer.Deserialize<DpcLatencyReport>(json) ?? DpcLatencyReport.Failed(Str.T("Str.DpcReadFailed"));
+            return ReadWorkerReport(json, seconds, process.ExitCode);
         }
-        catch (OperationCanceledException) { return DpcLatencyReport.Failed(Str.T("Str.DpcCancelled")); }
-        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
-        {
-            return DpcLatencyReport.Failed(Str.T("Str.DpcElevationCancelled"));
-        }
-        catch (Exception ex) { return DpcLatencyReport.Failed(PrivacyScrub.Sanitize(ex.Message)); }
+        catch (Exception ex) { return DpcLatencyReport.Failed(OperationIssue.From(ex, stage)); }
         finally
         {
             if (removeFiles)
@@ -352,17 +347,47 @@ public static class DpcLatencyService
         }
     }
 
-    internal static int RunElevatedWorker(string duration, string reportPath, string parentPid, string parentStarted)
+    internal static DpcLatencyReport ReadWorkerReport(string json, int seconds, int exitCode)
+    {
+        try
+        {
+            var report = JsonSerializer.Deserialize<DpcLatencyReport>(json);
+            if (report is not null && report.Drivers is { Count: <= 12 } && report.Drivers.All(d =>
+                    d is not null && !string.IsNullOrWhiteSpace(d.Module) && d.Module.Length <= 260 &&
+                    d.DpcCount >= 0 && d.IsrCount >= 0 && d.DpcMaxMs >= 0 && d.IsrMaxMs >= 0) &&
+                !RecoveryValueGuard.ContainsCredential(json))
+            {
+                if (exitCode == 0 && report.Ok && report.DurationSeconds == seconds && report.ProcessorCount > 0 &&
+                    report.DpcCount >= 0 && report.IsrCount >= 0 && (long)report.DpcCount + report.IsrCount > 0 &&
+                    report.DpcMaxMs >= 0 && report.IsrMaxMs >= 0 && report.Severity is "high" or "watch" or "good")
+                    return report;
+                if (exitCode == 1 && !report.Ok && !string.IsNullOrWhiteSpace(report.Error))
+                    return FailedWorker(report);
+            }
+        }
+        catch (JsonException) { }
+        return DpcLatencyReport.Failed(new OperationIssue("receipt", FailureKind.Receipt, WriteState.None, exitCode));
+
+        static DpcLatencyReport FailedWorker(DpcLatencyReport report) => DpcLatencyReport.Failed(OperationDiagnostics.Scrub(report.Error))
+            with { Issue = new("measure", FailureKind.Exit, WriteState.None, 1) };
+    }
+
+    internal static bool ValidReportPath(string reportPath)
     {
         const string prefix = "dpc-latency-";
+        var name = Path.GetFileNameWithoutExtension(reportPath);
+        return Path.IsPathFullyQualified(reportPath) && name.StartsWith(prefix, StringComparison.Ordinal) &&
+            Guid.TryParseExact(name[prefix.Length..], "N", out _) && Path.GetExtension(reportPath) == ".json" &&
+            string.Equals(Path.GetDirectoryName(reportPath), UserDataPaths.Root, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static int RunElevatedWorker(string duration, string reportPath, string parentPid, string parentStarted)
+    {
         try
         {
             if (!AdminHelper.IsAdministrator() || !int.TryParse(duration, out var seconds)
                 || seconds is < MinSeconds or > MaxSeconds || !int.TryParse(parentPid, out var pid)
-                || !long.TryParse(parentStarted, out var ticks) || !Path.IsPathFullyQualified(reportPath)) return 2;
-            var name = Path.GetFileNameWithoutExtension(reportPath);
-            if (!name.StartsWith(prefix, StringComparison.Ordinal) || !Guid.TryParseExact(name[prefix.Length..], "N", out _)
-                || Path.GetExtension(reportPath) != ".json") return 2;
+                || !long.TryParse(parentStarted, out var ticks) || !ValidReportPath(reportPath)) return 2;
             using var parent = Process.GetProcessById(pid);
             if (parent.HasExited || parent.StartTime.ToUniversalTime().Ticks != ticks) return 2;
             using var cancelled = new CancellationTokenSource();

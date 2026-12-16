@@ -14,6 +14,35 @@ public sealed class ProcessorPowerTests : IDisposable
         CpuTopology.EfficiencyClassesOverride = () => [1, 1, 0, 0];
         OptimizationCatalog.Invalidate();
     }
+    [Fact]
+    public void Pending_processor_changes_are_grouped_read_and_selected_by_the_exact_plan()
+    {
+        const string id = "cpu-max-ac";
+        var other = Guid.NewGuid().ToString("D");
+        var active = Plan;
+        var values = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { [Plan] = 70, [other] = 80 };
+        NativePowerSettings.ReadOverride = (plan, _, _) => values[plan];
+        NativeSystem.RunOverride = (_, args) => args[0] == "-getactivescheme" ? new(0, active, "") : throw new InvalidOperationException();
+        var first = BackupService.Capture([id], null);
+        active = other;
+        var second = BackupService.Capture([id], null);
+        values[Plan] = 100;
+        values[other] = 93;
+        active = Plan;
+        var rows = ChangeAudit.CollectPending().Where(r => r.ItemId == id).ToArray();
+        Assert.Equal(2, rows.Length);
+        Assert.True(Assert.Single(rows, r => r.MatchesTuning(id, "game", Plan)).OptimizedNow);
+        var otherRow = Assert.Single(rows, r => r.MatchesTuning(id, "game", other));
+        Assert.False(otherRow.OptimizedNow);
+        Assert.Contains("93", otherRow.CurrentNow);
+        Assert.DoesNotContain(rows, r => r.MatchesTuning(id, "game", null));
+        var record = Assert.Single(BackupService.ReadRecords(first));
+        Assert.True(ChangeAudit.ForTuning(record, "game", active));
+        Assert.False(ChangeAudit.ForTuning(record, "game", other));
+        ChangeAudit.VerifyAuditTarget(otherRow, BackupService.ReadRecords(second));
+        Assert.Throws<BackupCompatibilityException>(() => ChangeAudit.VerifyAuditTarget(otherRow, [record]));
+    }
+
     public void Dispose()
     {
         NativeSystem.RunOverride = null; NativePowerSettings.ReadOverride = null; BackupService.BackupDirOverride = null;

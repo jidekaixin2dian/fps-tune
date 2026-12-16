@@ -60,7 +60,7 @@ public static class StateStore
 
     /// <summary>上次检测的完成时刻与耗时。独立文件存储——引擎输出（last-detect.json）是
     /// CLI `-Detect -Json` 的同一结构，有测试逐字节依赖，不能往里加键。
-    /// 目录指纹三项是可选的：旧文件没有它们时按「未知」处理，不视为过期。</summary>
+    /// 旧文件可能没有目录信息，缺失时保留原文件并等待新检测。</summary>
     public sealed record DetectMeta(
         DateTime At,
         long ElapsedMs,
@@ -68,19 +68,21 @@ public static class StateStore
         string? CatalogFingerprint = null,
         int? ItemCount = null);
 
+    internal static DetectMeta CurrentDetectMeta(DateTime at, long elapsedMs)
+        => new(at, elapsedMs, OptimizationCatalog.CatalogVersion,
+            CatalogLock.ComputeFingerprint(OptimizationCatalog.Items), OptimizationCatalog.Items.Count);
+
     public static void SaveDetectMeta(DateTime at, long elapsedMs)
+        => SaveDetectMeta(CurrentDetectMeta(at, elapsedMs));
+
+    internal static void SaveDetectMeta(DetectMeta meta)
     {
         try
         {
             Directory.CreateDirectory(BaseDir);
             AtomicFile.WriteAllText(
                 DetectMetaFile,
-                JsonSerializer.Serialize(new DetectMeta(
-                    at,
-                    elapsedMs,
-                    OptimizationCatalog.CatalogVersion,
-                    CatalogLock.ComputeFingerprint(OptimizationCatalog.Items),
-                    OptimizationCatalog.Items.Count)),
+                JsonSerializer.Serialize(meta),
                 new UTF8Encoding(false));
         }
         catch (Exception ex)
@@ -105,19 +107,36 @@ public static class StateStore
         }
     }
 
-    /// <summary>
-    /// 这份检测结果是不是按「上一版目录」算出来的：条目数或指纹对不上当前目录，就说明
-    /// 页面上的「已达标 N/M」已经过期（M 用的是当时那份目录），应当重新检测。
-    /// 旧元数据没有指纹（升级前写的）时无法判断，返回 false——宁可少提示，也不要每次都吵。
-    /// </summary>
     public static bool IsDetectSnapshotOutdated(DetectMeta? meta)
-    {
-        if (meta?.CatalogFingerprint is null)
-            return false;
-
-        return meta.ItemCount != OptimizationCatalog.Items.Count
+        => meta is null || meta.CatalogVersion != OptimizationCatalog.CatalogVersion
+            || meta.ItemCount != OptimizationCatalog.Items.Count
             || !string.Equals(meta.CatalogFingerprint,
                 CatalogLock.ComputeFingerprint(OptimizationCatalog.Items), StringComparison.Ordinal);
+
+    internal sealed record DetectSnapshot(JsonObject Root, List<OptimizationItem> Items, DetectMeta Meta);
+
+    // 快照和元数据只能成对读取。建档后不混用全局文件，未建档时也必须核对完整路径。
+    internal static DetectSnapshot? LoadCurrentDetection(string? path)
+    {
+        var id = FindGameByPath(path)?.Id;
+        var meta = id is null ? LoadDetectMeta() : LoadDetectMetaForGame(id);
+        if (meta is null || IsDetectSnapshotOutdated(meta)) return null;
+        var root = id is null ? LoadDetect() as JsonObject : LoadDetectForGame(id);
+        try
+        {
+            if (root is null || !root.ContainsKey("gamePath") ||
+                !string.Equals(root["gamePath"]?.GetValue<string>(), path, StringComparison.OrdinalIgnoreCase) ||
+                root["items"] is not JsonArray rows || rows.Count != meta.ItemCount) return null;
+            var items = DetectionData.ParseItems(root);
+            if (!items.Select(item => item.Id).ToHashSet(StringComparer.Ordinal)
+                .SetEquals(OptimizationCatalog.Items.Select(item => item.Id))) return null;
+            return new(root, items, meta);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException)
+        {
+            FailureLog.Record("state.detect-parse", ex);
+            return null;
+        }
     }
 
     // ---------- 0.2.0 M2：多游戏档案与逐游戏检测快照 ----------
@@ -261,19 +280,19 @@ public static class StateStore
         }
     }
 
-    /// <summary>当前游戏的检测元数据；该游戏无快照时回退全局 meta（P3-4 文件）。</summary>
+    /// <summary>只读当前游戏的元数据，避免将另一份检测时间或目录指纹套到本游戏。</summary>
     public static DetectMeta? LoadDetectMetaForGame(string gameId)
     {
         try
         {
             var file = GameDetectMetaFile(gameId);
             if (!File.Exists(file))
-                return LoadDetectMeta();
+                return null;
             return JsonSerializer.Deserialize<DetectMeta>(File.ReadAllText(file, Encoding.UTF8));
         }
         catch
         {
-            return LoadDetectMeta();
+            return null;
         }
     }
 

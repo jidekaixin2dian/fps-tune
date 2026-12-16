@@ -7,12 +7,20 @@ namespace FpsTune.Wpf.Views;
 
 public partial class DpcLatencyPanel : UserControl
 {
-    private bool _busy;
+    private CancellationTokenSource? _sampling;
+    internal bool IsBusy => _sampling is not null;
+    internal Func<bool>? CanStart { get; set; }
+    internal Func<int, CancellationToken, Task<DpcLatencyReport>> MeasureLatency { get; set; } =
+        (seconds, token) => AdminHelper.IsAdministrator()
+            ? DpcLatencyService.MeasureAsync(seconds, token)
+            : DpcLatencyService.MeasureElevatedAsync(seconds, token);
+    internal event Action? BusyChanged;
 
     public DpcLatencyPanel()
     {
         InitializeComponent();
         Loaded += (_, _) => UpdateAdminState();
+        Unloaded += (_, _) => _sampling?.Cancel();
     }
 
     private void UpdateAdminState()
@@ -24,29 +32,46 @@ public partial class DpcLatencyPanel : UserControl
 
     private async void Run_Click(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
+        if (IsBusy || CanStart?.Invoke() == false) return;
         if (!int.TryParse((DpcDurationCombo.SelectedItem as ComboBoxItem)?.Tag?.ToString(), out var seconds))
             seconds = DpcLatencyService.DefaultSeconds;
-        _busy = true;
-        DpcRunButton.IsEnabled = false;
+        using var sampling = new CancellationTokenSource();
+        _sampling = sampling;
+        BusyChanged?.Invoke();
+        DpcRunButton.Visibility = Visibility.Collapsed;
+        DpcDurationCombo.IsEnabled = false;
+        DpcStopButton.IsEnabled = true;
+        DpcStopButton.Visibility = Visibility.Visible;
         DpcProgress.Visibility = Visibility.Visible;
         DpcResultPanel.Visibility = Visibility.Collapsed;
         DpcStatusText.Text = Str.T(AdminHelper.IsAdministrator() ? "Str.DpcSampling" : "Str.DpcRequestingAdmin", seconds);
         try
         {
-            var report = AdminHelper.IsAdministrator()
-                ? await DpcLatencyService.MeasureAsync(seconds)
-                : await DpcLatencyService.MeasureElevatedAsync(seconds);
+            var report = await MeasureLatency(seconds, sampling.Token);
+            sampling.Token.ThrowIfCancellationRequested();
             DisplayReport(report);
+        }
+        catch (OperationCanceledException) when (sampling.IsCancellationRequested)
+        {
+            DpcStatusText.Text = Str.T("Str.TuningAdviceCaptureStopped");
         }
         catch (Exception ex) { DpcStatusText.Text = PrivacyScrub.Sanitize(ex.Message); }
         finally
         {
-            _busy = false;
-            DpcRunButton.IsEnabled = true;
+            _sampling = null;
+            BusyChanged?.Invoke();
+            DpcRunButton.Visibility = Visibility.Visible;
+            DpcDurationCombo.IsEnabled = true;
+            DpcStopButton.Visibility = Visibility.Collapsed;
             DpcProgress.Visibility = Visibility.Collapsed;
             UpdateAdminState();
         }
+    }
+
+    private void Stop_Click(object sender, RoutedEventArgs e)
+    {
+        DpcStopButton.IsEnabled = false;
+        _sampling?.Cancel();
     }
 
     internal void DisplayReport(DpcLatencyReport report)

@@ -101,7 +101,11 @@ public partial class FilterView : UserControl
         };
         LoadFullscreenSettings();
         Loaded += (_, _) => { Microsoft.Win32.SystemEvents.DisplaySettingsChanged += DisplaysChanged; LoadFullscreenSettings(); Refresh(); };
-        Unloaded += (_, _) => Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplaysChanged;
+        Unloaded += (_, _) =>
+        {
+            _tuningPreview = null;
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= DisplaysChanged;
+        };
     }
 
     /// <summary>滤镜列表选中后，把这条滤镜填进色彩面板：生成式给枚举，.icc 先物化成临时文件。</summary>
@@ -148,6 +152,17 @@ public partial class FilterView : UserControl
 
     private void OpenDeltaFix_Click(object sender, RoutedEventArgs e) => OpenDeltaFix();
     internal void OpenDeltaFix() => (Window.GetWindow(this) as MainWindow)?.NavigateTo("deltafix");
+
+    private (string? Game, IccFilterPreset Preset, bool Restore)? _tuningPreview;
+
+    internal void OpenTuningFilter(bool valorant, bool restore)
+    {
+        if (_busy) return;
+        RevealColor();
+        ColorPanel.ShowPreviewForProcess(AppState.GamePath);
+        _tuningPreview = (AppState.GamePath, valorant ? IccFilterPreset.GameValorant : IccFilterPreset.ShadowBoost, restore);
+        Refresh();
+    }
 
     /// <summary>命令面板跳「画面与色彩」时回到当前屏幕方案顶部。</summary>
     internal void RevealColor()
@@ -237,6 +252,11 @@ public partial class FilterView : UserControl
         ApplyIccState(snap);
         UpdateFullscreenStatus();
         await ColorPanel.RefreshFor(identity);
+        if (gen != _refreshGen || _busy || _tuningPreview is not { } preview) return;
+        _tuningPreview = null;
+        if (IsVisible && ModeScreen.IsChecked == true &&
+            string.Equals(preview.Game, AppState.GamePath, StringComparison.OrdinalIgnoreCase))
+            ColorPanel.RevealTuning(preview.Preset, preview.Restore);
     }
 
     // ---------- 全屏自动切换（与独立程序滤镜互斥，全屏方案优先） ----------

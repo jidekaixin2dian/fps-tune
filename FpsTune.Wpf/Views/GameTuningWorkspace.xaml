@@ -1,0 +1,39 @@
+<UserControl x:Class="FpsTune.Wpf.Views.GameTuningWorkspace"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="clr-namespace:FpsTune.Wpf.Views.Controls">
+    <Grid Margin="28,16,28,14">
+        <ContentControl x:Name="PanelHost" Focusable="False"/>
+        <ScrollViewer x:Name="Picker" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+            <StackPanel MaxWidth="900" Margin="0,20,0,20">
+                <DockPanel Margin="0,0,0,16">
+                    <Button DockPanel.Dock="Right" x:Name="LibraryButton" Style="{StaticResource SecondaryButtonStyle}"
+                        Content="{DynamicResource Str.TuneLibrary}" Click="Library_Click"/>
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource PageTitleStyle}" Text="{DynamicResource Str.TunePick}"/>
+                        <TextBlock x:Name="PickerHint" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,20,0"/>
+                    </StackPanel>
+                </DockPanel>
+                <ItemsControl x:Name="GameChoices" AutomationProperties.Name="{DynamicResource Str.TunePick}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button Tag="{Binding ExePath}" Click="Pick_Click" Style="{StaticResource SecondaryButtonStyle}"
+                                AutomationProperties.Name="{Binding DisplayLabel}" ToolTip="{Binding ExePath}"
+                                HorizontalContentAlignment="Stretch" Margin="0,0,0,10" Padding="18,12" Height="Auto" MinHeight="70">
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding DisplayLabel}" Foreground="{DynamicResource ConsoleTextBrush}" FontSize="16" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                        <controls:FileNameLabel Text="{Binding ExePath}" Foreground="{DynamicResource TextMutedBrush}" FontSize="13" Margin="0,4,0,0"/>
+                                    </StackPanel>
+                                    <TextBlock Text="{DynamicResource Str.TunePage}" Foreground="{DynamicResource ConsoleAccentBrush}" Grid.Column="1" VerticalAlignment="Center" Margin="20,0,0,0"/>
+                                </Grid>
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock x:Name="PickFeedback" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
+</UserControl>

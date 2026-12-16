@@ -87,7 +87,8 @@ public sealed class GameContextStoreTests : IDisposable
         // 否则「优化」页会一直空着，用户必须回检测页手动点「加载到优化页」。
         var profile = StateStore.AddGame(@"C:\Games\Saved.exe");
         StateStore.SaveGamePath(profile.ExePath);
-        StateStore.SaveDetectForGame(profile.Id, Snapshot("game-mode"));
+        StateStore.SaveDetectForGame(profile.Id, CurrentSnapshot(profile.ExePath));
+        StateStore.SaveDetectMetaForGame(profile.Id, StateStore.CurrentDetectMeta(DateTime.Now, 100));
         var previousPath = AppState.GamePath;
         var previousDetection = AppState.DetectJson;
         var previousItems = AppState.Items;
@@ -123,14 +124,14 @@ public sealed class GameContextStoreTests : IDisposable
         try
         {
             AppState.GamePath = null;
-            var sentinel = new JsonObject { ["sentinel"] = true };
-            AppState.DetectJson = sentinel;
-            AppState.Items = [];
+            AppState.DetectJson = CurrentSnapshot(@"C:\Games\Another.exe");
+            AppState.Items = DetectionData.ParseItems(AppState.DetectJson.AsObject());
+            Assert.NotEmpty(AppState.Items);
 
             GameContextService.RestoreSavedSelection();
 
             Assert.Equal(profile.ExePath, AppState.GamePath);
-            Assert.Same(sentinel, AppState.DetectJson);
+            Assert.Null(AppState.DetectJson);
             Assert.Empty(AppState.Items);
         }
         finally
@@ -138,6 +139,82 @@ public sealed class GameContextStoreTests : IDisposable
             AppState.GamePath = previousPath;
             AppState.DetectJson = previousDetection;
             AppState.Items = previousItems;
+        }
+    }
+
+    internal static JsonObject CurrentSnapshot(string path)
+    {
+        var root = Snapshot(OptimizationCatalog.Items.Select(def => def.Id).ToArray());
+        root["gamePath"] = path;
+        return root;
+    }
+
+    [Fact]
+    public void Global_and_game_snapshots_require_matching_paths_and_current_rows_and_keep_old_files()
+    {
+        const string a = @"C:\A\game.exe";
+        const string b = @"C:\B\game.exe";
+        var meta = StateStore.CurrentDetectMeta(DateTime.Now, 14);
+        StateStore.SaveDetect(CurrentSnapshot(a));
+        StateStore.SaveDetectMeta(meta);
+        Assert.NotNull(StateStore.LoadCurrentDetection(a.ToLowerInvariant()));
+        Assert.Null(StateStore.LoadCurrentDetection(null));
+        Assert.Null(StateStore.LoadCurrentDetection(b));
+        var game = StateStore.AddGame(b);
+        StateStore.SaveDetectForGame(game.Id, CurrentSnapshot(b));
+        Assert.Null(StateStore.LoadCurrentDetection(b));
+        StateStore.SaveDetectMetaForGame(game.Id, new StateStore.DetectMeta(DateTime.Now, 1));
+        Assert.Null(StateStore.LoadCurrentDetection(b));
+        StateStore.SaveDetectMetaForGame(game.Id, meta);
+        Assert.NotNull(StateStore.LoadCurrentDetection(b));
+
+        var old = CurrentSnapshot(b);
+        var rows = old["items"]!.AsArray();
+        rows[0]!["id"] = rows[1]!["id"]!.GetValue<string>();
+        StateStore.SaveDetectForGame(game.Id, old);
+        Assert.Null(StateStore.LoadCurrentDetection(b));
+        rows.RemoveAt(0);
+        rows.RemoveAt(0);
+        StateStore.SaveDetectForGame(game.Id, old);
+        Assert.Null(StateStore.LoadCurrentDetection(b));
+        Assert.Equal(rows.Count, StateStore.LoadDetectForGame(game.Id)!["items"]!.AsArray().Count);
+
+        StateStore.SaveDetectForGame(game.Id, CurrentSnapshot(a));
+        Assert.Null(StateStore.LoadCurrentDetection(b));
+        Assert.Equal(a, StateStore.LoadDetectForGame(game.Id)!["gamePath"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Switching_and_startup_discard_stale_items_and_preserve_the_selected_game()
+    {
+        var a = StateStore.AddGame(@"C:\A\game.exe");
+        var b = StateStore.AddGame(@"C:\B\game.exe");
+        var previous = (AppState.GamePath, AppState.DetectJson, AppState.Items, GameContextService.IsBusyProvider);
+        try
+        {
+            GameContextService.IsBusyProvider = () => false;
+            var meta = StateStore.CurrentDetectMeta(DateTime.Now, 45);
+            StateStore.SaveGamePath(a.ExePath);
+            StateStore.SaveDetectForGame(a.Id, CurrentSnapshot(a.ExePath));
+            StateStore.SaveDetectMetaForGame(a.Id, meta);
+            StateStore.SaveDetectForGame(b.Id, CurrentSnapshot(b.ExePath));
+            StateStore.SaveDetectMetaForGame(b.Id, meta with { CatalogFingerprint = "old" });
+            GameContextService.RestoreSavedSelection();
+            Assert.Equal(OptimizationCatalog.Items.Count, AppState.Items.Count);
+            Assert.True(GameContextService.SwitchTo(b.ExePath, detectIfMissing: true));
+            Assert.Equal(b.ExePath, AppState.GamePath);
+            Assert.Null(AppState.DetectJson);
+            Assert.Empty(AppState.Items);
+            Assert.True(GameContextService.NeedsDetection);
+            GameContextService.RestoreSavedSelection();
+            Assert.Equal(b.ExePath, AppState.GamePath);
+            Assert.Null(AppState.DetectJson);
+            Assert.Empty(AppState.Items);
+        }
+        finally
+        {
+            GameContextService.ClearNeedsDetection();
+            (AppState.GamePath, AppState.DetectJson, AppState.Items, GameContextService.IsBusyProvider) = previous;
         }
     }
 
@@ -218,14 +295,13 @@ public sealed class GameContextStoreTests : IDisposable
     }
 
     [Fact]
-    public void DetectMetaForGame_falls_back_to_global_meta()
+    public void DetectMetaForGame_never_borrows_global_meta()
     {
         var g = StateStore.AddGame(@"C:\Games\A.exe");
         var at = new DateTime(2026, 9, 30, 12, 0, 0);
         StateStore.SaveDetectMeta(at, 4321); // 全局 meta（P3-4 文件）
 
-        // 该游戏无 meta → 回退全局
-        Assert.Equal(4321, StateStore.LoadDetectMetaForGame(g.Id)!.ElapsedMs);
+        Assert.Null(StateStore.LoadDetectMetaForGame(g.Id));
 
         StateStore.SaveDetectMetaForGame(g.Id, new StateStore.DetectMeta(at.AddMinutes(1), 111));
         Assert.Equal(111, StateStore.LoadDetectMetaForGame(g.Id)!.ElapsedMs);

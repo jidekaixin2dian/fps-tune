@@ -89,18 +89,20 @@
     <Grid Margin="28,16,28,20">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <Border Style="{StaticResource PageHeaderBarStyle}">
-            <StackPanel><TextBlock Text="{DynamicResource Str.NavSettings}" Style="{StaticResource PageTitleStyle}"/>
-                <TextBlock Text="{DynamicResource Str.SettingsIntro}" Style="{StaticResource MutedTextStyle}" Margin="0,5,0,0"/></StackPanel>
+            <ContentControl Style="{StaticResource WorkspaceHeading}" Tag="{StaticResource ConsoleSettingsIcon}">
+                <StackPanel><TextBlock Text="{DynamicResource Str.NavSettings}" Style="{StaticResource PageTitleStyle}"/>
+                    <TextBlock Text="{DynamicResource Str.SettingsIntro}" Style="{StaticResource MutedTextStyle}" Margin="0,3,0,0"/></StackPanel>
+            </ContentControl>
         </Border>
-        <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="224"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Border BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,1,0" Padding="0,2,16,0" Margin="0,0,22,0">
+        <Grid Grid.Row="1"><Grid.ColumnDefinitions><ColumnDefinition Width="210"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <Border BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,1,0" Padding="0,0,14,0" Margin="0,0,18,0">
                 <StackPanel x:Name="SettingsSectionButtons">
-                    <RadioButton x:Name="SettingsNav0" Content="{DynamicResource Str.SettingsAppearance}" GroupName="settingsSection" Tag="appearance" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}" IsChecked="True"/>
-                    <RadioButton x:Name="SettingsNav4" Content="{DynamicResource Str.Wallpaper}" GroupName="settingsSection" Tag="wallpaper" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
-                    <RadioButton x:Name="SettingsNav1" Content="{DynamicResource Str.SettingsStartup}" GroupName="settingsSection" Tag="startup" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
-                    <RadioButton x:Name="SettingsNav2" Content="{DynamicResource Str.SettingsGame}" GroupName="settingsSection" Tag="game" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
-                    <RadioButton x:Name="SettingsNav3" Content="{DynamicResource Str.SettingsData}" GroupName="settingsSection" Tag="data" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
-                    <RadioButton x:Name="SettingsNav5" Content="{DynamicResource Str.SectionAbout}" GroupName="settingsSection" Tag="about" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
+                    <RadioButton x:Name="SettingsNav0" Content="{DynamicResource Str.SettingsAppearance}" GroupName="settingsSection" Tag="appearance" CommandParameter="{StaticResource ConsoleContrastIcon}" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}" IsChecked="True"/>
+                    <RadioButton x:Name="SettingsNav4" Content="{DynamicResource Str.Wallpaper}" GroupName="settingsSection" Tag="wallpaper" CommandParameter="{StaticResource ConsoleMonitorIcon}" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
+                    <RadioButton x:Name="SettingsNav1" Content="{DynamicResource Str.SettingsStartup}" GroupName="settingsSection" Tag="startup" CommandParameter="{StaticResource ConsoleBoltIcon}" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
+                    <RadioButton x:Name="SettingsNav2" Content="{DynamicResource Str.SettingsGame}" GroupName="settingsSection" Tag="game" CommandParameter="{StaticResource ConsoleGamesIcon}" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
+                    <RadioButton x:Name="SettingsNav3" Content="{DynamicResource Str.SettingsData}" GroupName="settingsSection" Tag="data" CommandParameter="{StaticResource ConsoleSaveIcon}" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
+                    <RadioButton x:Name="SettingsNav5" Content="{DynamicResource Str.SectionAbout}" GroupName="settingsSection" Tag="about" CommandParameter="{StaticResource ConsoleHelpIcon}" Checked="Section_Checked" Style="{StaticResource SectionNavigationStyle}"/>
                 </StackPanel>
             </Border>
             <Grid x:Name="SettingsSections" Grid.Column="1" MaxWidth="1160" HorizontalAlignment="Stretch"><ScrollViewer x:Name="Section0" Tag="appearance" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Visible"><StackPanel Margin="0,0,14,0">
@@ -108,10 +110,10 @@
                     <TextBlock Text="{DynamicResource Str.ThemeLabel}" Style="{StaticResource CardTitleStyle}" Margin="0,0,0,12"/>
 
                     <!-- 迷你精密蓝图窗口预览主题卡（深色 / 浅色 / 跟随系统） -->
-                    <UniformGrid Columns="3" Margin="0,0,0,18">
+                    <UniformGrid Columns="3" Margin="0,0,0,4">
                         <RadioButton x:Name="ThemeDarkRadio" GroupName="defaultTheme" Style="{StaticResource SettingsChoice}" Padding="14" AutomationProperties.Name="{DynamicResource Str.ThemeDark}">
                             <StackPanel>
-                                <Border Height="74" Background="#0E131D" BorderBrush="#283652" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,12">
+                                <Border Height="104" Background="#0E131D" BorderBrush="#283652" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,12">
                                     <Grid>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                                         <DockPanel Margin="0,0,0,8">
@@ -144,7 +146,7 @@
                         </RadioButton>
                         <RadioButton x:Name="ThemeLightRadio" GroupName="defaultTheme" Style="{StaticResource SettingsChoice}" Padding="14" AutomationProperties.Name="{DynamicResource Str.ThemeLight}">
                             <StackPanel>
-                                <Border Height="74" Background="#F7F9FC" BorderBrush="#CFD9EA" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,12">
+                                <Border Height="104" Background="#F7F9FC" BorderBrush="#CFD9EA" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,0,0,12">
                                     <Grid>
                                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
                                         <DockPanel Margin="0,0,0,8">

@@ -45,7 +45,9 @@ public static class CliHost
         if (args.Length > 0 && ParseVerb(args[0]) is "Detect" or "Apply")
             SettingsService.Load(readOnly: true);
         var output = CreateStdoutWriter();
-        return Run(args, output);
+        Str.HeadlessChinese = true;
+        try { return Run(args, output); }
+        finally { Str.HeadlessChinese = false; }
     }
 
     // 供无副作用的命令行回归测试复用，避免测试启动 GUI 子系统进程或依赖控制台句柄。
@@ -227,7 +229,10 @@ public static class CliHost
                 results = results.Select(r => new
                 {
                     id = r.Id, name = r.Name, ok = r.Ok, changed = r.Changed,
-                    skipped = r.Skipped, message = r.Message, stateUncertain = r.StateUncertain
+                    skipped = r.Skipped, message = r.Message, stateUncertain = r.StateUncertain,
+                    stage = r.Issue?.Stage ?? (r.Skipped ? "precheck" : "apply"), cause = r.Issue?.Cause.ToString(),
+                    write = r.Write.ToString(), requiresRestart = r.NeedsRestart, recovery = r.Issue?.Advice,
+                    nativeStatus = r.Issue?.NativeStatus
                 }),
                 summary,
                 backupFile = receipt.BackupFile,
@@ -241,6 +246,7 @@ public static class CliHost
             {
                 var mark = r.Ok ? (r.Skipped ? "[跳过]" : "[成功]") : "[失败]";
                 output.WriteLine($"{mark} {r.Id} — {r.Message}");
+                if (r.Issue is { } issue && issue.Advice != r.Message) output.WriteLine("  " + issue.Advice);
             }
             output.WriteLine();
             output.WriteLine("汇总: " + summary);
@@ -498,7 +504,7 @@ public static class CliHost
 
             说明:
               -Json 输出机器可读 JSON（重定向/管道场景），默认输出人类可读摘要。
-             预设: {presets}、full（全部 {OptimizationCatalog.ItemOrder.Count} 项）。
+             {string.Format(OptimizationCatalog.CatalogText("Str.ExplicitOnlyUsage"), presets, OptimizationCatalog.ResolvePreset("full").Count)}
               -BackupFile 只还原指定的那一份备份；
               指定文件不合法或已被还原时会明确报错，绝不回退到其他备份。
               需要管理员的项在非管理员会话下会失败并明确报错；全部改动自动备份。

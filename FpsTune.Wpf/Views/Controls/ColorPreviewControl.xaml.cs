@@ -69,7 +69,7 @@ public partial class ColorPreviewControl : UserControl
     private void ReleaseImages()
     {
         ++_generation; ++_loadGeneration; _loadingKey = null;
-        _source = null; _renderSource = null; ClearIccCache();
+        _source = null; _renderSource = null; _renderedSource = null; ClearIccCache();
         BeforeImage.Source = AfterImage.Source = null;
         EmptyHint.Visibility = Visibility.Visible;
     }
@@ -129,13 +129,23 @@ public partial class ColorPreviewControl : UserControl
         finally { if (generation == _loadGeneration) _loadingKey = null; }
     }
 
-    /// <summary>按当前游戏自动切到对应实机图；未知游戏保留用户当前选择。</summary>
+    internal void RevealComparison(ScrollViewer viewport)
+    {
+        var center = ComparisonViewbox.TranslatePoint(new Point(0, ComparisonViewbox.ActualHeight / 2), viewport);
+        viewport.ScrollToVerticalOffset(viewport.VerticalOffset + center.Y - viewport.ViewportHeight / 2);
+    }
+
+    /// <summary>按当前游戏自动切到对应实机图，未知游戏保留用户当前选择。</summary>
     internal void SetGameSuggestion(string? game)
     {
         var name = Path.GetFileNameWithoutExtension(game ?? "").ToLowerInvariant();
         var index = name.Contains("delta", StringComparison.Ordinal) ? 0
             : name.Contains("valorant", StringComparison.Ordinal) ? 1 : -1;
-        if (index >= 0 && ScreenshotCombo.SelectedIndex != index) ScreenshotCombo.SelectedIndex = index;
+        if (index < 0 || ScreenshotCombo.SelectedIndex == index) return;
+        // 换游戏时先撤下旧画面并取消在途加载，避免新预设叠在上一个游戏的截图上。
+        ReleaseImages();
+        ImageNameText.Text = string.Empty;
+        ScreenshotCombo.SelectedIndex = index;
     }
 
     private static string? FindRecentScreenshot()

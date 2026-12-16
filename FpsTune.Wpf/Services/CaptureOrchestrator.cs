@@ -21,7 +21,10 @@ public sealed record CaptureRequest(
     bool IncludeResourceTimeline = false,
     bool TrackFrameTypes = false,
     bool RequireForeground = false,
-    ComparisonCaptureConditions? Conditions = null);
+    ComparisonCaptureConditions? Conditions = null)
+{
+    internal bool KeepDisplayOnly { get; init; }
+}
 
 /// <summary>采样期显卡读数汇总（2 s 一次 nvidia-smi 的均值 + 降频原因并集）。</summary>
 public sealed record CaptureGpuSummary(
@@ -95,6 +98,8 @@ public sealed record CaptureRun(
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ComparisonCaptureConditions? Conditions { get; init; }
+
+    internal bool IsDisplayOnly => ReasonCode == CaptureGuidance.DisplayOnly && Error is not null && Frames == 0;
 
     internal static CaptureRun Fail(CaptureRequest request, string directory, string id, string error, string reasonCode)
         => new(id, DateTimeOffset.Now, request.DurationSec, request.Label, 0, 0, 0, 0, 0,
@@ -261,6 +266,22 @@ public static class CaptureOrchestrator
                     || request.RequireForeground || request.IncludeResourceTimeline || request.TrackFrameTypes;
                 var (frame, parseError, frameCount, series) = await Task.Run(
                     () => ReadCapture(csvPath, target.Id, strict, ct), ct).ConfigureAwait(false);
+                // 专项采样保留可验证的显示帧。仍标记渲染帧不足，不能作为成功样本参与对照。
+                if (request.KeepDisplayOnly && request.TrackFrameTypes && request.GamePath is { Length: > 0 } game &&
+                    seconds == 60 && foregroundInterrupted == false && outcome.LostEvents == 0 &&
+                    frameCount < 100 && series?.VerifiedDisplayOnlyFps(targetPid, sampleElapsed) is > 0)
+                {
+                    const string reason = CaptureGuidance.DisplayOnly;
+                    trace.Item("parse", "failed", reason);
+                    var partial = CaptureRun.Fail(request, directory, id, CaptureGuidance.Describe(reason), reason) with
+                    {
+                        StartedAt = sampleStarted, SampleStartedAt = sampleStarted, SampleElapsedMs = sampleElapsed,
+                        GameKey = SessionConditionRules.CaptureGame(game, null).GameKey,
+                        TargetProcessId = targetPid, Conditions = request.Conditions, ForegroundInterrupted = false
+                    };
+                    AtomicFile.WriteAllTextDurable(jsonPath, JsonSerializer.Serialize(partial, JsonOpts), new UTF8Encoding(false));
+                    return partial;
+                }
                 if (frame is null)
                 {
                     var (error, reason) = parseError switch

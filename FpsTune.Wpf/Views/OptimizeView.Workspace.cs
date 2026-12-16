@@ -44,7 +44,7 @@ public partial class OptimizeView
                 Str.T("Str.ReviewElevationItems", adminItems.Length,
                     string.Join(Str.T("Str.ListSeparator"), adminItems)),
                 confirmText: Str.T("Str.RestartAsAdminShort"), danger: false);
-            if (elevate) AdminHelper.RestartAsAdministrator();
+            if (elevate) AdminHelper.RestartAsAdministrator(plan.Ids, plan.GamePath);
             return;
         }
 
@@ -185,7 +185,7 @@ public partial class OptimizeView
                     Str.T("Str.ReviewElevationItems", adminItems.Length,
                         string.Join(Str.T("Str.ListSeparator"), adminItems)),
                     confirmText: Str.T("Str.RestartAsAdminShort"), danger: false);
-                if (elevate) AdminHelper.RestartAsAdministrator();
+                if (elevate) AdminHelper.RestartAsAdministrator(plan.Ids, plan.GamePath);
                 return;
             }
             var review = new OptimizationReviewWindow(plan) { Owner = Window.GetWindow(this) ?? Application.Current?.MainWindow };

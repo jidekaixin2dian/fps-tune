@@ -1,5 +1,6 @@
 using FpsTune.Wpf.Services;
 using Microsoft.Win32;
+using FpsTune.Wpf.Core;
 using Xunit;
 
 namespace FpsTune.Wpf.Tests;
@@ -13,6 +14,12 @@ public sealed class ProductNotificationTests
         var key = @"Software\FpsTune\TestPreferences\" + Guid.NewGuid().ToString("N");
         var root = Path.Combine(Path.GetTempPath(), "fpstune-community-" + Guid.NewGuid().ToString("N"));
         var oldRoot = UserDataPaths.RootOverride;
+        var oldRead = RegistryHelper.SnapshotOverride;
+        var oldWrite = RegistryHelper.SetOverride;
+        var store = new Dictionary<(RegistryHive, string, string), RegistryHelper.Snapshot>();
+        RegistryHelper.SnapshotOverride = (hive, path, name) => store.GetValueOrDefault((hive, path, name))
+            ?? new(false, null, RegistryValueKind.None);
+        RegistryHelper.SetOverride = (hive, path, name, value, kind) => store[(hive, path, name)] = new(true, value, kind);
         try
         {
             Directory.CreateDirectory(root); UserDataPaths.RootOverride = root;
@@ -26,14 +33,16 @@ public sealed class ProductNotificationTests
             var afterReinstall = new CommunityPreferences(key);
             Assert.True(afterReinstall.IsSuppressed);
             Assert.True(new CommunityPreferences(key).IsSuppressed);
-            using var registry = Registry.CurrentUser.OpenSubKey(key);
-            Assert.Equal(RegistryValueKind.DWord, registry!.GetValueKind("CommunityReminderDismissed"));
-            Assert.Equal(1, registry.GetValue("CommunityReminderDismissed"));
+            var entry = Assert.Single(store);
+            Assert.Equal((RegistryHive.CurrentUser, key, "CommunityReminderDismissed"), entry.Key);
+            Assert.Equal(RegistryValueKind.DWord, entry.Value.Kind);
+            Assert.Equal(1, entry.Value.Value);
         }
         finally
         {
             UserDataPaths.RootOverride = oldRoot;
-            Registry.CurrentUser.DeleteSubKeyTree(key, throwOnMissingSubKey: false);
+            RegistryHelper.SnapshotOverride = oldRead;
+            RegistryHelper.SetOverride = oldWrite;
             File.Delete(Path.Combine(root, "settings.json"));
             if (Directory.Exists(root)) Directory.Delete(root);
         }

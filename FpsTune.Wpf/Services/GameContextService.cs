@@ -48,22 +48,15 @@ public static class GameContextService
     /// 不载入的话，重启后「优化」页会一直空着（要用户自己回检测页点「加载到优化页」）。</summary>
     internal static void RestoreSavedSelection()
     {
-        var profile = StateStore.FindGameByPath(StateStore.LoadGamePath());
+        LoadSelection(StateStore.FindGameByPath(StateStore.LoadGamePath()));
+    }
+
+    private static void LoadSelection(StateStore.GameProfile? profile)
+    {
         AppState.GamePath = profile?.ExePath;
-        if (profile is not null && StateStore.LoadDetectForGame(profile.Id) is { } root)
-        {
-            try
-            {
-                AppState.DetectJson = root;
-                AppState.Items = DetectionData.ParseItems(root);
-            }
-            catch
-            {
-                // 旧快照格式不认识就当没有：不能让启动因为一份过期的检测结果失败。
-                AppState.DetectJson = null;
-                AppState.Items = [];
-            }
-        }
+        var snapshot = profile is null ? null : StateStore.LoadCurrentDetection(profile.ExePath);
+        AppState.DetectJson = snapshot?.Root;
+        AppState.Items = snapshot?.Items ?? [];
     }
 
     /// <summary>切换到目标游戏（空路径清除当前选择）。返回 false = 找不到档案 / 检测进行中被拒；
@@ -84,11 +77,8 @@ public static class GameContextService
         }
 
         StateStore.SaveGamePath(profile?.ExePath);
-        AppState.GamePath = profile?.ExePath;
-        var root = profile is null ? null : StateStore.LoadDetectForGame(profile.Id);
-        AppState.DetectJson = root;
-        AppState.Items = root is null ? new List<OptimizationItem>() : DetectionData.ParseItems(root);
-        NeedsDetection = root is null && detectIfMissing;
+        LoadSelection(profile);
+        NeedsDetection = AppState.DetectJson is null && detectIfMissing;
         GameSwitched?.Invoke();
         return true;
     }

@@ -66,16 +66,26 @@ public partial class MainWindow
         var command = WorkspaceCommands.Build().FirstOrDefault(c => c.Id == chosen.Id);
         if (command is null) return;
         CloseCommandPalette(false);
+        if (command.Route == "tuning")
+        {
+            OpenTuningSection(command.Target);
+            return;
+        }
         NavigateTo(command.Route);
+        if (_currentRoute != command.Route) return;
         var page = GetPage(command.Route);
         if (command.Target is null) return;
         Dispatcher.BeginInvoke(() =>
         {
+            if (!ReferenceEquals(PageHost.Content, page)) return;
             if (page is OptimizeView optimize) optimize.RevealItem(command.Target);
             else if (page is SettingsView settings) settings.SelectSection(command.Target);
             else if (page is DisplayQualityView) SelectTaggedTab(page, command.Target);
-            else if (page is MaintenanceView maintenance && command.Target is "network" or "ports") maintenance.OpenNetworkTool(command.Target);
-            else if (page is FilterView filter && command.Target == "delta-fix") filter.OpenDeltaFix();
+            else if (page is MaintenanceView maintenance)
+            {
+                if (command.Target is "network" or "ports") maintenance.OpenNetworkTool(command.Target);
+                else if (command.Target is "health" or "memory") maintenance.OpenMemoryTool(command.Target);
+            }
             else if (page is FilterView colorTarget && command.Target == "color") colorTarget.RevealColor();
         });
     }

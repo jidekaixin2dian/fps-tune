@@ -17,7 +17,7 @@ public partial class GameLibraryView : UserControl
     private RemovedGame? _removed;
     private bool _removedWasCurrent;
     private int _generation;
-    private bool _loading;
+    private bool _loading, _filtering, _readFailed;
     public GameLibraryView()
     {
         InitializeComponent();
@@ -31,6 +31,7 @@ public partial class GameLibraryView : UserControl
         var selected = selectedId ?? (GameList.SelectedItem as GameRow)?.Profile.Id;
         var currentPath = AppState.GamePath;
         DiscoverButton.IsEnabled = AddGameButton.IsEnabled = RefreshButton.IsEnabled = false;
+        EmptyStatePanel.IsEnabled = false;
         DetailPanel.IsEnabled = false; StatusText.Text = Str.T("Str.LibraryLoading");
         try
         {
@@ -43,6 +44,7 @@ public partial class GameLibraryView : UserControl
                 return new GameRow(p, accessible, label, p.ExePath.Equals(currentPath, StringComparison.OrdinalIgnoreCase));
             }).OrderBy(r => r.Name).ToArray());
             if (generation != _generation || !IsLoaded) return;
+            _readFailed = false;
             _games = rows; ApplySearch(selected ?? rows.FirstOrDefault(r => r.Current)?.Profile.Id ?? rows.FirstOrDefault()?.Profile.Id);
             StatusText.Text = resultMessage ?? Str.T("Str.LibraryCount", rows.Length);
         }
@@ -50,6 +52,7 @@ public partial class GameLibraryView : UserControl
         {
             if (generation == _generation)
             {
+                _readFailed = true;
                 _games = []; GameList.ItemsSource = null;
                 EmptyText.Text = StatusText.Text = PrivacyScrub.Sanitize(ex.Message); EmptyText.Visibility = Visibility.Visible;
             }
@@ -58,40 +61,53 @@ public partial class GameLibraryView : UserControl
         {
             if (generation == _generation)
             {
-                _loading = false; DiscoverButton.IsEnabled = AddGameButton.IsEnabled = RefreshButton.IsEnabled = true;
+                _loading = false;
+                EmptyStatePanel.IsEnabled = RefreshButton.IsEnabled = true;
+                DiscoverButton.IsEnabled = AddGameButton.IsEnabled = SearchBox.IsEnabled = !_readFailed;
                 ShowGame();
             }
         }
     }
+    private void ClearSearch_Click(object sender, RoutedEventArgs e) => SearchBox.Clear();
     private void Search_Changed(object sender, TextChangedEventArgs e)
     { if (GameList is not null) ApplySearch((GameList.SelectedItem as GameRow)?.Profile.Id); }
     private void ApplySearch(string? selected)
     {
         var q = SearchBox.Text.Trim();
         var rows = _games.Where(g => g.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || g.Profile.ExePath.Contains(q, StringComparison.OrdinalIgnoreCase)).ToArray();
-        GameList.ItemsSource = rows;
-        GameList.SelectedItem = rows.FirstOrDefault(r => r.Profile.Id == selected);
+        var previous = GameList.SelectedItem;
+        _filtering = true;
+        try
+        {
+            GameList.ItemsSource = rows;
+            GameList.SelectedItem = rows.FirstOrDefault(r => r.Profile.Id == selected) ?? rows.FirstOrDefault();
+        }
+        finally { _filtering = false; }
+        if (!_loading && !ReferenceEquals(previous, GameList.SelectedItem)) ShowGame();
         EmptyText.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyText.Text = Str.T(_games.Count == 0 ? "Str.LibraryEmpty" : "Str.LibraryNoMatch");
     }
-    private void Game_Changed(object sender, SelectionChangedEventArgs e) => ShowGame();
+    private void Game_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_filtering && !_loading) ShowGame();
+    }
     private void ShowGame()
     {
         var row = GameList.SelectedItem as GameRow;
         DetailPanel.IsEnabled = row is not null && !_loading;
         if (EmptyStatePanel is not null && DetailScroll is not null)
         {
-            var showEmpty = row is null && _games.Count == 0 && !_loading;
+            var showEmpty = row is null && _games.Count == 0 && !_loading && !_readFailed;
+            LoadFailure.Visibility = _readFailed && !_loading ? Visibility.Visible : Visibility.Collapsed;
+            LibraryRail.Visibility = LibraryActions.Visibility = showEmpty ? Visibility.Collapsed : Visibility.Visible;
             EmptyStatePanel.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
-            DetailScroll.Visibility = showEmpty ? Visibility.Collapsed : Visibility.Visible;
+            NoMatchPanel.Visibility = row is null && _games.Count > 0 && !_loading ? Visibility.Visible : Visibility.Collapsed;
+            DetailScroll.Visibility = row is null ? Visibility.Collapsed : Visibility.Visible;
         }
         if (row is null) { GameNameText.Text = GamePathText.Text = ProcessText.Text = PlanText.Text = RecordingText.Text = NameBox.Text = ""; return; }
         TuningButton.Visibility = GameTuning.Identify(row.Profile.ExePath) is not null ? Visibility.Visible : Visibility.Collapsed;
         TuningButton.IsEnabled = row.Accessible;
-        // 掉帧修复只对三角洲主程序显示（1.x 时代的专题页，现在从游戏详情进入）
-        DeltaFixButton.Visibility = DeltaPreparation.IsGameExecutable(row.Profile.ExePath) ? Visibility.Visible : Visibility.Collapsed;
-        DeltaFixButton.IsEnabled = row.Accessible;
-        GameNameText.Text = row.Name; GamePathText.Text = row.Profile.ExePath; ProcessText.Text = row.ProcessLabel; NameBox.Text = row.Name;
+        GameNameText.Text = row.Name; GamePathText.Text = row.Profile.ExePath; ProcessText.Text = row.ProcessLabel; NameBox.Text = row.Profile.Name;
         SelectGameButton.IsEnabled = DetectGameButton.IsEnabled = PlanButton.IsEnabled = RecordButton.IsEnabled = DisplayButton.IsEnabled = row.Accessible;
         try { PlanText.Text = PreparationPlanStore.Describe(PreparationPlanStore.Resolve(row.Profile.ExePath)); }
         catch (Exception ex) { PlanText.Text = PrivacyScrub.Sanitize(ex.Message); }
@@ -193,15 +209,21 @@ public partial class GameLibraryView : UserControl
     private void Route_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string route } || Window.GetWindow(this) is not MainWindow main) return;
-        var selectedPath = (GameList.SelectedItem as GameRow)?.Profile.ExePath;
-        if (!SelectTarget()) return;
-        if (route == "deltafix") main.OpenDeltaFix(selectedPath);
-        else main.NavigateTo(route);
+        if (SelectTarget()) main.NavigateTo(route);
     }
     private void AutoRecord_Click(object sender, RoutedEventArgs e)
     { if (!_loading && GameList.SelectedItem is GameRow row && Window.GetWindow(this) is MainWindow main) main.OpenRecordingOptions(row.Profile.ExePath); }
-    private void Tuning_Click(object sender, RoutedEventArgs e)
-    { if (SelectTarget() && GameList.SelectedItem is GameRow row && Window.GetWindow(this) is MainWindow main) main.OpenGameTuning(row.Profile.ExePath); }
+    private void Tuning_Click(object sender, RoutedEventArgs e) => OpenSelectedTuning();
+    internal bool OpenSelectedTuning()
+    {
+        if (_loading || GameList.SelectedItem is not GameRow row || Window.GetWindow(this) is not MainWindow main ||
+            GameTuning.Identify(row.Profile.ExePath) is null) return false;
+        var path = row.Profile.ExePath;
+        if (!CanEdit() || !SelectTarget()) return true;
+        if (string.Equals(AppState.GamePath, path, StringComparison.OrdinalIgnoreCase)) main.OpenGameTuning(path);
+        else StatusText.Text = Str.T("Str.PlanGameChanged");
+        return true;
+    }
     private void PreparationHistory_Click(object sender, RoutedEventArgs e)
     {
         if (_loading || GameList.SelectedItem is not GameRow row) return;
@@ -255,7 +277,7 @@ public partial class GameLibraryView : UserControl
     private async void Discover_Click(object sender, RoutedEventArgs e)
     {
         if (!CanEdit()) return;
-        var generation = ++_generation; _loading = true; DiscoverButton.IsEnabled = AddGameButton.IsEnabled = RefreshButton.IsEnabled = false;
+        var generation = ++_generation; _loading = true; EmptyStatePanel.IsEnabled = false; DiscoverButton.IsEnabled = AddGameButton.IsEnabled = RefreshButton.IsEnabled = false;
         string? message = null; var added = 0;
         try
         {
@@ -273,7 +295,7 @@ public partial class GameLibraryView : UserControl
         finally
         {
             if (generation == _generation)
-            { _loading = false; DiscoverButton.IsEnabled = AddGameButton.IsEnabled = RefreshButton.IsEnabled = true; RefreshLibrary(resultMessage: message); }
+            { _loading = false; EmptyStatePanel.IsEnabled = true; DiscoverButton.IsEnabled = AddGameButton.IsEnabled = RefreshButton.IsEnabled = true; RefreshLibrary(resultMessage: message); }
         }
     }
     private void Refresh_Click(object sender, RoutedEventArgs e) => RefreshLibrary();

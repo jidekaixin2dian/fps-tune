@@ -42,7 +42,7 @@ public sealed class DeltaFrameFixTests : IDisposable
             {
                 Assert.False(DeltaFrameFixService.Scan(path).GameFound);
                 Assert.False(Assert.Single(DeltaFrameFixService.FixLegacy(path)).Succeeded);
-                Assert.False(DeltaFrameFixService.RestoreDxCache(path).Succeeded);
+                Assert.Null(DeltaFrameFixService.Scan(path).CachePlan);
                 Assert.False(Assert.Single(DeltaFrameFixService.RestoreLegacy(path)).Succeeded);
             }
             Assert.Equal("keep", File.ReadAllText(Path.Combine(DxCache, "shared")));
@@ -62,7 +62,7 @@ public sealed class DeltaFrameFixTests : IDisposable
     }
 
     [Fact]
-    public void Rejects_linked_global_cache_before_moving_saved_but_allows_pso_repair()
+    public void Rejects_linked_global_cache_and_leaves_game_data_untouched()
     {
         var exe = MakeStandardGame("Game");
         var realDx = DxCache + "-actual";
@@ -75,7 +75,8 @@ public sealed class DeltaFrameFixTests : IDisposable
             Assert.NotNull(scan.DxError);
             Assert.False(Assert.Single(DeltaFrameFixService.FixLegacy(exe)).Succeeded);
             Assert.True(Directory.Exists(scan.SavedDir));
-            Assert.True(DeltaFrameFixService.FixPsoCache(exe).Succeeded);
+            Assert.Null(scan.CachePlan);
+            Assert.False(DeltaFrameFixService.FixPsoCache(exe).Succeeded);
             Assert.Equal("keep", File.ReadAllText(Path.Combine(realDx, "shared")));
         }
         finally { Directory.Delete(DxCache); }
@@ -104,16 +105,17 @@ public sealed class DeltaFrameFixTests : IDisposable
     public void Stops_if_the_game_starts_before_the_directory_move()
     {
         var exe = MakeStandardGame("Game");
+        var plan = Assert.IsType<SharedCachePlan>(DeltaFrameFixService.Scan(exe).CachePlan);
         var count = 0;
         DeltaFrameFixService.GameRunningOverride = () => ++count == 2;
 
-        Assert.False(DeltaFrameFixService.FixPsoCache(exe).Succeeded);
+        Assert.False(DeltaFrameFixService.ChangeSharedCache(exe, plan, false).Succeeded);
         Assert.Equal(2, count);
         Assert.True(Directory.Exists(Path.Combine(_root, "Game", "Saved", "PSOCache")));
     }
 
     [Fact]
-    public void Flat_layout_with_a_previous_version_backup_can_recover_after_saved_was_renamed()
+    public void Flat_layout_with_previous_backup_is_read_only()
     {
         var exe = Path.Combine(_root, DeltaFrameFixService.GameExecutable);
         File.WriteAllText(exe, "fixture");
@@ -122,8 +124,9 @@ public sealed class DeltaFrameFixTests : IDisposable
         File.WriteAllText(Path.Combine(savedBackup, "setting"), "original");
         Assert.True(DeltaFrameFixService.Scan(exe).GameFound);
         Assert.Equal(savedBackup, DeltaFrameFixService.Scan(exe).SavedBackup);
-        Assert.True(DeltaFrameFixService.RestoreSaved(exe).Succeeded);
-        Assert.Equal("original", File.ReadAllText(Path.Combine(_root, "Saved", "setting")));
+        Assert.False(DeltaFrameFixService.RestoreSaved(exe).Succeeded);
+        Assert.False(Directory.Exists(Path.Combine(_root, "Saved")));
+        Assert.Equal("original", File.ReadAllText(Path.Combine(savedBackup, "setting")));
     }
 
     [Fact]
@@ -153,8 +156,8 @@ public sealed class DeltaFrameFixTests : IDisposable
         try
         {
             Assert.Equal(savedBackup, DeltaFrameFixService.Scan(exe).SavedBackup);
-            Assert.True(DeltaFrameFixService.RestoreSaved(exe).Succeeded);
-            Assert.True(Directory.Exists(Path.Combine(saved, "PSOCache")));
+            Assert.False(DeltaFrameFixService.RestoreSaved(exe).Succeeded);
+            Assert.True(Directory.Exists(Path.Combine(savedBackup, "PSOCache")));
             Assert.Equal("untouched", File.ReadAllText(Path.Combine(outside, "data")));
         }
         finally { Directory.Delete(linkedBackup); }
@@ -179,16 +182,14 @@ public sealed class DeltaFrameFixTests : IDisposable
         Assert.Equal(rootBackup, scan.PsoBackup);
         Assert.Equal(previousPsoBackup, scan.PreviousPsoBackup);
         Assert.True(Directory.Exists(previousPsoBackup));
-        Directory.Delete(pso);
-        Assert.True(DeltaFrameFixService.RestorePsoCache(exe).Succeeded);
-        Assert.Equal("root", File.ReadAllText(Path.Combine(pso, "source")));
-        Assert.True(DeltaFrameFixService.RestorePsoCache(exe).Succeeded);
-        Assert.Equal("previous", File.ReadAllText(Path.Combine(previousPso, "source")));
-        Assert.Equal("root", File.ReadAllText(Path.Combine(pso, "source")));
+        Assert.False(DeltaFrameFixService.RestorePsoCache(exe).Succeeded);
+        Assert.Equal("root", File.ReadAllText(Path.Combine(rootBackup, "source")));
+        Assert.Equal("previous", File.ReadAllText(Path.Combine(previousPsoBackup, "source")));
+        Assert.Empty(Directory.GetFiles(pso));
     }
 
     [Fact]
-    public void Previous_saved_backup_restores_only_beside_the_exe()
+    public void Previous_saved_backup_stays_beside_the_exe()
     {
         var exe = MakeStandardGame("Game");
         var saved = Path.Combine(_root, "Game", "Saved");
@@ -201,8 +202,9 @@ public sealed class DeltaFrameFixTests : IDisposable
         var scan = DeltaFrameFixService.Scan(exe);
         Assert.Equal(backup, scan.PreviousSavedBackup);
         Assert.Equal(previous, scan.SavedRestore?.Directory);
-        Assert.True(DeltaFrameFixService.RestoreSaved(exe).Succeeded);
-        Assert.Equal("old settings", File.ReadAllText(Path.Combine(previous, "setting")));
+        Assert.False(DeltaFrameFixService.RestoreSaved(exe).Succeeded);
+        Assert.False(Directory.Exists(previous));
+        Assert.Equal("old settings", File.ReadAllText(Path.Combine(backup, "setting")));
         Assert.Equal("game root", File.ReadAllText(Path.Combine(saved, "setting")));
     }
 
@@ -223,7 +225,8 @@ public sealed class DeltaFrameFixTests : IDisposable
             Assert.True(scan.GameFound);
             Assert.Equal(rootBackup, scan.PsoBackup);
             Assert.Null(scan.PreviousPsoBackup);
-            Assert.True(DeltaFrameFixService.RestorePsoCache(exe).Succeeded);
+            Assert.False(DeltaFrameFixService.RestorePsoCache(exe).Succeeded);
+            Assert.True(Directory.Exists(rootBackup));
             Assert.True(Directory.Exists(Path.Combine(realSaved, "PSOCache.bak-20240101-120000")));
         }
         finally { Directory.Delete(oldSaved); }
@@ -233,27 +236,27 @@ public sealed class DeltaFrameFixTests : IDisposable
     public void Confirmed_restore_requires_the_same_backup_and_preserves_the_rebuilt_directory()
     {
         var exe = MakeStandardGame("Game");
-        var pso = Path.Combine(_root, "Game", "Saved", "PSOCache");
+        var pso = DxCache;
         var backup = pso + ".bak-20240101-120000";
         Directory.CreateDirectory(backup);
         File.WriteAllText(Path.Combine(backup, "shader"), "backup");
         File.WriteAllText(Path.Combine(pso, "shader"), "rebuilt");
 
         Assert.False(DeltaFrameFixService.RestorePsoCache(exe).Succeeded);
-        var confirmed = Assert.IsType<DeltaRestoreTarget>(DeltaFrameFixService.Scan(exe).PsoRestore);
+        var confirmed = Assert.IsType<SharedCachePlan>(DeltaFrameFixService.Scan(exe).CachePlan);
         var newer = pso + ".bak-20240102-120000";
         Directory.CreateDirectory(newer);
-        Assert.False(DeltaFrameFixService.RestorePsoCache(exe, confirmed).Succeeded);
+        Assert.False(DeltaFrameFixService.ChangeSharedCache(exe, confirmed, true).Succeeded);
         Assert.Equal("rebuilt", File.ReadAllText(Path.Combine(pso, "shader")));
         Directory.Delete(newer);
 
-        var step = DeltaFrameFixService.RestorePsoCache(exe, confirmed);
+        var step = DeltaFrameFixService.ChangeSharedCache(exe, confirmed, true);
         Assert.True(step.Succeeded, step.Detail);
         Assert.Equal("backup", File.ReadAllText(Path.Combine(pso, "shader")));
-        var kept = Assert.Single(Directory.GetDirectories(Path.GetDirectoryName(pso)!, "PSOCache.preserved-*"));
+        var kept = Assert.Single(Directory.GetDirectories(Path.GetDirectoryName(pso)!, "DxCache.preserved-*"));
         Assert.Equal("rebuilt", File.ReadAllText(Path.Combine(kept, "shader")));
         Assert.Equal(kept, step.CurrentContentPath);
-        Assert.Null(DeltaFrameFixService.Scan(exe).PsoBackup);
+        Assert.Null(DeltaFrameFixService.Scan(exe).DxBackup);
     }
 
     [Theory]
@@ -262,20 +265,20 @@ public sealed class DeltaFrameFixTests : IDisposable
     public void A_failed_second_move_attempts_rollback_and_reports_where_the_live_data_is(bool canRollBack)
     {
         var exe = MakeStandardGame("Game");
-        var pso = Path.Combine(_root, "Game", "Saved", "PSOCache");
+        var pso = DxCache;
         var backup = pso + ".bak-20240101-120000";
         Directory.CreateDirectory(backup);
         File.WriteAllText(Path.Combine(backup, "shader"), "backup");
         File.WriteAllText(Path.Combine(pso, "shader"), "rebuilt");
-        var confirmed = Assert.IsType<DeltaRestoreTarget>(DeltaFrameFixService.Scan(exe).PsoRestore);
+        var confirmed = Assert.IsType<SharedCachePlan>(DeltaFrameFixService.Scan(exe).CachePlan);
         var probes = 0;
         DeltaFrameFixService.GameRunningOverride = () => ++probes == 3 || (!canRollBack && probes > 3);
 
-        var result = DeltaFrameFixService.RestorePsoCache(exe, confirmed);
+        var result = DeltaFrameFixService.ChangeSharedCache(exe, confirmed, true);
         Assert.False(result.Succeeded);
         Assert.Equal(4, probes);
         Assert.Equal("backup", File.ReadAllText(Path.Combine(backup, "shader")));
-        var kept = Directory.GetDirectories(Path.GetDirectoryName(pso)!, "PSOCache.preserved-*");
+        var kept = Directory.GetDirectories(Path.GetDirectoryName(pso)!, "DxCache.preserved-*");
         string live;
         if (canRollBack)
         {
@@ -289,6 +292,37 @@ public sealed class DeltaFrameFixTests : IDisposable
         }
         Assert.Equal(live, result.CurrentContentPath);
         Assert.Equal("rebuilt", File.ReadAllText(Path.Combine(live, "shader")));
+    }
+
+    [Fact]
+    public void Occupied_or_changed_shared_cache_refuses_mutation()
+    {
+        var exe = MakeStandardGame("Game");
+        var plan = Assert.IsType<SharedCachePlan>(DeltaFrameFixService.Scan(exe).CachePlan);
+        var file = Path.Combine(DxCache, "shared");
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.False(DeltaFrameFixService.ChangeSharedCache(exe, plan, false).Succeeded);
+        File.AppendAllText(file, "changed");
+        Assert.False(DeltaFrameFixService.ChangeSharedCache(exe, plan, false).Succeeded);
+        Assert.Equal("keepchanged", File.ReadAllText(file));
+        Assert.False(DeltaFrameFixService.ChangeSharedCache(MakeStandardGame("Other"), plan, false).Succeeded);
+    }
+
+    [Fact]
+    public void Nested_junction_and_parent_junction_cannot_redirect_cache_operations()
+    {
+        var exe = MakeStandardGame("Game");
+        var nested = Path.Combine(DxCache, "outside");
+        var destination = Path.Combine(_root, "Game", "Saved");
+        CreateJunction(nested, destination);
+        try { Assert.Null(DeltaFrameFixService.Scan(exe).CachePlan); }
+        finally { Directory.Delete(nested); }
+        var parent = Path.Combine(_root, "parent");
+        CreateJunction(parent, destination);
+        DeltaFrameFixService.DxCacheDirOverride = Path.Combine(parent, "PSOCache");
+        try { Assert.Null(DeltaFrameFixService.Scan(exe).CachePlan); }
+        finally { Directory.Delete(parent); }
+        Assert.True(Directory.Exists(Path.Combine(destination, "PSOCache")));
     }
 
     private string MakeStandardGame(string name, bool withSaved = true)

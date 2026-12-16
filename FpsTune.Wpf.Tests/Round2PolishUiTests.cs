@@ -36,7 +36,7 @@ public sealed class Round2PolishUiTests
                 double? baselineHeight = null;
                 double? baselineTop = null;
 
-                foreach (var route in new[] { "home", "games", "deltafix", "quick", "detect", "opt", "startup", "display", "filters", "crosshair", "session", "backup", "tools", "settings" })
+                foreach (var route in new[] { "home", "games", "tuning", "quick", "detect", "opt", "startup", "display", "filters", "crosshair", "session", "backup", "tools", "settings" })
                 {
                     main.NavigateTo(route);
                     Pump(30);
@@ -221,7 +221,7 @@ public sealed class Round2PolishUiTests
                 Assert.Contains("games", SettingsService.Current.DismissedPageTips, StringComparer.OrdinalIgnoreCase);
 
                 // Verify all 14 routes have non-empty page tip copy.
-                foreach (var route in new[] { "home", "games", "deltafix", "quick", "detect", "opt", "startup", "display", "filters", "crosshair", "session", "backup", "tools", "settings" })
+                foreach (var route in new[] { "home", "games", "tuning", "quick", "detect", "opt", "startup", "display", "filters", "crosshair", "session", "backup", "tools", "settings" })
                 {
                     var key = MainWindow.PageTipKeyFor(route);
                     Assert.NotNull(key);

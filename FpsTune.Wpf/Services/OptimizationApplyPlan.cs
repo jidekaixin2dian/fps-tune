@@ -24,6 +24,20 @@ public sealed class OptimizationApplyPlan
         Items = Array.AsReadOnly(items); Ids = Array.AsReadOnly(items.Select(i => i.Id).ToArray());
         GamePath = gamePath; HiddenCount = hiddenCount;
     }
+    internal static OptimizationApplyPlan FromIds(IReadOnlyList<string> ids, string gamePath)
+    {
+        var definitions = OptimizationCatalog.Items.ToDictionary(i => i.Id, StringComparer.Ordinal);
+        var sameGame = string.Equals(gamePath, AppState.GamePath, StringComparison.OrdinalIgnoreCase);
+        var rows = ids.Select(id =>
+        {
+            var item = definitions[id];
+            var current = sameGame ? AppState.Items.FirstOrDefault(i => i.Id == id)?.Current : null;
+            return new OptimizationReviewItem(id, item.DisplayName, current ?? Str.T("Str.StatusNotDetected"),
+                item.DisplayDescription, item.DisplaySideEffect, item.Admin, item.Reboot);
+        });
+        return new(rows.ToArray(), gamePath, 0);
+    }
+
     public static OptimizationApplyPlan Capture(IEnumerable<OptimizationItemViewModel> source,
         Func<OptimizationItemViewModel, bool> isVisible, string? gamePath)
     {

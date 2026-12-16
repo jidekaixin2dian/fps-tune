@@ -353,6 +353,12 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
                 return;
             }
 
+            if (rawIds.Any(id => catalog[id].ManualOnly))
+            {
+                Notify(AutoProfileActivityStore.KindSkipped, Str.T("Str.ExplicitOnlyTitle"), Str.T("Str.ExplicitOnlyProfile"));
+                return;
+            }
+
             var ids = rawIds
                 .Distinct(StringComparer.Ordinal)
                 .ToArray();

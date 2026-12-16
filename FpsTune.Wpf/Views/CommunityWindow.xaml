@@ -8,7 +8,9 @@
         <StackPanel>
             <DockPanel>
                 <Button x:Name="CloseButton" DockPanel.Dock="Right" Content="{DynamicResource Str.Close}" Click="Later_Click" Style="{StaticResource GhostButtonStyle}"/>
-                <TextBlock Text="{DynamicResource Str.CommunityPromptTitle}" Foreground="{DynamicResource TextPrimaryBrush}" Style="{StaticResource PageTitleStyle}" FontSize="23" VerticalAlignment="Center" MouseLeftButtonDown="Header_Drag"/>
+                <ContentControl Style="{StaticResource DialogHeading}" Tag="{StaticResource ConsoleHelpIcon}" MouseLeftButtonDown="Header_Drag">
+                    <TextBlock Text="{DynamicResource Str.CommunityPromptTitle}" Foreground="{DynamicResource TextPrimaryBrush}" Style="{StaticResource PageTitleStyle}" FontSize="21" VerticalAlignment="Center"/>
+                </ContentControl>
             </DockPanel>
             <TextBlock Text="{DynamicResource Str.CommunityPromptBody}" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,18,0,0"/>
             <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusCard}" Padding="16" Margin="0,20,0,18">

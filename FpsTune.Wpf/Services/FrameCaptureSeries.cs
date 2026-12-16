@@ -21,16 +21,17 @@ internal sealed record FrameCaptureSeries(
     internal double? RenderedFps => HasFrameKinds && !TimeEstimated && SpanMs > 0
         ? Frames.Count(frame => frame.Kind == CapturedFrameKind.Application) * 1000d / SpanMs : null;
 
-    internal double? DisplayedFps
-    {
-        get
-        {
-            if (!HasFrameKinds || TimeEstimated || SpanMs <= 0) return null;
-            var displayed = Frames.Count(frame => frame.Kind != CapturedFrameKind.Repeated
-                && (frame.Displayed ?? (frame.DisplayedTimeMs is > 0)));
-            return displayed == 0 ? null : displayed * 1000d / SpanMs;
-        }
-    }
+    private int DisplayedFrameCount => Frames.Count(frame => frame.Kind != CapturedFrameKind.Repeated
+        && (frame.Displayed ?? (frame.DisplayedTimeMs is > 0)));
+
+    internal double? DisplayedFps => HasFrameKinds && !TimeEstimated && SpanMs > 0 && DisplayedFrameCount is > 0 and var count
+        ? count * 1000d / SpanMs : null;
+
+    // 只报告可核验的屏幕显示次数，重复帧和丢弃帧不计入。
+    internal double? VerifiedDisplayOnlyFps(int pid, double? elapsedMs)
+        => pid > 0 && ProcessId == pid && !string.IsNullOrWhiteSpace(SwapChainAddress) &&
+           elapsedMs is >= 55_000 and <= 65_000 && SpanMs is >= 45_000 and <= 65_000 &&
+           SpanMs <= elapsedMs + 1000 && DisplayedFrameCount >= 100 ? DisplayedFps : null;
 
     internal IEnumerable<CapturedFrame> AppFrames =>
         Frames.Where(frame => frame.Kind is CapturedFrameKind.Application or CapturedFrameKind.Unknown);

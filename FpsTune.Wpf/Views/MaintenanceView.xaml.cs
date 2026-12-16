@@ -11,12 +11,20 @@ public partial class MaintenanceView : UserControl
     private ShaderCacheService.Preview? _preview;
     private bool _busy;
     private sealed record FolderRow(string Name, string Amount, string Path);
+    internal void OpenTuningAudio(bool restore)
+    {
+        AudioNav.IsChecked = true;
+        if (restore) TuningAudio.RevealRestore();
+        else AudioSection.ScrollToHome();
+    }
+
     public MaintenanceView() : this(new MemoryCleanupService()) { }
     internal MaintenanceView(MemoryCleanupService memory, BackgroundMemoryService? background = null)
     {
         _memory = memory;
         _background = background ?? new();
         InitializeComponent();
+        HealthPanel.ReadMemory = _memory.Read;
         InitializeMemory();
         InitializeInputQueue();
         Loaded += async (_, _) => { await RefreshSnapshotAsync(); await RefreshDiskHealthAsync(); };
@@ -45,19 +53,29 @@ public partial class MaintenanceView : UserControl
     private void Section_Checked(object sender, RoutedEventArgs e)
     {
         if (StorageSection is null || sender is not RadioButton { Tag: string tag }) return;
-        FrameworkElement[] sections = [StorageSection, ProcessesSection, TroubleshootSection, AudioSection, NetworkSection, SensitivitySection, InputSection];
+        FrameworkElement[] sections = [StorageSection, ProcessesSection, TroubleshootSection, AudioSection, NetworkSection, SensitivitySection, InputSection, HealthSection];
         for (var i = 0; i < sections.Length; i++)
             sections[i].Visibility = tag == i.ToString() ? Visibility.Visible : Visibility.Collapsed;
         if (tag == "4" && NetworkSection.Content is null) NetworkSection.Content = new NetworkToolsPanel();
         foreach (var section in sections.Where(s => s.Visibility == Visibility.Visible)) Controls.UiMotion.Enter(section);
         if (tag == "1" && IsLoaded) { _ = RefreshMemoryAppsAsync(); _ = RefreshMemoryLiveAsync(); }
     }
+    private void Health_Click(object sender, RoutedEventArgs e) => HealthNav.IsChecked = true;
+    internal void OpenMemoryTool(string target)
+    {
+        if (target == "health") HealthNav.IsChecked = true;
+        else ProcessesNav.IsChecked = true;
+    }
     internal void OpenNetworkTool(string target)
     {
         NetworkNav.IsChecked = true;
         if (NetworkSection.Content is NetworkToolsPanel panel) panel.ShowPorts(target == "ports");
     }
-    private async void Refresh_Click(object sender, RoutedEventArgs e) => await RefreshSnapshotAsync();
+    private async void Refresh_Click(object sender, RoutedEventArgs e)
+    {
+        if (HealthNav.IsChecked == true) await HealthPanel.RefreshAsync();
+        else await RefreshSnapshotAsync();
+    }
     private async Task RefreshSnapshotAsync()
     {
         if (_snapshotBusy || _busy) return;

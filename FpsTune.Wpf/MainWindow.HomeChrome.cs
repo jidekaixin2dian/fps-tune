@@ -24,19 +24,6 @@ public partial class MainWindow
         }
     }
 
-    private void UpdateSubNavTuningState()
-    {
-        if (SubNavTuningButton is null) return;
-        var supported = GameTuning.Identify(AppState.GamePath) is not null;
-        SubNavTuningButton.IsEnabled = supported;
-        SubNavTuningButton.ToolTip = supported ? Str.T("Str.TuningTitle") : Str.T("Str.SubNavTuningUnavailable");
-    }
-
-    private void SubNavTuning_Click(object sender, RoutedEventArgs e)
-    {
-        if (AppState.GamePath is { } path) OpenGameTuning(path);
-    }
-
     private void ConsoleSettings_Click(object sender, RoutedEventArgs e) => NavigateTo("settings");
 
     private void ConsoleTheme_Click(object sender, RoutedEventArgs e)
@@ -73,7 +60,7 @@ public partial class MainWindow
     {
         "home" => "Str.PageTipHome",
         "games" => "Str.PageTipGames",
-        "deltafix" => "Str.PageTipDeltaFix",
+        "tuning" or "deltafix" => "Str.TuneTip",
         "quick" => "Str.PageTipQuick",
         "detect" => "Str.PageTipDetect",
         "opt" => "Str.PageTipOpt",

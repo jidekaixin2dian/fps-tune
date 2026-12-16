@@ -52,6 +52,16 @@ public partial class OptimizeView : UserControl
         ReloadFromState();
         SetCustomMode();
         var selected = ids.ToHashSet(StringComparer.Ordinal);
+        // 管理员重开或从游戏页直达时，可能尚未完成首次检测。
+        foreach (var def in OptimizationCatalog.Items)
+        {
+            if (Items.Any(i => i.Id == def.Id)) continue;
+            var vm = new OptimizationItemViewModel(new OptimizationItem(def.Id, def.DisplayName,
+                def.DisplayDescription, def.DisplaySideEffect, def.Admin, def.Reboot, false,
+                Str.T("Str.StatusNotDetected"), def.Default, def.Group));
+            vm.PropertyChanged += SelectionChanged;
+            Items.Add(vm);
+        }
         foreach (var item in Items) item.IsChecked = selected.Contains(item.Id);
         AllGroups.IsChecked = true;
         SearchBox.Clear();
@@ -143,7 +153,7 @@ public partial class OptimizeView : UserControl
     {
         SetCustomMode();
         foreach (var vm in Items)
-            if (ItemsView.Contains(vm))
+            if (ItemsView.Contains(vm) && !vm.ManualOnly)
                 vm.IsChecked = true;
     }
 
@@ -223,8 +233,9 @@ public partial class OptimizeView : UserControl
 
         if (PresetFull.IsChecked == true)
         {
+            var included = OptimizationCatalog.ResolvePreset("full").ToHashSet(StringComparer.Ordinal);
             foreach (var item in Items)
-                item.IsChecked = true;
+                item.IsChecked = included.Contains(item.Id);
         }
         else if (PresetSafeOnly.IsChecked == true)
         {
@@ -240,7 +251,7 @@ public partial class OptimizeView : UserControl
 
     private void ShowPresetContents()
     {
-        if (AppState.Items.Count == 0)
+        if (Items.Count == 0)
         {
             SetPlain(Str.T("Str.NoItemsRunDetect"));
             return;
@@ -255,29 +266,24 @@ public partial class OptimizeView : UserControl
             return;
         }
 
-        var presetName = PresetFull.IsChecked == true ? "full" : "balanced";
-        List<string> ids;
-        if (PresetFull.IsChecked == true)
+        var label = Str.T(PresetFull.IsChecked == true ? "Str.PresetFull" :
+            PresetSafeOnly.IsChecked == true ? "Str.PresetSafe" : "Str.PresetBalanced");
+        var selected = Items.Where(i => i.IsChecked).ToList();
+        ResetDoc();
+        var head = NewPara(12);
+        head.Inlines.Add(R(Str.T("Str.OptPresetPaneIntro", label, selected.Count), "AccentBrush", bold: true, size: 17));
+        OutputDoc.Blocks.Add(head);
+        foreach (var group in selected.GroupBy(i => i.Group))
         {
-            presetName = "full";
-            ids = AppState.Items.Select(i => i.Id).ToList();
+            var row = NewPara(9);
+            row.Inlines.Add(R(CatalogGroups.Display(group.Key), "TextPrimaryBrush", bold: true));
+            row.Inlines.Add(new LineBreak());
+            row.Inlines.Add(R(string.Join(Str.T("Str.ListSeparator"), group.Select(item => item.Name)), "TextSecondaryBrush"));
+            OutputDoc.Blocks.Add(row);
         }
-        else if (PresetSafeOnly.IsChecked == true)
-        {
-            presetName = "safe-only";
-            ids = SafeOnlyIds().ToList();
-        }
-        else
-        {
-            presetName = "balanced";
-            ids = BalancedIds().ToList();
-        }
-
-        var selected = AppState.Items.Where(i => ids.Contains(i.Id)).ToList();
-        var label = presetName == "full" ? Str.T("Str.PresetFull") : presetName == "safe-only" ? Str.T("Str.PresetSafe") : Str.T("Str.PresetBalanced");
-        SetPlain(Str.T("Str.OptPresetPaneIntro", label, selected.Count) + "\n\n" +
-            Str.T("Str.ToggleHint2") + "\n\n" +
-            Str.T("Str.ItemDetailHint"));
+        var tip = NewPara();
+        tip.Inlines.Add(R(Str.T("Str.PlanDetailsHint"), "TextMutedBrush", size: 13));
+        OutputDoc.Blocks.Add(tip);
     }
 
     private void ShowSelectedItem()
@@ -291,7 +297,7 @@ public partial class OptimizeView : UserControl
     private IEnumerable<string> CollectSelectedIds()
     {
         if (PresetFull.IsChecked == true)
-            return AppState.Items.Select(i => i.Id);
+            return OptimizationCatalog.ResolvePreset("full");
         if (PresetSafeOnly.IsChecked == true)
             return SafeOnlyIds();
         if (PresetCustom.IsChecked == true)
@@ -312,7 +318,8 @@ public partial class OptimizeView : UserControl
                 Str.T("Str.OneClickNeedsAdmin", Str.T("Str.ConfirmRestartAdmin")),
                 danger: false);
             if (elevate)
-                AdminHelper.RestartAsAdministrator();
+                AdminHelper.RestartAsAdministrator(OptimizationCatalog.ResolvePreset("balanced")
+                    .Where(id => OptimizationCatalog.Items.Any(i => i.Id == id && i.Available)).ToArray(), AppState.GamePath);
             return;
         }
 
@@ -407,8 +414,7 @@ public partial class OptimizeView : UserControl
     private static Run R(string text, string brushKey, bool bold = false, double? size = null, bool mono = false)
     {
         var r = new Run(text);
-        if (Application.Current.Resources[brushKey] is Brush b)
-            r.Foreground = b;
+        r.SetResourceReference(TextElement.ForegroundProperty, brushKey);
         if (bold)
             r.FontWeight = FontWeights.SemiBold;
         if (size is not null)
@@ -462,8 +468,9 @@ public partial class OptimizeView : UserControl
     {
         ResetDoc();
         var head = NewPara(8);
-        head.Inlines.Add(R(vm.Id, "AccentBrush", mono: true, size: 13));
-        head.Inlines.Add(R("   " + vm.Name, "TextPrimaryBrush", bold: true, size: 14));
+        head.Inlines.Add(R(vm.Name, "TextPrimaryBrush", bold: true, size: 16));
+        head.Inlines.Add(new LineBreak());
+        head.Inlines.Add(R(vm.Id, "TextMutedBrush", mono: true, size: 13));
         OutputDoc.Blocks.Add(head);
 
         void Line(string label, string value, string valueBrush = "TextSecondaryBrush")
@@ -476,12 +483,12 @@ public partial class OptimizeView : UserControl
             OutputDoc.Blocks.Add(p);
         }
 
+        if (!string.IsNullOrWhiteSpace(vm.Current))
+            Line(Str.T("Str.Current"), vm.Current, "AccentBrush");
         if (!string.IsNullOrWhiteSpace(vm.Description))
             Line(Str.T("Str.Description"), vm.Description);
         if (!string.IsNullOrWhiteSpace(vm.SideEffect))
             Line(Str.T("Str.SideEffect"), vm.SideEffect, "WarningBrush");
-        if (!string.IsNullOrWhiteSpace(vm.Current))
-            Line(Str.T("Str.Current"), vm.Current);
         Line(Str.T("Str.Status"), vm.StatusText, vm.Optimized ? "OkBrush" : "TextSecondaryBrush");
         var req = (vm.RequiresAdmin ? Str.T("Str.Admin") : Str.T("Str.NormalUser")) + (vm.RequiresReboot ? Str.T("Str.RequiresRebootSuffix") : "");
         Line(Str.T("Str.Requirement"), req);
@@ -528,6 +535,8 @@ public partial class OptimizeView : UserControl
             line.Inlines.Add(R("  " + row.Name, "TextPrimaryBrush"));
             if (!string.IsNullOrWhiteSpace(row.Message))
                 line.Inlines.Add(R("   " + row.Message, "TextMutedBrush"));
+            if (row.Issue is { } issue && issue.Advice != row.Message)
+                line.Inlines.Add(R("   " + issue.Advice, "WarningBrush"));
             OutputDoc.Blocks.Add(line);
         }
 

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using FpsTune.Wpf.Core;
 
 namespace FpsTune.Wpf.Services;
 
@@ -34,6 +35,20 @@ public static class DetectionData
             var current = item?["current"]?.GetValue<string>() ?? "";
             var isDefault = item?["default"]?.GetValue<bool>() ?? false;
             var group = item?["group"]?.GetValue<string>() ?? "";
+            if (id == MemoryCompression.Id)
+            {
+                // 老快照来自占位项，不代表 Windows 的压缩状态。
+                var def = OptimizationCatalog.Items.First(i => i.Id == id);
+                if ((name != def.Name && name != def.NameEn) ||
+                    (root["admin"] is JsonValue flag && flag.TryGetValue<bool>(out var adminScan) && adminScan != AdminHelper.IsAdministrator()))
+                {
+                    current = Str.T("Str.StatusNotDetected");
+                    optimized = false;
+                }
+                detectedItems.Add(new(def.Id, def.DisplayName, def.DisplayDescription, def.DisplaySideEffect,
+                    def.Admin, def.Reboot, optimized, current, def.Default, def.Group));
+                continue;
+            }
             detectedItems.Add(new OptimizationItem(id, name, desc, sideEffect, admin, reboot, optimized, current, isDefault, group));
         }
         return detectedItems;

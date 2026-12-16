@@ -8,10 +8,12 @@
             <Border BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="0,0,0,1" Padding="0,0,0,14">
                 <DockPanel>
                     <Button DockPanel.Dock="Right" Content="{DynamicResource Str.Close}" IsCancel="True" Style="{StaticResource GhostButtonStyle}" VerticalAlignment="Top"/>
-                    <StackPanel MouseLeftButtonDown="Header_Drag">
-                        <TextBlock Text="{DynamicResource Str.ReviewTitle}" Foreground="{DynamicResource ConsoleTextBrush}" Style="{StaticResource PageTitleStyle}" FontSize="22"/>
-                        <TextBlock x:Name="TargetText" Foreground="{DynamicResource TextMutedBrush}" Margin="0,5,0,0" TextWrapping="Wrap"/>
-                    </StackPanel>
+                    <ContentControl Style="{StaticResource DialogHeading}" Tag="{StaticResource ConsoleListIcon}" MouseLeftButtonDown="Header_Drag">
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource Str.ReviewTitle}" Foreground="{DynamicResource ConsoleTextBrush}" Style="{StaticResource PageTitleStyle}" FontSize="22"/>
+                            <TextBlock x:Name="TargetText" Foreground="{DynamicResource TextMutedBrush}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </ContentControl>
                 </DockPanel>
             </Border>
             <StackPanel Grid.Row="1" Margin="0,18,0,12">

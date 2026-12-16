@@ -23,6 +23,7 @@ internal static class CaptureGuidance
     internal const string SampleFailed = "sample-failed";
     internal const string IncompatibleSampler = "incompatible-sampler";
     internal const string ParseFailed = "parse-failed";
+    internal const string DisplayOnly = "display-only";
     internal const string Busy = "busy";
     internal const string Unexpected = "unexpected";
 
@@ -36,6 +37,7 @@ internal static class CaptureGuidance
         SampleFailed => "采样没有产生有效数据（目标进程可能已退出，或采样器版本不受支持）。",
         IncompatibleSampler => "采样器输出的列无法识别（采样器版本可能不兼容），原始数据已保留。",
         ParseFailed => "采样数据解析失败。",
+        DisplayOnly => Str.T("Str.TuneTooFewRendered"),
         Busy => "已有一次采样正在进行，请等它结束后再试。",
         _ => fallback ?? "采样失败。",
     };

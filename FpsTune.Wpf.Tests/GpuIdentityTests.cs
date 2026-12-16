@@ -52,6 +52,22 @@ public sealed class GpuIdentityTests : IDisposable
     }
 
     [Fact]
+    public void Pstate_rejects_ambiguous_or_changed_device_identity()
+    {
+        var target = Assert.IsType<GpuIdentityService.DriverTarget>(GpuIdentityService.UniqueNvidiaDriver());
+        var backup = new BackupRecord { Id = "gpu-pstate-lock", Path = target.Path, DeviceFingerprint = target.Fingerprint };
+        GpuIdentityService.VerifyDriverTarget(backup);
+        _driverVersion = "changed";
+        Assert.Throws<BackupCompatibilityException>(() => GpuIdentityService.VerifyDriverTarget(backup));
+        GpuIdentityService.DeviceIdsOverride = () => [Instance, Instance + "1"];
+        Assert.Null(GpuIdentityService.UniqueNvidiaDriver());
+        Assert.True(Assert.Single(NativeOptimizationEngine.ApplyAll(["gpu-pstate-lock"], null)).Skipped);
+        GpuIdentityService.DeviceIdsOverride = () => [Instance.Replace("10DE", "1002")];
+        Assert.Null(GpuIdentityService.UniqueNvidiaDriver());
+        Assert.Equal(0, _writes);
+    }
+
+    [Fact]
     public async Task Selected_models_can_change_twice_and_restore_the_original_description()
     {
         var original = _description;

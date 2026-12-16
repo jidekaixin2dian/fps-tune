@@ -104,6 +104,8 @@ internal static class GameTuning
         var hasWidth = int.TryParse(config.Values.GetValueOrDefault("width"), out var width);
         var hasHeight = int.TryParse(config.Values.GetValueOrDefault("height"), out var height);
         var quality = Str.T("Str.TuningRecordingQuality", config.DisplayValue("mode"), config.DisplayValue("vsync"));
+        if (game is CompetitiveGame.Valorant or CompetitiveGame.DeltaForce)
+            quality = Str.T("Str.TuneRecordQuality", quality, config.DisplayValue("fps"), config.DisplayValue("render"));
         return new(Width: hasWidth && hasHeight ? width : null, Height: hasWidth && hasHeight ? height : null,
             Quality: quality, Scene: gamePath is null ? Scene(game) : Scene(gamePath), TargetSeconds: seconds);
     }
@@ -123,7 +125,7 @@ internal static class GameConfigBaselines
         {
             if (new FileInfo(path).Length > 32768) throw new InvalidDataException();
             var baseline = JsonSerializer.Deserialize<GameConfigBaseline>(File.ReadAllText(path), Json);
-            if (baseline is not { SchemaVersion: 1, Values: { Count: <= 7 } } || baseline.GameKey != GameTuning.Key(game)
+            if (baseline is not { SchemaVersion: 1, Values: not null } || baseline.GameKey != GameTuning.Key(game)
                 || baseline.ConfigKey != GameTuning.Key(config) || baseline.SavedAt == default
                 || !GameVideoConfig.ValidValues(baseline.Values)) throw new InvalidDataException();
             return baseline;
@@ -133,6 +135,9 @@ internal static class GameConfigBaselines
     }
     internal static void Save(string game, GameVideoConfig config)
     {
+        var kind = GameTuning.Identify(game) ?? throw new InvalidDataException(Str.T("Str.TuningConfigUnreadable"));
+        config = config.Fresh(kind);
+        if (!GameVideoConfig.ValidValues(config.Values)) throw new InvalidDataException(Str.T("Str.TuningConfigUnreadable"));
         var path = FileFor(game, config.Path); Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var lease = new FileStream(path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         _ = Load(game, config.Path);

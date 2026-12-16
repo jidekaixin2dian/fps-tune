@@ -86,6 +86,9 @@ public static partial class BackupService
             return;
         }
         using var parsed = JsonDocument.Parse(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'), new JsonDocumentOptions { MaxDepth = 64 });
+        var resolution = module == "display-resolution" &&
+            (!relative.Contains('/') || ResolutionService.IsArchivedReceipt(relative, bytes));
+        RecoveryValueGuard.Check(parsed.RootElement, resolution);
         if (relative.StartsWith("history/", StringComparison.Ordinal)) return; // Inert audit copies; never become active receipts.
         var name = Path.GetFileName(relative);
         switch (module)
@@ -207,7 +210,7 @@ public static partial class BackupService
                 if (document.OriginId != localOrigin)
                 {
                     original = bytes; document.ImportedOriginId = document.OriginId; document.OriginId = localOrigin;
-                    bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(document, BackupJsonOptions));
+                    bytes = Encoding.UTF8.GetBytes(RecoveryValueGuard.Check(JsonSerializer.Serialize(document, BackupJsonOptions)));
                 }
             }
             var target = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));

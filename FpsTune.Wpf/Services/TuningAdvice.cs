@@ -12,6 +12,7 @@ internal sealed record TuningAdviceResult(CaptureRun Run, string? EvidenceNote, 
 internal sealed record TuningLimitSnapshot(string GameCap, string GameSync, string DriverCap, string DriverSync,
     double? KnownGameFps, double? KnownDriverFps)
 {
+    internal bool SyncConflict { get; init; }
     internal bool PossibleConflict => KnownGameFps is > 0 && KnownDriverFps is > 0
         && Math.Abs(KnownGameFps.Value - KnownDriverFps.Value) >= 1;
 
@@ -34,7 +35,11 @@ internal sealed record TuningLimitSnapshot(string GameCap, string GameSync, stri
             : value?.State == NvdrsSettingState.Inherited ? Str.T("Str.TuningAdviceInheritedValue", text) : text;
         return new(DisplayFps(savedLimit), game?.DisplayValue("vsync") ?? Str.T("Str.TuningUnknown"),
             Annotate(driverFps.HasValue ? DisplayFps(driverFps) : null, driverLimit), Annotate(syncKnown, driverVsync),
-            savedLimit, driverFps);
+            savedLimit, driverFps)
+        {
+            SyncConflict = driverVsync is { State: not NvdrsSettingState.Missing } value &&
+                (game?.Values.GetValueOrDefault("vsync"), value.Value) is ("1", DisplayQualityService.VSyncForceOff) or ("0", 0x47814940u)
+        };
 
         DisplayQualityService.DrsAdvancedSetting? Setting(uint id) => driver?.Items.FirstOrDefault(entry => entry.SettingId == id);
     }
@@ -60,7 +65,7 @@ internal static class TuningAdvice
 
     internal static TuningAdviceResult FromCapture(CaptureRun run, string gameKey, CancellationToken ct)
     {
-        if (run.Error is not null || run.TargetProcessId is not > 0 || run.GameKey != gameKey)
+        if ((run.Error is not null && !run.IsDisplayOnly) || run.TargetProcessId is not > 0 || run.GameKey != gameKey)
             return new(run, Str.T("Str.TuningAdviceNoEvidence"), []);
         try
         {
@@ -87,13 +92,21 @@ internal static class TuningAdvice
             return new(run, Str.T("Str.TuningAdviceNoEvidence"), []);
         if (series.TimeEstimated || series.SpanMs < MinEvidenceSpanMs)
             return new(run, Str.T("Str.TuningAdviceShort"), []);
-        if (run.Conditions?.Setup.FrameGeneration == ComparisonFrameGeneration.On && !series.CanSeparateGeneratedFrames)
+        var appFrames = series.AppFrames.ToArray();
+        if (appFrames.Length < 100 || run.IsDisplayOnly)
+        {
+            var verified = appFrames.Length < 100 && run.DurationSec == 60 && run.ForegroundInterrupted == false
+                ? series.VerifiedDisplayOnlyFps(run.TargetProcessId.Value, run.SampleElapsedMs) : null;
+            var reason = run.Conditions?.Setup?.FrameGeneration == ComparisonFrameGeneration.Off && series.GeneratedFrameObserved
+                ? "Str.ComparisonUnexpectedGeneratedFrames" : "Str.TuneTooFewRendered";
+            return new(run, Str.T(reason), [], null, verified);
+        }
+        if (run.Conditions?.Setup?.FrameGeneration == ComparisonFrameGeneration.On && !series.CanSeparateGeneratedFrames)
             return new(run, Str.T("Str.ComparisonGeneratedFramesUnverified"), []);
-        if (run.Conditions?.Setup.FrameGeneration == ComparisonFrameGeneration.Off && series.GeneratedFrameObserved)
+        if (run.Conditions?.Setup?.FrameGeneration == ComparisonFrameGeneration.Off && series.GeneratedFrameObserved)
             return new(run, Str.T("Str.ComparisonUnexpectedGeneratedFrames"), []);
 
         var findings = new List<TuningAdviceFinding>();
-        var appFrames = series.AppFrames.ToArray();
         var longFrames = appFrames.Where(frame => frame.FrameTimeMs > 50)
             .Select(frame => frame.OffsetMs).ToArray();
 
@@ -149,7 +162,8 @@ internal static class TuningAdvice
     internal static TuningAdviceFinding CapConflict(TuningLimitSnapshot setting) =>
         Finding(TuningAdviceKind.Limit, setting.KnownGameFps ?? 0, setting.KnownDriverFps ?? 0);
 
-    internal static TuningAdviceResult? FindLatestResult(string expectedGameKey, CancellationToken ct)
+    internal static TuningAdviceResult? FindLatestResult(string expectedGameKey, CancellationToken ct,
+        string? configKey = null, bool allowUnscoped = true, CaptureRun? before = null)
     {
         var root = CaptureOrchestrator.CapturesRoot;
         TuningAdviceResult? fallback = null;
@@ -168,8 +182,11 @@ internal static class TuningAdvice
                         continue;
                     using var stream = json.OpenRead();
                     if (JsonSerializer.Deserialize<CaptureRun>(stream, CaptureOrchestrator.JsonOpts) is
-                        { Error: null, Frames: > 0, TargetProcessId: > 0, ForegroundInterrupted: false } run
-                        && run.GameKey == expectedGameKey)
+                        { TargetProcessId: > 0, ForegroundInterrupted: false } run
+                        && (run is { Error: null, Frames: > 0 } || run.IsDisplayOnly)
+                        && run.GameKey == expectedGameKey
+                        && (run.Conditions?.ConfigKey is { } key ? key == configKey : allowUnscoped)
+                        && (before is null || run.StartedAt < before.StartedAt && run.Id != before.Id))
                     {
                         var local = run with { CsvPath = csv.FullName, JsonPath = json.FullName };
                         var evaluation = FromCapture(local, expectedGameKey, ct);

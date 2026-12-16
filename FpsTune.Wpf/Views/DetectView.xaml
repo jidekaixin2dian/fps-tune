@@ -6,15 +6,22 @@
         <!-- 页头 -->
         <Border Grid.Row="0" Style="{StaticResource PageHeaderBarStyle}">
             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel>
-                    <TextBlock Text="{DynamicResource Str.NavDetect}" Style="{StaticResource PageTitleStyle}"/>
-                    <TextBlock Text="{DynamicResource Str.DetectIntro}"
-                               Style="{StaticResource MutedTextStyle}" Margin="0,5,0,0" TextWrapping="Wrap"/>
-                    <!-- P3-4：上次检测时间与耗时（进入页面即可见，不必先看输出框） -->
-                    <TextBlock x:Name="LastDetectText" Text=""
-                               Style="{StaticResource MutedTextStyle}"
-                               FontSize="13" Margin="0,6,0,0" TextWrapping="Wrap"/>
-                </StackPanel>
+                <ContentControl Style="{StaticResource WorkspaceHeading}" Tag="{StaticResource ConsoleChipIcon}">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <TextBlock Text="{DynamicResource Str.NavDetect}" Style="{StaticResource PageTitleStyle}"/>
+                            <TextBlock Grid.Column="1" x:Name="DetectHeading" Style="{StaticResource ItemTitleStyle}"
+                                       MaxWidth="440" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="14,2,0,0"
+                                       Foreground="{DynamicResource AccentBrush}" TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                        </Grid>
+                        <!-- P3-4：上次检测时间与耗时（进入页面即可见，不必先看输出框） -->
+                        <TextBlock x:Name="LastDetectText" Text=""
+                                   Style="{StaticResource MutedTextStyle}"
+                                   FontSize="13.5" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                    </StackPanel>
+                </ContentControl>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="20,0,0,0">
                     <Button x:Name="RunButton"
                             Content="{DynamicResource Str.RunDetect}"
@@ -40,9 +47,8 @@
         </Border>
         <Grid Grid.Row="2">
             <ScrollViewer x:Name="RootScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel Margin="0,0,12,0">
-        <views:GpuLivePanel Margin="0,0,0,20"/>
         <!-- 硬件：发丝分隔的通栏 -->
-        <Border Style="{StaticResource CardStyle}" Padding="0" Margin="0,0,0,20">
+        <Border Style="{StaticResource CardStyle}" Padding="0" Margin="0,0,0,14">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
@@ -54,7 +60,7 @@
                     <StackPanel>
                         <TextBlock Text="CPU" Style="{StaticResource SectionLabelStyle}"/>
                         <TextBlock x:Name="CpuText" Text="--"
-                                   FontSize="13" FontWeight="{DynamicResource SmallEmphasisWeight}"
+                                   FontSize="14" FontWeight="{DynamicResource SmallEmphasisWeight}"
                                    Foreground="{DynamicResource TextPrimaryBrush}"
                                    TextWrapping="Wrap" Margin="0,6,0,0"/>
                     </StackPanel>
@@ -63,7 +69,7 @@
                     <StackPanel>
                         <TextBlock Text="GPU" Style="{StaticResource SectionLabelStyle}"/>
                         <TextBlock x:Name="GpuText" Text="--"
-                                   FontSize="13" FontWeight="{DynamicResource SmallEmphasisWeight}"
+                                   FontSize="14" FontWeight="{DynamicResource SmallEmphasisWeight}"
                                    Foreground="{DynamicResource TextPrimaryBrush}"
                                    TextWrapping="Wrap" Margin="0,6,0,0"/>
                         <!-- 改过显卡名称时补一行「当前上报」：否则概览只显示真实型号，用户看不出名字已经变了 -->
@@ -76,7 +82,7 @@
                     <StackPanel>
                         <TextBlock Text="{DynamicResource Str.Memory}" Style="{StaticResource SectionLabelStyle}"/>
                         <TextBlock x:Name="RamText" Text="--"
-                                   FontSize="13" FontWeight="{DynamicResource SmallEmphasisWeight}"
+                                   FontSize="14" FontWeight="{DynamicResource SmallEmphasisWeight}"
                                    Foreground="{DynamicResource TextPrimaryBrush}"
                                    TextWrapping="Wrap" Margin="0,6,0,0"/>
                     </StackPanel>
@@ -85,7 +91,7 @@
                     <StackPanel>
                         <TextBlock Text="{DynamicResource Str.System}" Style="{StaticResource SectionLabelStyle}"/>
                         <TextBlock x:Name="OsText" Text="--"
-                                   FontSize="13" FontWeight="{DynamicResource SmallEmphasisWeight}"
+                                   FontSize="14" FontWeight="{DynamicResource SmallEmphasisWeight}"
                                    Foreground="{DynamicResource TextPrimaryBrush}"
                                    TextWrapping="Wrap" Margin="0,6,0,0"/>
                         <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
@@ -101,8 +107,9 @@
             </Grid>
         </Border>
 
+        <views:GpuLivePanel Margin="0,0,0,14"/>
         <!-- 实时监控 -->
-        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,20">
+        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14">
             <StackPanel>
                 <Grid Margin="0,0,0,8">
                     <TextBlock Text="{DynamicResource Str.LiveMonitor}" Style="{StaticResource CardTitleStyle}" Margin="0"/>
@@ -149,7 +156,7 @@
         </Border>
 
         <!-- 游戏路径 + 体检 -->
-        <Grid Margin="0,0,0,20">
+        <Grid Margin="0,0,0,14">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="11*"/>
                 <ColumnDefinition Width="12"/>
@@ -216,7 +223,7 @@
 
             </StackPanel></ScrollViewer>
             <Grid x:Name="DetectItemsSection" Visibility="Collapsed">        <!-- 优化项概览 -->
-        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,20" Padding="14,14,4,14">
+        <Border Style="{StaticResource CardStyle}" Margin="0,0,0,14" Padding="14,14,4,14">
             <Grid>
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto"/>

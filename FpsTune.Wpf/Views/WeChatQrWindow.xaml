@@ -21,22 +21,22 @@
             Padding="22"
             MouseLeftButtonDown="DragMove_Click">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="28"
+            <DropShadowEffect BlurRadius="20"
                               ShadowDepth="4"
-                              Opacity="0.35"
+                              Opacity="0.22"
                               Color="#000000"/>
         </Border.Effect>
         <StackPanel>
             <Grid Margin="0,0,0,14">
                 <StackPanel>
                     <TextBlock Text="{DynamicResource Str.WeChatQrTitle}"
-                               FontSize="15" FontWeight="{DynamicResource SmallEmphasisWeight}"
+                               FontSize="18" FontWeight="{DynamicResource SmallEmphasisWeight}"
                                Foreground="{DynamicResource TextPrimaryBrush}"/>
                     <TextBlock x:Name="WeChatNameText"
                                Text="记得开心1点"
                                FontSize="13"
                                Foreground="{DynamicResource TextMutedBrush}"
-                               Margin="0,3,0,0"/>
+                               Margin="0,5,0,0"/>
                 </StackPanel>
                 <Button Style="{StaticResource CaptionButtonStyle}"
                         Width="28" Height="28"
@@ -54,7 +54,7 @@
                     BorderThickness="1"
                     CornerRadius="{DynamicResource RadiusControl}"
                     Padding="8">
-                <Image Source="/Assets/wechat-qr.jpg"
+                <Image Source="/FpsTune;component/Assets/wechat-qr.jpg"
                        Width="252" Height="358"
                        Stretch="Uniform"/>
             </Border>

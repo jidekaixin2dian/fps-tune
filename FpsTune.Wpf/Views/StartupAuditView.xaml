@@ -7,11 +7,12 @@
         <Border Style="{StaticResource PageHeaderBarStyle}">
             <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <StackPanel>
-                    <TextBlock Text="{DynamicResource Str.StartupAuditTitle}" Style="{StaticResource PageTitleStyle}"/>
-                    <TextBlock Text="{DynamicResource Str.StartupIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,5,0,0"/>
-                    <TextBlock x:Name="AuditStatus" Style="{StaticResource MutedTextStyle}" FontSize="13" TextWrapping="Wrap" Margin="0,5,0,0"/>
-                </StackPanel>
+                <ContentControl Style="{StaticResource WorkspaceHeading}" Tag="{StaticResource ConsoleTimerIcon}">
+                    <StackPanel>
+                        <TextBlock Text="{DynamicResource Str.StartupAuditTitle}" Style="{StaticResource PageTitleStyle}"/>
+                        <TextBlock x:Name="AuditStatus" Style="{StaticResource MutedTextStyle}" FontSize="13" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                    </StackPanel>
+                </ContentControl>
                 <Button x:Name="RefreshButton" Grid.Column="1" Content="{DynamicResource Str.StartupRefresh}" Style="{StaticResource SecondaryButtonStyle}"
                         Click="Refresh_Click" VerticalAlignment="Center" Margin="20,0,0,0"/>
             </Grid>
@@ -34,23 +35,23 @@
                         </DockPanel>
                         <WrapPanel Margin="0,14,0,0">
                             <RadioButton x:Name="FilterAll" Content="{DynamicResource Str.StartupFilterAll}" GroupName="startupFilter" Tag="all"
-                                         Style="{StaticResource PillRadioStyle}" IsChecked="True" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
+                                         Style="{StaticResource ChoiceTabStyle}" Padding="11,5" IsChecked="True" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
                             <RadioButton Content="{DynamicResource Str.StartupCategoryGame}" GroupName="startupFilter" Tag="Game"
-                                         Style="{StaticResource PillRadioStyle}" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
+                                         Style="{StaticResource ChoiceTabStyle}" Padding="11,5" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
                             <RadioButton Content="{DynamicResource Str.StartupCategoryAccelerator}" GroupName="startupFilter" Tag="Accelerator"
-                                         Style="{StaticResource PillRadioStyle}" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
+                                         Style="{StaticResource ChoiceTabStyle}" Padding="11,5" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
                             <RadioButton Content="{DynamicResource Str.StartupCategoryCloud}" GroupName="startupFilter" Tag="Cloud"
-                                         Style="{StaticResource PillRadioStyle}" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
+                                         Style="{StaticResource ChoiceTabStyle}" Padding="11,5" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
                             <RadioButton Content="{DynamicResource Str.StartupCategoryPeripheral}" GroupName="startupFilter" Tag="Peripheral"
-                                         Style="{StaticResource PillRadioStyle}" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
+                                         Style="{StaticResource ChoiceTabStyle}" Padding="11,5" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
                             <RadioButton Content="{DynamicResource Str.StartupCategorySecurity}" GroupName="startupFilter" Tag="Security"
-                                         Style="{StaticResource PillRadioStyle}" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
+                                         Style="{StaticResource ChoiceTabStyle}" Padding="11,5" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
                             <RadioButton Content="{DynamicResource Str.StartupCategoryMedia}" GroupName="startupFilter" Tag="Media"
-                                         Style="{StaticResource PillRadioStyle}" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
+                                         Style="{StaticResource ChoiceTabStyle}" Padding="11,5" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
                             <RadioButton Content="{DynamicResource Str.StartupCategoryUpdater}" GroupName="startupFilter" Tag="Updater"
-                                         Style="{StaticResource PillRadioStyle}" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
+                                         Style="{StaticResource ChoiceTabStyle}" Padding="11,5" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
                             <RadioButton Content="{DynamicResource Str.StartupCategoryOther}" GroupName="startupFilter" Tag="Other"
-                                         Style="{StaticResource PillRadioStyle}" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
+                                         Style="{StaticResource ChoiceTabStyle}" Padding="11,5" Checked="StartupFilter_Changed" Margin="0,0,8,8"/>
                             <CheckBox x:Name="OnlySuggested" Content="{DynamicResource Str.StartupFilterSuggested}" Foreground="{DynamicResource TextSecondaryBrush}"
                                       VerticalAlignment="Center" Margin="6,0,0,8" Checked="StartupFilter_Changed" Unchecked="StartupFilter_Changed"/>
                         </WrapPanel>

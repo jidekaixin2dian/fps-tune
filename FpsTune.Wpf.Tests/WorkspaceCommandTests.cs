@@ -13,9 +13,11 @@ public sealed class WorkspaceCommandTests
     {
         var commands = WorkspaceCommands.Build();
         Assert.Equal(commands.Count, commands.Select(c => c.Id).Distinct().Count());
-        Assert.All(commands, c => Assert.Contains(c.Route, new[] { "home", "games", "detect", "quick", "opt", "display", "filters", "crosshair", "session", "ab", "backup", "tools", "settings" }));
+        Assert.All(commands, c => Assert.Contains(c.Route, new[] { "home", "games", "tuning", "detect", "quick", "opt", "display", "filters", "crosshair", "session", "ab", "backup", "tools", "settings" }));
         Assert.Equal(OptimizationCatalog.Items.Count, commands.Count(c => c.Id.StartsWith("item:")));
         Assert.Contains(commands, c => c.Id == "filters:color" && c.Target == "color" && c.Route == "filters");
+        Assert.Contains(commands, c => c.Id == "filters:delta-fix" && c.Target == "cache" && c.Route == "tuning");
+        Assert.Contains(commands, c => c.Id == "tuning:cpu" && c.Target == "cpu" && c.Route == "tuning");
         Assert.Contains(commands, c => c.Id == "page:crosshair" && c.Route == "crosshair");
     }
     [Fact]
@@ -69,9 +71,19 @@ public sealed class WorkspaceCommandTests
         Assert.False(OptimizeView.MatchesScope(admin, "pending"));
         Assert.False(OptimizeView.MatchesScope(admin, "noAdmin"));
         Assert.False(OptimizeView.MatchesScope(admin, "noRestart"));
-        var unavailable = Model("mem-compress-off"); unavailable.IsChecked = true;
-        Assert.False(unavailable.IsChecked);
-        Assert.False(OptimizeView.MatchesScope(unavailable, "pending"));
-        Assert.Empty(OptimizationApplyPlan.Capture([unavailable], _ => true, null).Ids);
+        CpuTopology.EfficiencyClassesOverride = () => [0];
+        OptimizationCatalog.Invalidate();
+        try
+        {
+            var unavailable = Model("cpu-pcore-sched"); unavailable.IsChecked = true;
+            Assert.False(unavailable.IsChecked);
+            Assert.False(OptimizeView.MatchesScope(unavailable, "pending"));
+            Assert.Empty(OptimizationApplyPlan.Capture([unavailable], _ => true, null).Ids);
+        }
+        finally
+        {
+            CpuTopology.EfficiencyClassesOverride = null;
+            OptimizationCatalog.Invalidate();
+        }
     }
 }

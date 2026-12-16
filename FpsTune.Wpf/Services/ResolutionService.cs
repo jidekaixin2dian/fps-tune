@@ -47,6 +47,17 @@ internal static partial class ResolutionService
         // Preserve the last receipt before retiring it, including unsuccessful trial evidence.
         DisplayBackupFiles.Archive(PathFor(r.Identity)); File.Delete(PathFor(r.Identity));
     }
+    internal static bool IsArchivedReceipt(string relative, byte[] bytes)
+    {
+        if (!relative.StartsWith("history/resolution-", StringComparison.Ordinal) ||
+            !relative.EndsWith(".json", StringComparison.Ordinal) || bytes.Length > 128 * 1024) return false;
+        var stem = relative["history/".Length..^5];
+        var split = stem.LastIndexOf('-');
+        if (split < 0 || !Guid.TryParseExact(stem[(split + 1)..], "N", out _)) return false;
+        var receipt = Parse(Encoding.UTF8.GetString(bytes));
+        return stem[..split] == Path.GetFileNameWithoutExtension(PathFor(receipt.Identity));
+    }
+
     internal static void ValidateTransferredBackup(string name, byte[] bytes)
     {
         var r = Parse(Encoding.UTF8.GetString(bytes));

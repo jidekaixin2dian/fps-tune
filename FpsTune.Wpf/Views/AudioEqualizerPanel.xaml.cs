@@ -28,6 +28,11 @@ public partial class AudioEqualizerPanel : UserControl
         (Str.T("Str.EqSceneTv"), [0,0,1,0,1,0,1,-1,-1,2]),
         (Str.T("Str.EqSceneVolume"), [0,3,2,2,0,0,1,1,2,2]),
         (Str.T("Str.EqSceneLight"), [0,-1,1,1,-1,-1,-2,-1,-1,1])];
+    internal void RevealRestore() => Dispatcher.InvokeAsync(() =>
+    {
+        if (IsVisible) EqActions.BringIntoView();
+    }, System.Windows.Threading.DispatcherPriority.Loaded);
+
     public AudioEqualizerPanel()
     {
         InitializeComponent();
@@ -37,7 +42,7 @@ public partial class AudioEqualizerPanel : UserControl
             var title = new TextBlock { Text = hz >= 1000 ? hz / 1000 + "k" : hz.ToString(), HorizontalAlignment = HorizontalAlignment.Center };
             title.SetResourceReference(StyleProperty, "MutedTextStyle");
             var slider = new Slider { Minimum = -12, Maximum = 12, Value = 0, Orientation = Orientation.Vertical,
-                Height = 160, TickFrequency = .5, IsSnapToTickEnabled = true, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0,10,0,8) };
+                Height = 150, TickFrequency = .5, IsSnapToTickEnabled = true, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0,10,0,8) };
             slider.Style = (Style)FindResource("VerticalEqSlider");
             System.Windows.Automation.AutomationProperties.SetName(slider, hz + Str.T("Str.EqHzGain"));
             var value = new TextBlock { Text = "0 dB", HorizontalAlignment = HorizontalAlignment.Center };

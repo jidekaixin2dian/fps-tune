@@ -1,4 +1,6 @@
 using System.IO;
+using System.Xml.Linq;
+using FpsTune.Wpf.Services;
 using System.Text.Json;
 
 namespace FpsTune.Wpf.Core;
@@ -65,7 +67,7 @@ public static class OptimizationCatalog
     private static IReadOnlyList<string> ResolveFrom(CatalogData data, string name)
     {
         if (name == "full")
-            return data.Order.ToList();
+            return data.Items.Where(i => !i.ManualOnly).Select(i => i.Id).ToList();
 
         // 不以默认方案替代未知输入。
         return ResolveNamed(data, name)
@@ -92,7 +94,7 @@ public static class OptimizationCatalog
             {
                 var ids = inc.EnumerateArray().Select(x => x.GetString() ?? "").ToList();
                 if (ids.Count == 0 || ids.Distinct(StringComparer.Ordinal).Count() != ids.Count ||
-                    ids.Any(id => !data.Order.Contains(id, StringComparer.Ordinal)))
+                    ids.Any(id => !data.Items.Any(i => i.Id == id && !i.ManualOnly)))
                     throw new InvalidOperationException("catalog.json 预设包含空、重复或未知优化项: " + name);
                 return ids;
             }
@@ -100,7 +102,7 @@ public static class OptimizationCatalog
             if (obj.TryGetProperty("exclude", out var exc) && exc.ValueKind == JsonValueKind.Array)
             {
                 var exclude = exc.EnumerateArray().Select(x => x.GetString() ?? "").ToHashSet(StringComparer.Ordinal);
-                return data.Order.Where(id => !exclude.Contains(id)).ToList();
+                return data.Items.Where(i => !i.ManualOnly && !exclude.Contains(i.Id)).Select(i => i.Id).ToList();
             }
 
             return null;
@@ -165,8 +167,24 @@ public static class OptimizationCatalog
             throw new InvalidOperationException("catalog.json 未包含任何优化项");
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var it in parsed.Items)
+        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var index = 0; index < parsed.Items.Count; index++)
         {
+            var it = parsed.Items[index];
+            if (it.Targets is not null)
+            {
+                if (it.Targets is not [ { } target ]) throw new InvalidDataException(Str.T("Str.AssetUntrusted"));
+                target.Validate(it, targets);
+                _ = CatalogText(target.AppliedMessageKey);
+            }
+            if (it.ManualOnly)
+            {
+                if (it.Targets is null) throw new InvalidDataException(Str.T("Str.AssetUntrusted"));
+                parsed.Items[index] = it with
+                {
+                    Name = CatalogText(it.Name), Description = CatalogText(it.Description), SideEffect = CatalogText(it.SideEffect)
+                };
+            }
             if (string.IsNullOrWhiteSpace(it.Id))
                 throw new InvalidOperationException("catalog.json 存在空 id");
             if (!seen.Add(it.Id))
@@ -193,23 +211,23 @@ public static class OptimizationCatalog
         };
     }
 
-    private static string LoadJson()
-    {
-        // 1) 外部文件（绿色目录 / 开发输出），便于不重编译即可调整文案
-        var external = Path.Combine(AppContext.BaseDirectory, "catalog.json");
-        if (File.Exists(external))
-            return File.ReadAllText(external);
+    private static string LoadJson() => System.Text.Encoding.UTF8.GetString(BundledAssets.ReadCatalog("catalog.json"));
 
-        // 2) 嵌入资源（单文件发布）
-        var asm = typeof(OptimizationCatalog).Assembly;
-        using var stream = asm.GetManifestResourceStream("FpsTune.Wpf.Catalog.catalog.json");
-        if (stream is null)
-            throw new FileNotFoundException(
-                "未找到 catalog.json：既无外部文件也无嵌入资源 " +
-                "(FpsTune.Wpf.Catalog.catalog.json)");
-        using var reader = new StreamReader(stream);
-        return reader.ReadToEnd();
-    }
+    // The CLI and background workers can load the catalog before a WPF Application exists.
+    private static readonly Lazy<Dictionary<string, string>> Text = new(() =>
+    {
+        using var stream = typeof(OptimizationCatalog).Assembly.GetManifestResourceStream("FpsTune.ChineseText")
+            ?? throw new AssetIntegrityException();
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        return XDocument.Load(stream).Root!.Elements().Where(e => e.Attribute(x + "Key") is not null)
+            .ToDictionary(e => e.Attribute(x + "Key")!.Value, e => e.Value, StringComparer.Ordinal);
+    });
+
+    internal static string? TryChinese(string key) => Text.Value.GetValueOrDefault(key);
+
+    internal static string CatalogText(string key) =>
+        key is not null && Text.Value.TryGetValue(key, out var text) && !string.IsNullOrWhiteSpace(text)
+            ? text : throw new InvalidDataException(Str.T("Str.AssetUntrusted"));
 
     private sealed class CatalogFile
     {

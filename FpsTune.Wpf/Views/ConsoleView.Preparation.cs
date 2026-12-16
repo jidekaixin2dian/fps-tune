@@ -12,8 +12,8 @@ public partial class ConsoleView
     private CancellationTokenSource? _preparationCancellation;
     private void QuickFilters_Click(object sender, RoutedEventArgs e)
     { if (Window.GetWindow(this) is MainWindow main) main.NavigateTo("filters"); }
-    private void QuickDeltaFix_Click(object sender, RoutedEventArgs e)
-    { if (Window.GetWindow(this) is MainWindow main) main.OpenDeltaFixFromHome(); }
+    private void QuickTuning_Click(object sender, RoutedEventArgs e)
+    { if (Window.GetWindow(this) is MainWindow main) main.NavigateTo("tuning"); }
     private void PreparationHistory_Click(object sender, RoutedEventArgs e)
     {
         var dialog = new PreparationHistoryWindow(AppState.GamePath) { Owner = Window.GetWindow(this) };

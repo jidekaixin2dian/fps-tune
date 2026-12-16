@@ -100,37 +100,38 @@ public sealed class CompetitiveTuningTests
             var path = Write(Path.Combine(root, "VALORANT-Win64-Shipping.exe"), "never run"); AppState.GamePath = path; StateStore.AddGame(path);
             var a = Write(Path.Combine(root, "account-a/GameUserSettings.ini"), Ini(valorant: true));
             var b = Write(Path.Combine(root, "account-b/GameUserSettings.ini"), Ini("2560", "1440", true));
-            var window = new GameTuningWindow(path, [a, b]) { Width = 860, Height = 580 }; app.MainWindow = window;
+            var view = new GameTuningView(path, [a, b]);
+            var window = new Window { Content = view, Width = 860, Height = 580 }; app.MainWindow = window;
             DlssFeedbackTests.PrepareBackgroundWindow(window); window.Show();
             try
             {
-                Assert.Equal(-1, ((ComboBox)window.FindName("SourceBox")).SelectedIndex);
-                Assert.False(((Button)window.FindName("PrepareRecordButton")).IsEnabled);
-                ((ComboBox)window.FindName("SourceBox")).SelectedIndex = 0;
-                DlssFeedbackTests.PumpUntil(() => ((Button)window.FindName("SaveBaselineButton")).IsEnabled);
-                Click(window, "SaveBaselineButton"); Assert.Equal("1920", GameConfigBaselines.Load(path, a)!.Values["width"]);
-                Write(a, Ini("1280", "960", true)); Click(window, "SaveBaselineButton");
-                Assert.Equal(Str.T("Str.TuningConfigChanged"), ((TextBlock)window.FindName("StatusText")).Text);
+                Assert.True(((RadioButton)view.FindName("AdviceTab")).IsChecked);
+                ((RadioButton)view.FindName("ConfigTab")).IsChecked = true;
+                Assert.Equal(-1, ((ComboBox)view.FindName("SourceBox")).SelectedIndex);
+                Assert.False(((Button)view.FindName("PrepareRecordButton")).IsEnabled);
+                ((ComboBox)view.FindName("SourceBox")).SelectedIndex = 0;
+                DlssFeedbackTests.PumpUntil(() => ((Button)view.FindName("SaveBaselineButton")).IsEnabled);
+                Click(view, "SaveBaselineButton"); Assert.Equal("1920", GameConfigBaselines.Load(path, a)!.Values["width"]);
+                Write(a, Ini("1280", "960", true)); Click(view, "SaveBaselineButton");
+                Assert.Equal(Str.T("Str.TuningConfigChanged"), ((TextBlock)view.FindName("StatusText")).Text);
                 Assert.Equal("1920", GameConfigBaselines.Load(path, a)!.Values["width"]);
-                Click(window, "ReloadButton"); DlssFeedbackTests.PumpUntil(() => ((Button)window.FindName("SaveBaselineButton")).IsEnabled);
-                Assert.Contains("2", ((TextBlock)window.FindName("BaselineStatus")).Text);
+                Click(view, "ReloadButton"); DlssFeedbackTests.PumpUntil(() => ((Button)view.FindName("SaveBaselineButton")).IsEnabled);
+                Assert.Contains("2", ((TextBlock)view.FindName("BaselineStatus")).Text);
                 foreach (var theme in new[] { "light", "dark" })
                 {
-                    ThemeManager.SetMode(theme); ((ScrollViewer)window.FindName("ContentScroll")).ScrollToHome(); Render(window, "valorant-config-" + theme);
-                    ((ScrollViewer)window.FindName("ContentScroll")).ScrollToEnd(); Render(window, "valorant-config-bottom-" + theme);
+                    ThemeManager.SetMode(theme); ((ScrollViewer)view.FindName("ContentScroll")).ScrollToHome(); Render(window, "valorant-config-" + theme);
+                    ((ScrollViewer)view.FindName("ContentScroll")).ScrollToEnd(); Render(window, "valorant-config-bottom-" + theme);
                 }
-                ((ComboBox)window.FindName("SourceBox")).SelectedIndex = 1;
-                DlssFeedbackTests.PumpUntil(() => ((Button)window.FindName("SaveBaselineButton")).IsEnabled);
+                ((ComboBox)view.FindName("SourceBox")).SelectedIndex = 1;
+                DlssFeedbackTests.PumpUntil(() => ((Button)view.FindName("SaveBaselineButton")).IsEnabled);
                 Assert.Null(GameConfigBaselines.Load(path, b)); Assert.Equal("1920", GameConfigBaselines.Load(path, a)!.Values["width"]);
-                var recordDialog = new GameTuningWindow(path, [b]) { Owner = window };
-                DlssFeedbackTests.PrepareBackgroundWindow(recordDialog); Exception? modalError = null;
-                recordDialog.Loaded += (_, _) => recordDialog.Dispatcher.BeginInvoke(() =>
-                {
-                    try { DlssFeedbackTests.PumpUntil(() => ((Button)recordDialog.FindName("PrepareRecordButton")).IsEnabled); Click(recordDialog, "PrepareRecordButton"); }
-                    catch (Exception ex) { modalError = ex; recordDialog.Close(); }
-                });
-                Assert.True(recordDialog.ShowDialog()); Assert.Null(modalError);
-                var conditions = Assert.IsType<SessionConditions>(recordDialog.Recording);
+                SessionConditions? requested = null;
+                view.RecordingRequested += value => requested = value;
+                ((RadioButton)view.FindName("BenchTab")).IsChecked = true;
+                Assert.True(((Button)view.FindName("PrepareRecordButton")).IsVisible);
+                Click(view, "PrepareRecordButton");
+                var conditions = Assert.IsType<SessionConditions>(requested);
+                Assert.Same(conditions, view.Recording);
                 using var service = new PerformanceSessionService(); var page = new SessionView(service);
                 var host = new Window { Width = 1000, Height = 700, Content = page }; DlssFeedbackTests.PrepareBackgroundWindow(host); host.Show();
                 try
@@ -152,7 +153,7 @@ public sealed class CompetitiveTuningTests
     }
 
     [Fact]
-    public void Specialized_windows_render_each_game_and_cs2_commands_and_reviewed_driver_apply_restore_are_real_interactions()
+    public void Specialized_views_render_each_game_and_cs2_commands_and_reviewed_driver_apply_restore_are_real_interactions()
     {
         if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(CompetitiveTuningTests)); return; }
         ReadabilityAndFramesUiTests.RunUi((app, root) =>
@@ -163,33 +164,34 @@ public sealed class CompetitiveTuningTests
                 var path = Write(Path.Combine(root, exe), "never run"); AppState.GamePath = path; StateStore.AddGame(path);
                 var p = api.AddProfile(exe, exe); var savesBefore = api.SaveCount;
                 var file = Write(Path.Combine(root, exe + ".txt"), kind == CompetitiveGame.Cs2 ? Cs2 : Ini()); var bytes = File.ReadAllBytes(file);
-                var window = new GameTuningWindow(path, [file]) { Width = 860, Height = 580 }; app.MainWindow = window;
+                var view = new GameTuningView(path, [file]);
+                var window = new Window { Content = view, Width = 860, Height = 580 }; app.MainWindow = window;
                 DlssFeedbackTests.PrepareBackgroundWindow(window); window.Show();
                 try
                 {
-                    ((RadioButton)window.FindName("DriverTab")).IsChecked = true;
-                    DlssFeedbackTests.PumpUntil(() => ((Button)((GameDriverSettings)window.FindName("DriverSettings")).FindName("ApplyDriverButton")).IsEnabled);
-                    Assert.Equal(kind == CompetitiveGame.Cs2 ? Visibility.Visible : Visibility.Collapsed, ((RadioButton)window.FindName("Cs2Tab")).Visibility);
-                    ((RadioButton)window.FindName("DriverTab")).IsChecked = true;
-                    ((ComboBox)((GameDriverSettings)window.FindName("DriverSettings")).FindName("SyncBox")).SelectedIndex = 2;
-                    var blocked = window.ChangeDriverAsync(false); DlssFeedbackTests.PumpUntil(() => blocked.IsCompleted); blocked.GetAwaiter().GetResult();
+                    ((RadioButton)view.FindName("DriverTab")).IsChecked = true;
+                    DlssFeedbackTests.PumpUntil(() => ((Button)((GameDriverSettings)view.FindName("DriverSettings")).FindName("ApplyDriverButton")).IsEnabled);
+                    Assert.Equal(kind == CompetitiveGame.Cs2 ? Visibility.Visible : Visibility.Collapsed, ((RadioButton)view.FindName("Cs2Tab")).Visibility);
+                    ((RadioButton)view.FindName("DriverTab")).IsChecked = true;
+                    ((ComboBox)((GameDriverSettings)view.FindName("DriverSettings")).FindName("SyncBox")).SelectedIndex = 2;
+                    var blocked = view.ChangeDriverAsync(false); DlssFeedbackTests.PumpUntil(() => blocked.IsCompleted); blocked.GetAwaiter().GetResult();
                     Assert.Equal(savesBefore, api.SaveCount); // Unconfirmed VRR does not open an apply confirmation or save.
-                    ((CheckBox)((GameDriverSettings)window.FindName("DriverSettings")).FindName("VrrConfirmed")).IsChecked = true;
-                    ((CheckBox)((GameDriverSettings)window.FindName("DriverSettings")).FindName("BackgroundCheck")).IsChecked = true;
+                    ((CheckBox)((GameDriverSettings)view.FindName("DriverSettings")).FindName("VrrConfirmed")).IsChecked = true;
+                    ((CheckBox)((GameDriverSettings)view.FindName("DriverSettings")).FindName("BackgroundCheck")).IsChecked = true;
                     foreach (var theme in new[] { "light", "dark" })
                     {
-                        ThemeManager.SetMode(theme); ((ScrollViewer)window.FindName("ContentScroll")).ScrollToHome(); Render(window, kind + "-driver-" + theme);
-                        ((ScrollViewer)window.FindName("ContentScroll")).ScrollToEnd(); Render(window, kind + "-driver-bottom-" + theme);
+                        ThemeManager.SetMode(theme); ((ScrollViewer)view.FindName("ContentScroll")).ScrollToHome(); Render(window, kind + "-driver-" + theme);
+                        ((ScrollViewer)view.FindName("ContentScroll")).ScrollToEnd(); Render(window, kind + "-driver-bottom-" + theme);
                     }
                     DialogService.PrepareWindowForTest = dialog => { DlssFeedbackTests.PrepareBackgroundWindow(dialog); dialog.Loaded += (_, _) => dialog.Dispatcher.BeginInvoke(() => dialog.DialogResult = true); };
-                    var apply = window.ChangeDriverAsync(false); DlssFeedbackTests.PumpUntil(() => apply.IsCompleted); apply.GetAwaiter().GetResult();
+                    var apply = view.ChangeDriverAsync(false); DlssFeedbackTests.PumpUntil(() => apply.IsCompleted); apply.GetAwaiter().GetResult();
                     Assert.Equal(30u, p.Settings[DisplayQualityService.BackgroundFrameRateLimitId]);
-                    var restore = window.ChangeDriverAsync(true); DlssFeedbackTests.PumpUntil(() => restore.IsCompleted); restore.GetAwaiter().GetResult();
+                    var restore = view.ChangeDriverAsync(true); DlssFeedbackTests.PumpUntil(() => restore.IsCompleted); restore.GetAwaiter().GetResult();
                     Assert.False(p.Settings.ContainsKey(DisplayQualityService.BackgroundFrameRateLimitId));
                     if (kind == CompetitiveGame.Cs2)
                     {
-                        ((RadioButton)window.FindName("Cs2Tab")).IsChecked = true; string? copied = null; window.CopyText = text => copied = text;
-                        ((TextBox)window.FindName("Cs2Foreground")).Text = "360"; ((TextBox)window.FindName("Cs2Menu")).Text = "90"; Click(window, "CopyCommandButton");
+                        ((RadioButton)view.FindName("Cs2Tab")).IsChecked = true; string? copied = null; view.CopyText = text => copied = text;
+                        ((TextBox)view.FindName("Cs2Foreground")).Text = "360"; ((TextBox)view.FindName("Cs2Menu")).Text = "90"; Click(view, "CopyCommandButton");
                         Assert.Equal("fps_max 360; fps_max_ui 90", copied);
                         foreach (var theme in new[] { "light", "dark" }) { ThemeManager.SetMode(theme); Render(window, "cs2-commands-" + theme); }
                     }
@@ -198,13 +200,15 @@ public sealed class CompetitiveTuningTests
                 finally { window.Close(); }
             }
             api.SimulateMissingDriver = true;
-            var unavailable = new GameTuningWindow(Path.Combine(root, "cs2.exe"), []); app.MainWindow = unavailable;
+            AppState.GamePath = Path.Combine(root, "cs2.exe");
+            var missing = new GameTuningView(AppState.GamePath, []);
+            var unavailable = new Window { Content = missing }; app.MainWindow = unavailable;
             DlssFeedbackTests.PrepareBackgroundWindow(unavailable); unavailable.Show();
             try
             {
-                ((RadioButton)unavailable.FindName("DriverTab")).IsChecked = true;
-                DlssFeedbackTests.PumpUntil(() => ((TextBlock)((GameDriverSettings)unavailable.FindName("DriverSettings")).FindName("DriverCurrent")).Text.Length > 0);
-                Assert.False(((Button)((GameDriverSettings)unavailable.FindName("DriverSettings")).FindName("ApplyDriverButton")).IsEnabled);
+                ((RadioButton)missing.FindName("DriverTab")).IsChecked = true;
+                DlssFeedbackTests.PumpUntil(() => ((TextBlock)((GameDriverSettings)missing.FindName("DriverSettings")).FindName("DriverCurrent")).Text.Length > 0);
+                Assert.False(((Button)((GameDriverSettings)missing.FindName("DriverSettings")).FindName("ApplyDriverButton")).IsEnabled);
             }
             finally { unavailable.Close(); }
         });

@@ -64,14 +64,26 @@ public partial class MainWindow
 
     public void NavigateTo(string key)
     {
-        if (key == "deltafix")
+        if (key == "tuning")
+        {
+            if (PageHost.Content is GameLibraryView library)
+            {
+                if (!library.OpenSelectedTuning()) OpenTuningSection("pick");
+                return;
+            }
+            OpenTuningSection(null);
+            return;
+        }
+        if (key is "deltafix" or "filters:delta-fix")
         {
             OpenDeltaFix(AppState.GamePath);
             return;
         }
         if (!_pageFactories.ContainsKey(key))
             return;
+        if (TuningBusy()) return;
         var page = GetPage(key);
+        if (_tuningReturnRoute != key) _tuningReturnRoute = null;
         SwitchPage(key, page);
         if (key == "opt" && page is OptimizeView opt)
             opt.ReloadFromState();
@@ -154,8 +166,9 @@ public partial class MainWindow
         if (section is null || section.SubItems.Count == 0)
         {
             _activeSectionKey = section?.Key;
-            SubNavBar.Visibility = Visibility.Collapsed;
-            SubNavActions.Visibility = Visibility.Collapsed;
+            SubNavTabs.Children.Clear();
+            SubNavBar.Visibility = SubNavActions.Visibility = _tuningReturnRoute == activeRoute
+                ? Visibility.Visible : Visibility.Collapsed;
             return;
         }
 
@@ -185,9 +198,7 @@ public partial class MainWindow
                 tab.IsChecked = isCurrent;
         }
 
-        var showGameActions = string.Equals(section.Key, "games", StringComparison.Ordinal);
-        SubNavActions.Visibility = showGameActions ? Visibility.Visible : Visibility.Collapsed;
-        if (showGameActions) UpdateSubNavTuningState();
+        SubNavActions.Visibility = _tuningReturnRoute == activeRoute ? Visibility.Visible : Visibility.Collapsed;
         SubNavBar.Visibility = Visibility.Visible;
     }
 
@@ -248,18 +259,24 @@ public partial class MainWindow
 
     internal Task<bool> RefreshDetectionAsync() => ((DetectView)GetPage("detect")).RunDetectionAsync();
 
-    /// <summary>0.2.0 M2：概览页切换游戏后，同步检测页（未创建则创建）状态到当前游戏。</summary>
+    /// <summary>切换游戏只同步已打开过的检测页，保持首次访问按需加载。</summary>
     internal void NotifyGameSwitched()
     {
-        UpdateSubNavTuningState();
-        if (GetPage("detect") is DetectView detect)
+        if (_tuningReturnRoute is not null && !string.Equals(_returnGame, AppState.GamePath, StringComparison.OrdinalIgnoreCase))
+        {
+            _tuningReturnRoute = null;
+            if (_currentRoute is not null) SyncNavigationState(_currentRoute);
+        }
+        if (PageHost.Content is GameTuningWorkspace workspace) workspace.Synchronize();
+        if (_pageCache.TryGetValue("detect", out var page) && page is DetectView detect)
             detect.OnGameSwitched();
     }
 
     /// <summary>0.2.2 M2 收尾：接入游戏上下文服务（忙检数据源 + 自动补检测）。</summary>
     private void HookGameContextService()
     {
-        GameContextService.IsBusyProvider = () => _pageCache.TryGetValue("detect", out var page)
+        GameContextService.IsBusyProvider = () => PageHost.Content is GameTuningWorkspace { IsBusy: true }
+            || _pageCache.TryGetValue("detect", out var page)
             && page is DetectView d && d.DetectionInFlight;
         GameContextService.GameSwitched += () =>
         {
@@ -293,12 +310,7 @@ public partial class MainWindow
 
     internal void OpenDeltaFixFromHome() => OpenDeltaFix(AppState.GamePath);
 
-    internal void OpenDeltaFix(string? gameExe)
-    {
-        var page = (DeltaFixView)GetPage("deltafix");
-        SwitchPage("deltafix", page);
-        page.Reload(gameExe);
-    }
+    internal void OpenDeltaFix(string? gameExe) => OpenTuningSection("cache", gameExe);
 
     /// <summary>
     /// 控制台概览首次「基础建议」（P3-9）：先到检测页做一次只读体检建立信任与基线，

@@ -188,6 +188,12 @@ public partial class App : Application
                     mainWindow.ShowInTaskbar = wantedTaskbar;
                     mainWindow.Opacity = 1;
                     mainWindow.Activate();
+                    if (e.Args is [AdminHelper.ReviewVerb, ..])
+                    {
+                        if (AdminHelper.ReadReview(e.Args, AppState.GamePath) is { } ids)
+                            mainWindow.ReviewOptimizationItems(ids);
+                        else DialogService.Warning(Str.T("Str.ReviewTitle"), Str.T("Str.ReviewResumeInvalid"));
+                    }
                 }
                 catch { /* 显形失败按原样显示，不阻塞启动 */ }
                 void QueueStartupIntro()

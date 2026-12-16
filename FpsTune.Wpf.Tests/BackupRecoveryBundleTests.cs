@@ -40,6 +40,31 @@ public sealed class BackupRecoveryBundleTests : IDisposable
         BackupService.AppendCapture(file, "transparency-off", null); _value = 0;
         return file;
     }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Unreadable_compression_only_blocks_its_own_record(bool selective)
+    {
+        var file = Pending();
+        BackupService.CompleteCapture(file, new("transparency-off", "", true, true, false, ""));
+        try
+        {
+            MemoryCompression.ReadOverride = () => true;
+            BackupService.AppendCapture(file, MemoryCompression.Id, null);
+            MemoryCompression.ReadOverride = () => false;
+            BackupService.CompleteCapture(file, new(MemoryCompression.Id, "", true, true, false, ""));
+            var reads = 0;
+            MemoryCompression.ReadOverride = () => { reads++; throw new InvalidOperationException("CIM unavailable"); };
+            var result = BackupService.RestoreSystemBackups(selective ? ["transparency-off"] : null, file);
+            if (selective) Assert.Empty(result.Failures);
+            else Assert.Contains(MemoryCompression.Id, Assert.Single(result.Failures));
+            Assert.Equal(selective ? 0 : 1, reads);
+            Assert.Equal(1, _restores);
+            Assert.False(BackupService.ReadRecords(file).Single(r => r.Id == MemoryCompression.Id).Restored);
+        }
+        finally { MemoryCompression.ReadOverride = null; }
+    }
+
     [Fact]
     public void Interrupted_review_keeps_original_and_unlocks_restore_only_after_confirmation()
     {

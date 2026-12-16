@@ -15,6 +15,9 @@ public sealed record ComparisonSetup(string Scene, string Quality, ComparisonFra
 
 public sealed record ComparisonCaptureConditions(ComparisonSetup Setup, IReadOnlyDictionary<string, string>? GameSettings)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ConfigKey { get; init; }
+
     internal static ComparisonCaptureConditions Collect(string? path, ComparisonSetup setup)
     {
         var normalized = setup with
@@ -39,7 +42,7 @@ public sealed record ComparisonCaptureConditions(ComparisonSetup Setup, IReadOnl
     {
         if (a?.Setup.IsComplete != true || b?.Setup.IsComplete != true)
             return "Str.ComparisonConditionsIncomplete";
-        if (a.Setup != b.Setup || (a.GameSettings is null) != (b.GameSettings is null)
+        if (a.ConfigKey != b.ConfigKey || a.Setup != b.Setup || (a.GameSettings is null) != (b.GameSettings is null)
             || a.GameSettings is { } first && b.GameSettings is { } second
             && (first.Count != second.Count || first.Any(entry => second.GetValueOrDefault(entry.Key) != entry.Value)))
             return "Str.ComparisonConditionsChanged";

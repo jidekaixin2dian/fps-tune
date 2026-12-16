@@ -1,11 +1,11 @@
 # FPS 帧律 · fps-tune
 
-[简体中文](README.md) · [English](README.en.md) · [官方下载](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.3)
+[简体中文](README.md) · [English](README.en.md) · [官方下载](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.4)
 
 面向 Windows 玩家的系统设置调校与性能测量工具：检测 → 审阅 → 应用 → 实测 → 还原。
 提供桌面界面和命令行两种使用方式。
 
-[![release](https://img.shields.io/github/v/release/jidekaixin2dian/fps-tune?style=flat)](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.3)
+[![release](https://img.shields.io/github/v/release/jidekaixin2dian/fps-tune?style=flat)](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.4)
 ![platform](https://img.shields.io/badge/Windows-10%2F11%20x64-blue?style=flat)
 [![license](https://img.shields.io/github/license/jidekaixin2dian/fps-tune?style=flat)](LICENSE)
 [![build](https://img.shields.io/github/actions/workflow/status/jidekaixin2dian/fps-tune/build.yml?branch=main&label=build&style=flat)](https://github.com/jidekaixin2dian/fps-tune/actions/workflows/build.yml)
@@ -13,14 +13,14 @@
 
 ## 版本与下载
 
-**[v0.9.3](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.3)** 适用于支持 .NET 10 的 Windows 10/11 x64。首次安装推荐离线完整版，应用内更新也使用这份安装包。
+**[v0.9.4](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v0.9.4)** 适用于支持 .NET 10 的 Windows 10/11 x64。首次安装推荐离线完整版，应用内更新也使用这份安装包。
 
 | 文件 | 用途 |
 |---|---|
-| [FpsTune-Setup-0.9.3.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.3/FpsTune-Setup-0.9.3.exe) | **离线完整版**，自带 .NET 运行库，安装时可断网。 |
-| [FpsTune-Setup-Lite-0.9.3.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.3/FpsTune-Setup-Lite-0.9.3.exe) | **轻量在线版**，缺少运行库时从微软下载。 |
-| [FpsTune-Portable-0.9.3.zip](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.3/FpsTune-Portable-0.9.3.zip) | **便携版**，解压后运行。需预装 [.NET 10 Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)（x64，10.0.12 或同系列更新补丁）。 |
-| [SHA256SUMS-v0.9.3.txt](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.3/SHA256SUMS-v0.9.3.txt) | 用 `Get-FileHash -Algorithm SHA256 <文件>` 核对下载文件。 |
+| [FpsTune-Setup-0.9.4.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.4/FpsTune-Setup-0.9.4.exe) | **离线完整版**，自带 .NET 运行库，安装时可断网。 |
+| [FpsTune-Setup-Lite-0.9.4.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.4/FpsTune-Setup-Lite-0.9.4.exe) | **轻量在线版**，缺少运行库时从微软下载。 |
+| [FpsTune-Portable-0.9.4.zip](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.4/FpsTune-Portable-0.9.4.zip) | **便携版**，解压后运行。需预装 [.NET 10 Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)（x64，10.0.12 或同系列更新补丁）。 |
+| [SHA256SUMS-v0.9.4.txt](https://github.com/jidekaixin2dian/fps-tune/releases/download/v0.9.4/SHA256SUMS-v0.9.4.txt) | 用 `Get-FileHash -Algorithm SHA256 <文件>` 核对下载文件。 |
 
 当前程序未做代码签名，Windows 可能提示未知发布者。运行前核对来源及校验值；校验值用于检查内容一致性，不能替代发布者签名。
 便携包和安装包均包含完整 LICENSE 与第三方声明；软件「设置 → 关于 → 开源许可」和 CLI `-License` 也可查看全文。
@@ -62,9 +62,10 @@
 ## 当前功能
 
 - **工作台与紧凑控制台**：首页顶部显示实时资源占用和优化达标数，下面是开局准备、一键优化和常用入口。支持深浅主题和主题切换过渡，单层微对比边框、同心圆角与底色按钮；暗色强调字重自动减一档，文件名截断保留扩展名，指标使用等宽数字。展开与收起平滑反转，保存操作短回弹；可使用本地图片作为背景。低配模式或 Windows 关闭动画时直接切换。
-- **检测与系统调校**：目录共 51 项，逐项展示当前状态、权限、重启要求和副作用。内置 6 档预设（保守 3 项、均衡 4 项、竞技 17 项、画面 8 项、笔记本 10 项、直播 11 项），也可自定义选择。应用、一键优化或还原后自动重新检测，同步项目状态与首页建议。
+- **检测与系统调校**：目录共 53 项，逐项展示当前状态、权限、重启要求和副作用。内置 6 档预设（保守 3 项、均衡 4 项、竞技 17 项、画面 8 项、笔记本 10 项、直播 11 项），也可自定义选择。应用、一键优化或还原后自动重新检测，同步项目状态与首页建议。
 - **开局准备**：为当前游戏保存专属方案，或使用通用默认；组合内存整理、SDR 画面滤镜、数字振动和目标显示器，开局前一键执行。可选完整整理（受保护后台工作集 + 全部待机缓存），显示阶段与结果，可停止后续步骤；旧方案保持原范围。
 - **游戏限帧**：按游戏设置 NVIDIA 前台、后台帧率上限，并可单独还原。
+- **游戏调校**  从首页或游戏库进入，选中游戏后即可查看专项建议。三角洲行动和无畏契约支持只读配置体检，可查看限帧、画质、驱动、滤镜和听声设置，做 60 秒同条件对比。三角洲可排查掉帧，无畏契约可检查 CPU 策略和 DPC 延迟。
 - **游戏库**：独立页面扫描、添加、搜索和重命名游戏，支持移除与撤销，直达所选游戏的检测、准备方案、显示与性能会话。识别三角洲行动、CS2、VALORANT、APEX、PUBG、使命召唤、Fortnite、Warframe 等客户端，支持共享游戏库与手动选择 EXE。识别路径不等于已完成每款游戏的性能或反作弊兼容性验证。
 - **显示与画质**：按游戏调整 NVIDIA DRS / DLSS 配置和 N 卡数字振动；整屏 SDR 支持 11 种画面预设、亮度、对比度、Gamma、暗部提亮及 RGB 调节，逐屏保存原值并可还原。通用屏幕曲线路径适用于支持该接口的 AMD、NVIDIA、Intel 输出；ICC、画面参数与数字振动集中在同一工作区，可叠加调整；用内置已打码实机截图或自己的图片即时对比，直接拖动图中分界查看效果。高级 ICC 支持自选 `.icc` / `.icm` 和关联还原。
 - **分辨率**：在“显示与画质 → 分辨率”选择屏幕，点选 4:3 预设或编辑宽高、锁定比例，默认沿用当前刷新率。支持试用驱动已有模式与创建 NVIDIA 自定义模式；限时确认、小型确认窗口、独立守护回退和一键还原。缩放由驱动验证，未采用请求时说明原因并回退。

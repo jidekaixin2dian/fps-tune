@@ -66,8 +66,14 @@ public class MissingKeySkipTests
         var previousSet = RegistryHelper.SetOverride;
         var written = new List<(RegistryHive Hive, string Path, string Name)>();
         RegistryHelper.KeyExistsOverride = (_, _) => true;
-        RegistryHelper.SnapshotOverride = (_, _, _) => new RegistryHelper.Snapshot(false, null, RegistryValueKind.None);
-        RegistryHelper.SetOverride = (hive, path, name, _, _) => written.Add((hive, path, name));
+        RegistryHelper.SnapshotOverride = (_, _, _) => written.Count == 0
+            ? new(false, null, RegistryValueKind.None) : new(true, 0, RegistryValueKind.DWord);
+        RegistryHelper.SetOverride = (hive, path, name, value, kind) =>
+        {
+            Assert.Equal(0, value);
+            Assert.Equal(RegistryValueKind.DWord, kind);
+            written.Add((hive, path, name));
+        };
         try
         {
             var result = NativeOptimizationEngine.ApplyOneForTest(NvmeItem());

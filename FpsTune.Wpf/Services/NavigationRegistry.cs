@@ -22,7 +22,7 @@ internal static class NavigationRegistry
         new("display", () => new DisplayQualityView(), "Str.NavDisplay", "Str.CommandAliasDisplay"),
         new("filters", () => new FilterView(), "Str.NavFilters", "Str.CommandAliasFilters"),
         new("crosshair", () => new CrosshairView(), "Str.CrosshairTitle", "crosshair overlay reticle"),
-        new("deltafix", () => new DeltaFixView()),
+        new("tuning", () => new GameTuningWorkspace(), "Str.TunePage", "Str.TuneSearch"),
         new("session", () => new SessionView(), "Str.NavSession", "Str.CommandAliasSession"),
         new("backup", () => new BackupLogView(), "Str.NavBackup", "Str.CommandAliasBackup"),
         new("tools", () => new MaintenanceView(), "Str.NavTools", "Str.CommandAliasTools"),
@@ -36,7 +36,7 @@ internal static class NavigationRegistry
         new("games", "games",
         [
             new("games", "Str.SubNavGameList"),
-            new("deltafix", "Str.SubNavDeltaFix"),
+            new("tuning", "Str.TunePage"),
         ]),
         new("system", "quick",
         [

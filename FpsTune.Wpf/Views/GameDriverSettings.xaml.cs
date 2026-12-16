@@ -12,6 +12,7 @@ public partial class GameDriverSettings : UserControl
     private bool _busy, _closed, _driverReady;
     private int _generation;
     internal bool IsBusy => _busy;
+    internal event Action? BusyChanged;
     internal void ShowTargetLabel() => GameTitle.Visibility = Visibility.Visible;
     public GameDriverSettings()
     {
@@ -110,7 +111,7 @@ public partial class GameDriverSettings : UserControl
             return;
         if (!CanAct() || !string.Equals(path, _gamePath, StringComparison.OrdinalIgnoreCase)) return;
 
-        _busy = true; AdvancedWriteButton.IsEnabled = ApplyDriverButton.IsEnabled = false;
+        _busy = true; BusyChanged?.Invoke(); AdvancedWriteButton.IsEnabled = ApplyDriverButton.IsEnabled = false;
         AdvancedStatus.Text = Str.T("Str.Writing");
         var exe = Path.GetFileName(path!);
         var applied = 0; var failures = new List<string>();
@@ -134,7 +135,7 @@ public partial class GameDriverSettings : UserControl
         }
         finally
         {
-            _busy = false;
+            _busy = false; BusyChanged?.Invoke();
             if (!_closed)
             {
                 if (string.Equals(_gamePath, AppState.GamePath, StringComparison.OrdinalIgnoreCase)) await RefreshDriverAsync();
@@ -172,7 +173,7 @@ public partial class GameDriverSettings : UserControl
                 selection.Foreground is null ? Str.T("Str.FrameKeep") : Cap(selection.Foreground), selection.Background is null ? Str.T("Str.FrameKeep") : Cap(selection.Background));
             if (!DialogService.Confirm(Str.T("Str.OptDriverTab"), GameTitle.Text + "\n\n" + details)) return;
             if (!CanAct() || !string.Equals(path, _gamePath, StringComparison.OrdinalIgnoreCase)) return;
-            _busy = true; DriverInputs.IsEnabled = ApplyDriverButton.IsEnabled = RestoreDriverButton.IsEnabled = false;
+            _busy = true; BusyChanged?.Invoke(); DriverInputs.IsEnabled = ApplyDriverButton.IsEnabled = RestoreDriverButton.IsEnabled = false;
             var exe = Path.GetFileName(path!);
             if (restore)
             {
@@ -191,7 +192,7 @@ public partial class GameDriverSettings : UserControl
         catch (Exception ex) { DriverStatus.Text = PrivacyScrub.Sanitize(ex.Message); }
         finally
         {
-            _busy = false; DriverInputs.IsEnabled = true;
+            _busy = false; BusyChanged?.Invoke(); DriverInputs.IsEnabled = true;
             if (!_closed)
             {
                 if (string.Equals(_gamePath, AppState.GamePath, StringComparison.OrdinalIgnoreCase)) await RefreshDriverAsync();

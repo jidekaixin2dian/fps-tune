@@ -150,6 +150,28 @@ internal static class BottleneckDiagnostics
         return maxRatio is >= 8 and <= 36 ? maxRatio * 100 : null;
     }
 
+    // Read only processor policy for tuning. No process, service or virtualization probes.
+    internal static (int? MaxPercent, int? MaxMhz, bool? Hybrid, int? Policy, string? Plan) ReadGameCpu()
+    {
+        var hybrid = CpuTopology.HasHybridCores();
+        try
+        {
+            var plan = NativePowerSettings.RequireActiveGuid();
+            int? Read(string id)
+            {
+                try { return PowerOption.For(id).Read(plan); }
+                catch { return null; }
+            }
+            var percent = Read("cpu-max-ac");
+            var max = Read("cpu-freq-unlock");
+            var policy = hybrid == true ? Read("cpu-pcore-sched") : null;
+            if (string.Equals(plan, NativePowerSettings.RequireActiveGuid(), StringComparison.OrdinalIgnoreCase))
+                return (percent, max, hybrid, policy, plan);
+        }
+        catch { }
+        return (null, null, hybrid, null, null);
+    }
+
     private static int? TryReadActiveAc(string settingGuid)
     {
         try

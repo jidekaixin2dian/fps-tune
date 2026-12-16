@@ -57,7 +57,7 @@ public sealed class IccCurveReaderTests
     }
 
     [Fact]
-    public void Generated_presets_carry_a_vcgt_calibration_table_like_1u()
+    public void Generated_presets_carry_a_vcgt_calibration_table()
     {
         var parsed = 0;
         foreach (var preset in Enum.GetValues<IccFilterPreset>())

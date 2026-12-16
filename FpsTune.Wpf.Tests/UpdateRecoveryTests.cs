@@ -39,7 +39,18 @@ public sealed class UpdateRecoveryTests : IDisposable
         UpdateRecovery.InstallDirectoryOverride = null;
         UserDataPaths.RootOverride = null;
         DiagnosticReportExporter.BaseDirOverride = null;
-        Directory.Delete(_root, true);
+        // The OS can briefly retain the worker's working directory after process exit.
+        // Only retry a Windows sharing violation on this fixture. A persistent lock still fails the test.
+        const int sharingViolation = 32;
+        var elapsed = Stopwatch.StartNew();
+        while (true)
+        {
+            try { Directory.Delete(_root, true); break; }
+            catch (IOException ex) when ((ex.HResult & 0xffff) == sharingViolation && elapsed.ElapsedMilliseconds < 2000)
+            {
+                Thread.Sleep(50);
+            }
+        }
     }
     internal static UpdateInfo Info(string tag = "v0.2.8-beta", bool directoryInstaller = false)
     {
@@ -361,6 +372,7 @@ public sealed class UpdateRecoveryTests : IDisposable
         Assert.Throws<InvalidOperationException>(() => UpdateWorker.Start(attempt, default));
         Assert.Equal("failed", UpdateRecovery.Recent()!.Status);
         Assert.Equal("verify-package", UpdateRecovery.Recent()!.Stage);
+        WaitUntil(() => !UpdateRecovery.ProcessMatches(UpdateRecovery.Recent()!.WorkerId, UpdateRecovery.Recent()!.WorkerStartedTicks));
         Assert.False(File.Exists(UpdateRecovery.PackagePath(package) + ".args"));
     }
     [Fact]

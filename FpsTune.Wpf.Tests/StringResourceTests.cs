@@ -38,6 +38,30 @@ public class StringResourceTests
         throw new InvalidOperationException("未定位到仓库根");
     }
 
+    [Theory]
+    [InlineData("Regular")]
+    [InlineData("Medium")]
+    [InlineData("SemiBold")]
+    public void Bundled_font_covers_localized_text_and_catalog(string weight)
+    {
+        var root = RepoRoot();
+        var app = Path.Combine(root, "FpsTune.Wpf");
+        var font = new System.Windows.Media.GlyphTypeface(
+            new Uri(Path.Combine(app, "Assets", "Fonts", $"FpsTuneText-{weight}.ttf")));
+        var strings = System.Xml.Linq.XDocument.Load(Path.Combine(app, "Resources", "Strings.zh-CN.xaml"))
+            .Root!.Elements().Select(element => element.Value);
+        using var catalog = System.Text.Json.JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "catalog", "catalog.json")));
+        var labels = catalog.RootElement.GetProperty("items").EnumerateArray()
+            .SelectMany(item => item.EnumerateObject())
+            .Where(p => p.Name is "name" or "description" or "sideEffect")
+            .Select(p => p.Value.GetString() ?? "");
+        var codes = string.Concat(strings.Concat(labels)).EnumerateRunes()
+            .Select(r => r.Value).Where(c => c >= 0x2E80).Distinct().ToArray();
+        Assert.NotEmpty(codes);
+        var missing = codes.Where(c => !font.CharacterToGlyphMap.ContainsKey(c)).Select(c => $"U+{c:X4}");
+        Assert.Empty(missing);
+    }
+
     private static SortedSet<string> ReadKeys(string locale)
         => new(KeyDecl.Matches(
                    File.ReadAllText(Path.Combine(RepoRoot(), "FpsTune.Wpf", "Resources", $"Strings.{locale}.xaml")))

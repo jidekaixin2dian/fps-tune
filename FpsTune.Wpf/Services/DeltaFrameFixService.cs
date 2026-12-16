@@ -23,9 +23,12 @@ public sealed record DeltaFrameScan(
     internal DeltaRestoreTarget? PsoRestore { get; init; }
     internal DeltaRestoreTarget? SavedRestore { get; init; }
     internal DeltaRestoreTarget? DxRestore { get; init; }
+    internal SharedCachePlan? CachePlan { get; init; }
     internal string? PreviousPsoBackup { get; init; }
     internal string? PreviousSavedBackup { get; init; }
 }
+
+internal sealed record SharedCachePlan(string Game, string Directory, string? Live, DeltaRestoreTarget? Restore, string? Original);
 
 internal sealed record DeltaRestoreTarget(string Backup, string Directory, bool HasCurrent);
 
@@ -73,7 +76,8 @@ public static class DeltaFrameFixService
             var install = ResolveInstall(gameExe);
             var psoBytes = DirectorySize(install.Pso);
             var savedBytes = DirectorySize(install.Saved, install.Pso);
-            var (dxBytes, dx, dxError) = ScanDxCache();
+            var (dxBytes, plan, dxError) = ScanDxCache(install, gameExe!);
+            var dx = plan?.Restore;
             var previousPso = FindPreviousBackup(install.PreviousPso);
             var previousSaved = FindPreviousBackup(install.PreviousSaved);
             var pso = FindRestoreTarget(install.Pso) ?? previousPso;
@@ -84,6 +88,7 @@ public static class DeltaFrameFixService
                 PsoRestore = pso,
                 SavedRestore = saved,
                 DxRestore = dx,
+                CachePlan = plan,
                 PreviousPsoBackup = previousPso?.Backup,
                 PreviousSavedBackup = previousSaved?.Backup,
             };
@@ -94,55 +99,39 @@ public static class DeltaFrameFixService
         }
     }
 
-    public static DeltaFixStep FixPsoCache(string? gameExe)
-        => WithClosedGame(gameExe, "Str.DeltaFixPsoName", install =>
-            [ChangeDirectory(install.Pso, "Str.DeltaFixPsoName", RenameDirectory)])[0];
+    // Legacy callers can still inspect their backups, but no operation targets a game directory.
+    private static DeltaFixStep ReadOnly() => new(Str.T("Str.DeltaFixSavedName"), false, Str.T("Str.TuneGameReadOnly"));
+    public static DeltaFixStep FixPsoCache(string? gameExe) => ReadOnly();
+    public static IReadOnlyList<DeltaFixStep> FixLegacy(string? gameExe) => [ReadOnly()];
+    public static DeltaFixStep RestorePsoCache(string? gameExe) => ReadOnly();
+    public static DeltaFixStep RestoreSaved(string? gameExe) => ReadOnly();
+    public static IReadOnlyList<DeltaFixStep> RestoreLegacy(string? gameExe) => [ReadOnly()];
 
-    public static IReadOnlyList<DeltaFixStep> FixLegacy(string? gameExe)
-        => WithClosedGame(gameExe, "Str.DeltaFixSavedName", install =>
+    internal static DeltaFixStep ChangeSharedCache(string? gameExe, SharedCachePlan confirmed, bool restore)
+    {
+        var name = Str.T("Str.DeltaFixDxName");
+        try
         {
-            if (!DirectoryExistsSafely(install.Saved))
-                return [new(Str.T("Str.DeltaFixSavedName"), false, Str.T("Str.DeltaFixNoSaved"))];
-            var dx = DxCacheDir();
-            DirectoryExistsSafely(dx);
-            var saved = ChangeDirectory(install.Saved, "Str.DeltaFixSavedName", RenameDirectory);
-            if (!saved.Succeeded) return [saved];
-            return [saved, ChangeDirectory(dx, "Str.DeltaFixDxName", RenameDirectory)];
-        });
-
-    public static DeltaFixStep RestorePsoCache(string? gameExe) => RestorePsoCache(gameExe, null);
-
-    internal static DeltaFixStep RestorePsoCache(string? gameExe, DeltaRestoreTarget? confirmed)
-        => WithClosedGame(gameExe, "Str.DeltaFixPsoName", install =>
-            [Restore(install.Pso, install.PreviousPso, "Str.DeltaFixPsoName", confirmed)])[0];
-
-    public static DeltaFixStep RestoreSaved(string? gameExe)
-        => WithClosedGame(gameExe, "Str.DeltaFixSavedName", install =>
-            [Restore(install.Saved, install.PreviousSaved, "Str.DeltaFixSavedName")])[0];
-
-    public static DeltaFixStep RestoreDxCache() => RestoreDxCache(AppState.GamePath);
-
-    public static DeltaFixStep RestoreDxCache(string? gameExe)
-        => WithClosedGame(gameExe, "Str.DeltaFixDxName", _ => [RestoreDx()])[0];
-
-    public static IReadOnlyList<DeltaFixStep> RestoreLegacy(string? gameExe)
-        => WithClosedGame(gameExe, "Str.DeltaFixSavedName", install =>
-        [
-            Restore(install.Saved, install.PreviousSaved, "Str.DeltaFixSavedName"),
-            RestoreDx(),
-        ]);
-
-    internal static IReadOnlyList<DeltaFixStep> RestoreLegacy(
-        string? gameExe, DeltaRestoreTarget? confirmedSaved, DeltaRestoreTarget? confirmedDx)
-        => WithClosedGame(gameExe, "Str.DeltaFixSavedName", install =>
+            using var gate = SystemMutationGate.Acquire();
+            var install = ResolveInstall(gameExe);
+            RequireGameExited();
+            var plan = InspectSharedCache(install, gameExe!, true, out _);
+            if (confirmed != plan) throw new IOException(Str.T("Str.DeltaFixPathChanged"));
+            if (restore)
+            {
+                if (plan.Restore is not { } source) return new(name, false, Str.T("Str.DeltaFixRestoreNothing"));
+                if (source.HasCurrent) return RestoreKeepingCurrent(source, name);
+                MoveDirectory(source.Backup, source.Directory);
+                return new(name, true, Str.T("Str.DeltaFixRestored", source.Directory));
+            }
+            if (plan.Live is null) return new(name, false, Str.T("Str.DeltaFixNothingToClean"));
+            return RenameDirectory(plan.Directory, name);
+        }
+        catch (Exception ex) when (IsPathError(ex) || ex is TimeoutException)
         {
-            var steps = new List<DeltaFixStep>(2);
-            if (confirmedSaved is not null)
-                steps.Add(Restore(install.Saved, install.PreviousSaved, "Str.DeltaFixSavedName", confirmedSaved));
-            if (confirmedDx is not null)
-                steps.Add(RestoreDx(confirmedDx));
-            return steps;
-        });
+            return new(name, false, OperationDiagnostics.Scrub(ex.Message));
+        }
+    }
 
     private static Installation ResolveInstall(string? gameExe)
     {
@@ -150,6 +139,7 @@ public static class DeltaFrameFixService
             throw new InvalidDataException(Str.T("Str.DeltaFixNeedGame"));
         var exe = LocalPath(gameExe!);
         var exeDir = Path.GetDirectoryName(exe)!;
+        CheckAncestors(exeDir);
         if (!DirectoryExistsSafely(exeDir) || ReadAttributes(exe) is not { } attrs || attrs.HasFlag(FileAttributes.Directory))
             throw new InvalidDataException(Str.T("Str.DeltaFixNeedGame"));
         RejectLink(exe, attrs);
@@ -167,47 +157,74 @@ public static class DeltaFrameFixService
         return new(root, saved, Path.Combine(saved, "PSOCache"), modern ? Path.Combine(exeDir, "Saved") : null);
     }
 
-    private static IReadOnlyList<DeltaFixStep> WithClosedGame(
-        string? gameExe, string nameKey, Func<Installation, IReadOnlyList<DeltaFixStep>> change)
+    private static (long Bytes, SharedCachePlan? Plan, string? Error) ScanDxCache(Installation install, string game)
     {
         try
         {
-            using var gate = SystemMutationGate.Acquire();
-            var install = ResolveInstall(gameExe);
-            RequireGameExited();
-            return change(install);
-        }
-        catch (Exception ex) when (IsPathError(ex) || ex is TimeoutException)
-        {
-            return [new(Str.T(nameKey), false, PrivacyScrub.Sanitize(ex.Message))];
-        }
-    }
-
-    private static DeltaFixStep ChangeDirectory(string dir, string nameKey, Func<string, string, DeltaFixStep> change)
-    {
-        var name = Str.T(nameKey);
-        try { return change(dir, name); }
-        catch (Exception ex) when (IsPathError(ex)) { return new(name, false, PrivacyScrub.Sanitize(ex.Message)); }
-    }
-
-    private static DeltaFixStep RestoreDx(DeltaRestoreTarget? confirmed = null)
-    {
-        try { return Restore(DxCacheDir(), null, "Str.DeltaFixDxName", confirmed); }
-        catch (Exception ex) when (IsPathError(ex))
-        { return new(Str.T("Str.DeltaFixDxName"), false, PrivacyScrub.Sanitize(ex.Message)); }
-    }
-
-    private static (long Bytes, DeltaRestoreTarget? Restore, string? Error) ScanDxCache()
-    {
-        try
-        {
-            var dx = DxCacheDir();
-            return (DirectorySize(dx), FindRestoreTarget(dx), null);
+            var plan = InspectSharedCache(install, game, false, out var bytes);
+            return (bytes, plan, null);
         }
         catch (Exception ex) when (IsPathError(ex))
         {
-            return (0, null, PrivacyScrub.Sanitize(ex.Message));
+            return (0, null, OperationDiagnostics.Scrub(ex.Message));
         }
+    }
+
+    private static void CheckAncestors(string directory)
+    {
+        for (var current = new DirectoryInfo(directory); current is not null; current = current.Parent)
+            if (ReadAttributes(current.FullName) is { } attributes) RejectLink(current.FullName, attributes);
+    }
+
+    private static SharedCachePlan InspectSharedCache(Installation install, string game, bool exclusive, out long bytes)
+    {
+        var dx = DxCacheDir();
+        CheckAncestors(dx);
+        static bool Inside(string candidate, string parent)
+        {
+            var relative = Path.GetRelativePath(parent, candidate);
+            return !Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(@"..\", StringComparison.Ordinal);
+        }
+        if (Inside(dx, install.Root) || Inside(install.Root, dx))
+            throw new IOException(Str.T("Str.TuneGameReadOnly"));
+        var target = FindRestoreTarget(dx);
+        if (target is not null && Inside(install.Root, target.Backup))
+            throw new IOException(Str.T("Str.TuneGameReadOnly"));
+        var live = InspectDirectory(dx, exclusive, out bytes);
+        var backup = target is null ? null : InspectDirectory(target.Backup, exclusive, out _);
+        return new(LocalPath(game), dx, live, target, backup);
+    }
+
+    // Confirm the same local tree at execution time. Cache file contents are never loaded.
+    private static string? InspectDirectory(string path, bool exclusive, out long bytes)
+    {
+        bytes = 0;
+        if (!DirectoryExistsSafely(path)) return null;
+        var tree = new Stack<DirectoryInfo>();
+        tree.Push(new DirectoryInfo(path));
+        var entries = new List<string>();
+        while (tree.TryPop(out var dir))
+        {
+            RejectLink(dir.FullName, dir.Attributes);
+            entries.Add($"{dir.FullName}|{dir.CreationTimeUtc.Ticks}|{dir.LastWriteTimeUtc.Ticks}");
+            foreach (var entry in dir.EnumerateFileSystemInfos())
+            {
+                if (entries.Count + tree.Count >= 100_000) throw new IOException(Str.T("Str.TuneCacheTooLarge"));
+                RejectLink(entry.FullName, entry.Attributes);
+                if (entry is DirectoryInfo nested) { tree.Push(nested); continue; }
+                var file = (FileInfo)entry;
+                if (exclusive)
+                {
+                    try { using var probe = File.Open(file.FullName, FileMode.Open, FileAccess.Read, FileShare.None); }
+                    catch (IOException) { throw new IOException(Str.T("Str.TuneCacheInUse")); }
+                }
+                bytes += file.Length;
+                entries.Add($"{file.FullName}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{file.CreationTimeUtc.Ticks}");
+            }
+        }
+        entries.Sort(StringComparer.Ordinal);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(string.Join('\n', entries))));
     }
 
     /// <summary>Finds the newest ordinary directory with a supported backup timestamp.</summary>
@@ -250,30 +267,6 @@ public static class DeltaFrameFixService
         catch (Exception ex) when (IsPathError(ex)) { return null; }
     }
 
-    private static DeltaFixStep Restore(
-        string directory, string? previousDirectory, string nameKey, DeltaRestoreTarget? confirmed = null)
-    {
-        var name = Str.T(nameKey);
-        try
-        {
-            // Recompute from the installation and match the confirmed source, destination, and conflict state.
-            var target = FindRestoreTarget(directory) ?? FindPreviousBackup(previousDirectory);
-            if (confirmed is not null && target != confirmed)
-                return new(name, false, Str.T("Str.DeltaFixPathChanged"));
-            if (target is null) return new(name, false, Str.T("Str.DeltaFixRestoreNothing"));
-            if (!target.HasCurrent)
-            {
-                MoveDirectory(target.Backup, target.Directory);
-                return new(name, true, Str.T("Str.DeltaFixRestored", target.Directory));
-            }
-            return confirmed is null
-                ? new(name, false, Str.T("Str.DeltaFixRestoreConflict", target.Backup))
-                : RestoreKeepingCurrent(target, name);
-        }
-        catch (Exception ex) when (IsPathError(ex))
-        { return new(name, false, PrivacyScrub.Sanitize(ex.Message)); }
-    }
-
     private static DeltaFixStep RestoreKeepingCurrent(DeltaRestoreTarget target, string name)
     {
         if (!DirectoryExistsSafely(target.Backup)) throw new IOException(Str.T("Str.DeltaFixPathChanged"));
@@ -305,6 +298,13 @@ public static class DeltaFrameFixService
 
     private static void MoveDirectory(string source, string destination)
     {
+        var dx = DxCacheDir();
+        var parent = Path.GetDirectoryName(dx)!;
+        CheckAncestors(parent);
+        if (!string.Equals(Path.GetDirectoryName(source), parent, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetDirectoryName(destination), parent, StringComparison.OrdinalIgnoreCase) ||
+            source != dx && destination != dx)
+            throw new IOException(Str.T("Str.DeltaFixPathChanged"));
         RequireGameExited();
         if (!DirectoryExistsSafely(source) || ReadAttributes(destination) is not null)
             throw new IOException(Str.T("Str.DeltaFixPathChanged"));
