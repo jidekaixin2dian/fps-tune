@@ -14,6 +14,16 @@ namespace FpsTune.Wpf.Services;
 /// </summary>
 internal enum CompetitiveGame { DeltaForce, Valorant, Cs2, Csgo, Ue }
 
+/// <summary>某游戏在调校工作区内开放的能力开关，按游戏身份与配置档显式声明。</summary>
+internal sealed record GameTuningCapabilities(
+    bool SupportsConfig,
+    bool SupportsAdvice,
+    bool SupportsBenchmark,
+    bool SupportsCacheRepair,
+    bool SupportsCpuChecks,
+    bool SupportsConsoleCommands,
+    bool SupportsDlssCard);
+
 internal static class GameTuning
 {
     /// <summary>
@@ -88,6 +98,43 @@ internal static class GameTuning
 
     /// <summary>是否显示"控制台限帧命令"页签：只有 CS2 有 fps_max_ui。</summary>
     internal static bool SupportsConsoleCommands(CompetitiveGame game) => game == CompetitiveGame.Cs2;
+
+    /// <summary>识别纯启动器进程（例如漫威争锋启动器）：不作为 60 秒渲染采样目标。</summary>
+    internal static bool IsLauncherExecutable(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var name = Path.GetFileName(path);
+        return name.EndsWith("_Launcher.exe", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Launcher.exe", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static GameTuningCapabilities CapabilitiesFor(string? path, CompetitiveGame game)
+    {
+        var launcher = IsLauncherExecutable(path);
+        return game switch
+        {
+            CompetitiveGame.DeltaForce => new(
+                SupportsConfig: true, SupportsAdvice: true, SupportsBenchmark: true,
+                SupportsCacheRepair: DeltaPreparation.IsGameExecutable(path),
+                SupportsCpuChecks: false, SupportsConsoleCommands: false, SupportsDlssCard: true),
+            CompetitiveGame.Valorant => new(
+                SupportsConfig: true, SupportsAdvice: true, SupportsBenchmark: true,
+                SupportsCacheRepair: false, SupportsCpuChecks: true,
+                SupportsConsoleCommands: false, SupportsDlssCard: false),
+            CompetitiveGame.Cs2 => new(
+                SupportsConfig: true, SupportsAdvice: true, SupportsBenchmark: true,
+                SupportsCacheRepair: false, SupportsCpuChecks: false,
+                SupportsConsoleCommands: true, SupportsDlssCard: false),
+            CompetitiveGame.Ue => new(
+                SupportsConfig: true, SupportsAdvice: !launcher, SupportsBenchmark: !launcher,
+                SupportsCacheRepair: false, SupportsCpuChecks: false,
+                SupportsConsoleCommands: false, SupportsDlssCard: false),
+            _ => new(
+                SupportsConfig: true, SupportsAdvice: false, SupportsBenchmark: false,
+                SupportsCacheRepair: false, SupportsCpuChecks: false,
+                SupportsConsoleCommands: false, SupportsDlssCard: false),
+        };
+    }
 
     internal static string Key(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(value).ToUpperInvariant())));
     internal static string Cs2Commands(string foreground, string menu)

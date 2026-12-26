@@ -88,8 +88,10 @@ public sealed class ComparisonCardUiTests
                     // 徽标文字与动作按钮与判定一致。
                     var badge = FindDescendant<TextBlock>(card, b => b.Name == "VerdictText");
                     var button = FindDescendant<Button>(card, b => b.Name == "RollbackButton");
+                    var exportButton = FindDescendant<Button>(card, b => b.Name == "ExportProofButton");
                     Assert.NotNull(badge);
                     Assert.NotEqual("—", badge!.Text);
+                    Assert.Equal(Visibility.Visible, exportButton!.Visibility);
                     if (decision == GainDecision.Keep)
                         Assert.Equal(Visibility.Collapsed, button!.Visibility);
                     else
@@ -177,6 +179,60 @@ public sealed class ComparisonCardUiTests
     }
 
     [Fact]
+    public void Rollback_click_refreshes_the_loaded_optimization_badge_after_persisting()
+    {
+        if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(ComparisonCardUiTests)); return; }
+        ReadabilityAndFramesUiTests.RunUi((app, root) =>
+        {
+            var path = Path.Combine(root, "fixture.json");
+            SettingsService.Current.ThemeMode = "light";
+            ThemeManager.SetMode("light");
+            var card = new ComparisonCard();
+            var page = new OptimizeView();
+            var window = new Window { Content = new Grid { Children = { page, card } }, Width = 1100, Height = 800 };
+            DlssFeedbackTests.PrepareBackgroundWindow(window);
+            try
+            {
+                GainArchiveService.FingerprintOverride = () => "local";
+                page.ReloadFromState();
+                window.Show();
+                DlssFeedbackTests.PumpUntil(() => page.IsLoaded);
+                var vm = page.Items.First();
+                var itemId = vm.Id;
+                ComparisonPlanner.RestoreOverride = (file, ids) =>
+                    new(file == path && ids.SequenceEqual([itemId]), ids.Count, null);
+                GainArchiveService.Append(new("FixtureGame", DateTimeOffset.Now, [itemId], "rollback",
+                    100, 95, -5, null, null, null, null, 6, 6, 60, path, false, "local")
+                {
+                    DetailVerdict = VerdictCodes.VerdictHarmful,
+                    MachineKey = GainArchiveService.CurrentMachineKey(),
+                    GameKey = ConsoleDashboardData.GameKey(AppState.GamePath),
+                });
+                DlssFeedbackTests.PumpUntil(() => vm.VerdictBadge == Str.T("Str.VerdictBadgeRollback"));
+                card.ShowVerdict(Verdict(GainDecision.Rollback) with { BackupFile = path, AppliedIds = [itemId] });
+                var button = (Button)card.FindName("RollbackButton");
+                button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                DlssFeedbackTests.PumpUntil(() => !card.IsRunning &&
+                    vm.VerdictBadge == Str.T("Str.VerdictBadgeHarmfulRolledBack"));
+                Assert.True(Assert.Single(GainArchiveService.Load().Entries).RolledBack);
+                Assert.False(button.IsEnabled);
+                Assert.Equal(Str.T("Str.ComparisonRolledBack"), button.Content);
+                card.Visibility = Visibility.Collapsed;
+                window.UpdateLayout();
+                ReadabilityAndFramesUiTests.Render(page, "optimization-after-rollback-light");
+                Assert.Contains(ReadabilityAndFramesUiTests.Descendants(page).OfType<TextBlock>(),
+                    text => text.Text == Str.T("Str.VerdictBadgeHarmfulRolledBack"));
+            }
+            finally
+            {
+                window.Close();
+                ComparisonPlanner.RestoreOverride = null;
+                GainArchiveService.FingerprintOverride = null;
+            }
+        });
+    }
+
+    [Fact]
     public void Comparison_card_rollback_action_stays_within_min_width()
     {
         if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(ComparisonCardUiTests)); return; }
@@ -209,6 +265,10 @@ public sealed class ComparisonCardUiTests
                 var bounds = button.TransformToAncestor(card).TransformBounds(
                     new Rect(0, 0, button.ActualWidth, button.ActualHeight));
                 Assert.InRange(bounds.Right, 0, card.ActualWidth);
+                var exportButton = FindDescendant<Button>(card, b => b.Name == "ExportProofButton")!;
+                var exportBounds = exportButton.TransformToAncestor(card).TransformBounds(
+                    new Rect(0, 0, exportButton.ActualWidth, exportButton.ActualHeight));
+                Assert.InRange(exportBounds.Right, 0, card.ActualWidth);
                 ReadabilityAndFramesUiTests.Render(card, "comparison-rollback-min-light");
             }
             finally

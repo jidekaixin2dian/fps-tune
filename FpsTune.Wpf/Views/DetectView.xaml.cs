@@ -240,6 +240,12 @@ public partial class DetectView : UserControl
     private async void RunButton_Click(object sender, RoutedEventArgs e)
         => _ = await RunDetectionAsync();
 
+    private void TriageCard_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new TriageCardWindow { Owner = Window.GetWindow(this) };
+        window.ShowDialog();
+    }
+
     public Task<bool> RunOnboardingDetectionAsync()
         => RunDetectionAsync();
 

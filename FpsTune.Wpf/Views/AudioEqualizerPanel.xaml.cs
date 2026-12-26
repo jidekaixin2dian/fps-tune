@@ -17,6 +17,9 @@ public partial class AudioEqualizerPanel : UserControl
     private EqualizerEngine? _engine;
     private bool _busy, _syncing, _bandsLoaded, _watching, _loadedTuning;
     private bool _reconcileOutput;
+    private int _auditionGeneration;
+    private string _auditionMode = "off"; // "off" | "tuned" | "original"
+    private CancellationTokenSource? _auditionCts;
     private static readonly (string Name, double[] Gains)[] Presets = [
         (Str.T("Str.EqFlat"), new double[10]), (Str.T("Str.EqFootsteps"), [-4,-3,-2,0,1,2,3,3,1,0]),
         (Str.T("Str.EqVoice"), [-2,-2,-1,0,2,3,3,1,0,-1]), (Str.T("Str.EqBass"), [5,4,3,1,0,0,0,0,0,0]),
@@ -53,12 +56,12 @@ public partial class AudioEqualizerPanel : UserControl
         EqualizerPresetCombo.ItemsSource = Presets.Select(p => p.Name); EqualizerPresetCombo.SelectedIndex = 0;
         UpdateGameAudioPreview();
         _deviceWatch.Tick += async (_, _) => await WatchDefaultOutputAsync();
-        // 只有这一页真的在屏幕上时才轮询默认输出，切走就停，避免后台一直问系统。
-        Unloaded += (_, _) => _deviceWatch.Stop();
+        // 只有这一页真的在屏幕上时才轮询默认输出，切走就停，避免后台一直问系统；试听也立刻停止避免漏音。
+        Unloaded += (_, _) => { _deviceWatch.Stop(); StopAudition(); };
         IsVisibleChanged += (_, e) =>
         {
             if (e.NewValue is true) { _reconcileOutput = true; _deviceWatch.Start(); }
-            else _deviceWatch.Stop();
+            else { _deviceWatch.Stop(); StopAudition(); }
         };
         Loaded += async (_, _) => { await RefreshAsync(); if (IsVisible) { _reconcileOutput = true; _deviceWatch.Start(); } };
     }
@@ -77,7 +80,12 @@ public partial class AudioEqualizerPanel : UserControl
     private GameAudioTuning ReadTuning()
         => new(WindSlider.Value, StepSlider.Value, TamerSlider.Value);
 
-    private void GameAudio_Changed(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateGameAudioPreview();
+    private void GameAudio_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        UpdateGameAudioPreview();
+        if (_auditionMode == "tuned")
+            _ = PlayAuditionAsync(tuned: true, debounceMs: 120);
+    }
 
     private void ResponseCanvas_SizeChanged(object sender, SizeChangedEventArgs e) => UpdateGameAudioPreview();
 
@@ -147,6 +155,70 @@ public partial class AudioEqualizerPanel : UserControl
         finally { _syncing = false; }
         PushCurve(GameAudioProfile.Compute(GameAudioTuning.Off));
         EqStatus.Text = Str.T("Str.GameAudioResetDone");
+        if (_auditionMode == "tuned")
+            _ = PlayAuditionAsync(tuned: true, debounceMs: 60);
+    }
+
+    private void AuditionTuned_Click(object sender, RoutedEventArgs e) => _ = PlayAuditionAsync(tuned: true);
+
+    private void AuditionOriginal_Click(object sender, RoutedEventArgs e) => _ = PlayAuditionAsync(tuned: false);
+
+    private void AuditionStop_Click(object sender, RoutedEventArgs e) => StopAudition();
+
+    internal async Task PlayAuditionAsync(bool tuned, int debounceMs = 0)
+    {
+        var generation = ++_auditionGeneration;
+        _auditionCts?.Cancel();
+        _auditionCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _auditionCts = cts;
+        var token = cts.Token;
+
+        _auditionMode = tuned ? "tuned" : "original";
+        if (AuditionStopButton is not null) AuditionStopButton.IsEnabled = true;
+        if (AuditionStatusText is not null)
+            AuditionStatusText.Text = Str.T(tuned ? "Str.AuditionRendering" : "Str.AuditionPlayingOriginal");
+        try
+        {
+            if (debounceMs > 0)
+                await Task.Delay(debounceMs, token);
+            var result = tuned ? GameAudioProfile.Compute(ReadTuning()) : null;
+            var wav = await Task.Run(() => tuned ? AudioPreviewDsp.RenderTunedWav(result!, token) : AudioPreviewDsp.ReferenceWav, token);
+            if (token.IsCancellationRequested || generation != _auditionGeneration || _auditionMode == "off") return;
+            var ok = AudioPreviewPlayer.PlayLoop(wav);
+            if (AuditionStatusText is not null)
+                AuditionStatusText.Text = !ok
+                    ? Str.T("Str.AuditionPlayFailed")
+                    : Str.T(tuned ? "Str.AuditionPlayingTuned" : "Str.AuditionPlayingOriginal");
+            if (!ok)
+            {
+                _auditionMode = "off";
+                if (AuditionStopButton is not null) AuditionStopButton.IsEnabled = false;
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            // 被新一次拖动或停止试听取代，安静退出。
+        }
+        catch (Exception ex)
+        {
+            if (generation != _auditionGeneration) return;
+            _auditionMode = "off";
+            if (AuditionStopButton is not null) AuditionStopButton.IsEnabled = false;
+            if (AuditionStatusText is not null) AuditionStatusText.Text = PrivacyScrub.Sanitize(ex.Message);
+        }
+    }
+
+    internal void StopAudition()
+    {
+        ++_auditionGeneration;
+        _auditionCts?.Cancel();
+        _auditionCts?.Dispose();
+        _auditionCts = null;
+        _auditionMode = "off";
+        AudioPreviewPlayer.Stop();
+        if (AuditionStopButton is not null) AuditionStopButton.IsEnabled = false;
+        if (AuditionStatusText is not null) AuditionStatusText.Text = "";
     }
     private void UpdateHeadroom()
     {
@@ -197,10 +269,13 @@ public partial class AudioEqualizerPanel : UserControl
         catch (Exception ex) { EqStatus.Text = ex.Message; }
         finally { _busy = false; IsEnabled = true; UpdateButtons(); }
     }
-    /// <summary>「均衡器写在 X / 当前输出是 Y」与「跟到 Y」按钮的显示状态。</summary>
+    /// <summary>「均衡器写在 X / 当前输出是 Y」与「跟到 Y」按钮以及只读 APO 体检状态的显示。</summary>
     private async Task UpdateOutputStateAsync()
     {
-        var (current, target) = await Task.Run(() => (AudioEqualizerService.DefaultOutput(), AudioEqualizerService.AppliedTarget()));
+        var (current, target, audit) = await Task.Run(() => (
+            AudioEqualizerService.DefaultOutput(),
+            AudioEqualizerService.AppliedTarget(),
+            AudioEqualizerService.AuditStatus()));
         DefaultOutputText.Text = current is null ? Str.T("Str.EqNoDefaultOutput") : Str.T("Str.EqDefaultOutput", current.Name);
         var mismatch = target is not null && current is not null && !AudioEqualizerService.SameDevice(target.Id, current.Id);
         MismatchText.Text = mismatch ? Str.T("Str.EqOutputMismatch", target!.Name, current!.Name) : "";
@@ -209,6 +284,7 @@ public partial class AudioEqualizerPanel : UserControl
         WrittenToText.Visibility = target is not null && !mismatch ? Visibility.Visible : Visibility.Collapsed;
         FollowNowButton.Content = mismatch ? Str.T("Str.EqFollowButton", current!.Name) : "";
         FollowNowButton.Visibility = mismatch ? Visibility.Visible : Visibility.Collapsed;
+        if (AuditStatusText is not null) AuditStatusText.Text = audit.Summary;
     }
     private void UpdateButtons()
     {

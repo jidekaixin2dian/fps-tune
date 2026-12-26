@@ -82,6 +82,32 @@ public sealed class UpdateRecoveryTests : IDisposable
         UpdateRecovery.SaveAttempt(attempt);
         return attempt;
     }
+    [Theory]
+    [InlineData("v0.7.0")]
+    [InlineData("v0.8.0")]
+    [InlineData("v2.0.0")]
+    public void Legacy_receipts_without_directory_fields_remain_readable(string tag)
+    {
+        var package = Package(Info(tag));
+        var attempt = Attempt(package) with { FromVersion = "0.8.0" };
+        var legacy = new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault };
+        var launch = JsonSerializer.Serialize(attempt, legacy);
+        var cache = JsonSerializer.Serialize(package, legacy);
+        Assert.DoesNotContain("LiteInstallerUrl", launch);
+        Assert.DoesNotContain("DirectoryInstaller", cache);
+        File.WriteAllText(UpdateRecovery.AttemptPath(attempt.Id, "launch.json"), launch);
+        File.WriteAllText(UpdateRecovery.OwnedPath("packages", package.Id, "package.json"), cache);
+        Assert.Equal(attempt.Target, UpdateRecovery.Recent()!.Target);
+        Assert.Equal(package, UpdateRecovery.LoadPackage(package.Id));
+        Assert.NotNull(UpdateRecovery.ProtectedCopy(attempt));
+        if (tag == "v2.0.0")
+        {
+            Assert.Throws<InvalidDataException>(() => UpdateRecovery.ValidateInfo(attempt.Target));
+            UpdateRecovery.SaveAttempt(attempt with { FromVersion = "0.9.4" });
+            Assert.Null(UpdateRecovery.Recent());
+        }
+    }
+
     [Fact]
     public void Snapshot_excludes_large_recordings_and_cache_but_preserves_every_recovery_module()
     {

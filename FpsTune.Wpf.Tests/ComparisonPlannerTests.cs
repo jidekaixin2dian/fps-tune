@@ -239,11 +239,60 @@ public sealed class ComparisonPlannerTests : IDisposable
         Assert.True(result.Ok);
         Assert.Equal(GainDecision.Rollback, result.Verdict!.Decision);
         Assert.False(result.RolledBack);
+        var entry = Assert.Single(GainArchiveService.Load().Entries);
+        Assert.Equal(result.Verdict.Analysis.Verdict, entry.DetailVerdict);
+        Assert.False(entry.RolledBack);
 
         var rollback = ComparisonPlanner.Rollback(result.BackupFile, result.AppliedIds);
         Assert.True(rollback.Ok);
         Assert.Equal(1, rollback.RestoredCount);
         Assert.Equal(1, manualRollbacks);
+        Assert.True(Assert.Single(GainArchiveService.Load().Entries).RolledBack);
+    }
+
+    [Fact]
+    public void Restore_progress_retries_only_transient_file_replacement_and_keeps_original_on_failure()
+    {
+        var source = Path.Combine(_root, "progress.tmp");
+        var target = Path.Combine(_root, "progress.json");
+        File.WriteAllText(source, "new");
+        File.WriteAllText(target, "old");
+        var calls = 0;
+        var transient = new IOException("ERROR_UNABLE_TO_REMOVE_REPLACED", unchecked((int)0x80070497));
+        Assert.Throws<IOException>(() => BackupService.ReplaceRestoreProgress(source, target,
+            (_, _) => { calls++; throw transient; }));
+        Assert.Equal(4, calls);
+        Assert.Equal("old", File.ReadAllText(target));
+        Assert.Equal("new", File.ReadAllText(source));
+        calls = 0;
+        Assert.Throws<IOException>(() => BackupService.ReplaceRestoreProgress(source, target,
+            (_, _) => { calls++; throw new IOException("permanent"); }));
+        Assert.Equal(1, calls);
+        calls = 0;
+        BackupService.ReplaceRestoreProgress(source, target, (from, to) =>
+        {
+            if (++calls == 1) throw transient;
+            File.Move(from, to, overwrite: true);
+        });
+        Assert.Equal(2, calls);
+        Assert.Equal("new", File.ReadAllText(target));
+    }
+
+    [Fact]
+    public void Failed_restore_leaves_the_archive_and_badge_unchanged()
+    {
+        var path = Path.Combine(_root, "failed.json");
+        GainArchiveService.Append(new("game", DateTimeOffset.Now, ["sysmain"], "rollback",
+            100, 95, -5, null, null, null, null, 6, 6, 60, path, false, "here")
+        {
+            DetailVerdict = VerdictCodes.VerdictHarmful,
+            MachineKey = GainArchiveService.CurrentMachineKey(),
+        });
+        ComparisonPlanner.RestoreOverride = (_, _) => new(false, 0, "failed");
+        Assert.False(ComparisonPlanner.Rollback(path, ["sysmain"]).Ok);
+        var entries = GainArchiveService.Load().Entries;
+        Assert.False(Assert.Single(entries).RolledBack);
+        Assert.Equal(Str.T("Str.VerdictBadgeRollback"), GainBadges.For("sysmain", entries, "game", "here"));
     }
 
     [Fact]

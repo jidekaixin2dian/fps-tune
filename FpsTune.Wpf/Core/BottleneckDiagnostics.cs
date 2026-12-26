@@ -35,8 +35,148 @@ internal static class BottleneckDiagnostics
     internal const string ProcThrottleMinGuid = "893dee8e-2bef-41e0-89c6-b55d0929964c";
     internal const string HeteroSchedPolicyGuid = "93b8b6dc-0698-4d1c-9ee4-0644e900c85d";
 
-    internal static IReadOnlyList<DetectionService.Check> BuildChecks()
-        => Evaluate(CaptureSnapshot());
+    internal static Func<(DisplayMode Current, IReadOnlyList<DisplayMode> Modes)>? DisplayOverride;
+    internal static Func<string, double?>? FreePercentOverride;
+    internal static Func<string, int?>? MediaTypeOverride;
+
+    internal static IReadOnlyList<DetectionService.Check> BuildChecks(string? gamePath = null)
+        => [.. Evaluate(CaptureSnapshot()), RefreshCheck(), .. GameDiskChecks(gamePath)];
+
+    private static (DisplayMode Current, IReadOnlyList<DisplayMode> Modes) ReadPrimaryDisplay()
+    {
+        var display = DisplayTopology.Require(null);
+        var api = new WindowsDisplayModeApi();
+        return (api.Read(display), api.Modes(display));
+    }
+
+    internal static DetectionService.Check RefreshCheck()
+    {
+        var name = Str.T("Str.DiagRefreshName");
+        try
+        {
+            var (current, modes) = (DisplayOverride ?? ReadPrimaryDisplay)();
+            current.Validate();
+            var highest = modes.Where(m => m.Width == current.Width && m.Height == current.Height
+                    && m.Bits == current.Bits && m.Orientation == current.Orientation && (m.Flags & 2) == 0
+                    && m.Hz is >= 24 and <= 1000)
+                .Max(m => (int?)m.Hz);
+            if (highest >= current.Hz)
+                return highest == current.Hz
+                    ? new(name, "ok", Str.T("Str.DiagRefreshMax", current.Width, current.Height, current.Hz))
+                    : new(name, "attention", Str.T("Str.DiagRefreshLow", current.Width, current.Height, current.Hz, highest));
+        }
+        catch { }
+        return new(name, "attention", Str.T("Str.DiagRefreshUnknown"));
+    }
+
+    internal static IReadOnlyList<DetectionService.Check> GameDiskChecks(string? gamePath)
+    {
+        if (string.IsNullOrWhiteSpace(gamePath) || !Path.IsPathFullyQualified(gamePath)
+            || ResolveVolumeRoot(gamePath) is not { Length: > 0 } root) return [];
+
+        double? free = null;
+        int? media = null;
+        try { free = (FreePercentOverride ?? ReadFreePercent)(root); }
+        catch { }
+        try { media = (MediaTypeOverride ?? QueryMediaType)(root); }
+        catch { }
+
+        var spaceName = Str.T("Str.DiagGameSpaceName");
+        var mediaName = Str.T("Str.DiagGameMediaName");
+        return [
+            free switch
+            {
+                >= 0 and < 10 => new(spaceName, "attention", Str.T("Str.DiagGameSpaceLow", Math.Floor(free.Value * 100) / 100)),
+                >= 10 and <= 100 => new(spaceName, "ok", Str.T("Str.DiagGameSpaceOk", free)),
+                _ => new(spaceName, "attention", Str.T("Str.DiagGameSpaceUnknown"))
+            },
+            media switch
+            {
+                3 => new(mediaName, "attention", Str.T("Str.DiagGameHdd")),
+                4 => new(mediaName, "ok", Str.T("Str.DiagGameSsd")),
+                _ => new(mediaName, "attention", Str.T("Str.DiagGameMediaUnknown"))
+            }
+        ];
+    }
+
+    private static string? ResolveVolumeRoot(string gamePath)
+    {
+        try
+        {
+            var buffer = new char[1024];
+            if (GetVolumePathNameW(gamePath, buffer, (uint)buffer.Length))
+            {
+                var len = Array.IndexOf(buffer, '\0');
+                var mounted = len >= 0 ? new string(buffer, 0, len) : new string(buffer);
+                if (!string.IsNullOrWhiteSpace(mounted)) return mounted;
+            }
+        }
+        catch { }
+        return Path.GetPathRoot(gamePath);
+    }
+
+    private static double? ReadFreePercent(string root)
+    {
+        if (GetDiskFreeSpaceExW(root, out var avail, out var total, out _) && total > 0)
+            return 100d * avail / total;
+        var drive = new DriveInfo(root);
+        var driveTotal = drive.TotalSize;
+        return driveTotal > 0 ? 100d * drive.AvailableFreeSpace / driveTotal : null;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int? QueryMediaType(string root)
+    {
+        var normalized = root.Trim();
+        var isDriveRoot = normalized.Length == 3 && char.IsAsciiLetter(normalized[0]) && normalized[1] == ':';
+        var mountPath = normalized.EndsWith('\\') ? normalized : normalized + "\\";
+        const string scope = @"root\Microsoft\Windows\Storage";
+        // Disk numbers and physical device IDs need not coincide. Require a unique ID match.
+        var letter = isDriveRoot ? char.ToUpperInvariant(normalized[0]).ToString() : null;
+        using var partitions = new System.Management.ManagementObjectSearcher(scope,
+            "SELECT DiskNumber, DriveLetter, AccessPaths FROM MSFT_Partition");
+        using var volumes = partitions.Get();
+        uint? number = null;
+        foreach (System.Management.ManagementObject partition in volumes)
+        {
+            using (partition)
+            {
+                var matched = letter is not null
+                    ? partition["DriveLetter"]?.ToString() == letter
+                    : partition["AccessPaths"] is string[] paths && paths.Any(p => string.Equals(p, mountPath, StringComparison.OrdinalIgnoreCase));
+                if (!matched) continue;
+                if (number.HasValue || partition["DiskNumber"] is not uint index) return null;
+                number = index;
+            }
+        }
+        if (!number.HasValue) return null;
+        using var disks = new System.Management.ManagementObjectSearcher(scope,
+            $"SELECT UniqueId FROM MSFT_Disk WHERE Number = {number.Value}");
+        using var matches = disks.Get();
+        if (matches.Count != 1) return null;
+        using var disk = matches.Cast<System.Management.ManagementObject>().Single();
+        if (disk["UniqueId"] is not string id || string.IsNullOrWhiteSpace(id)) return null;
+        using var physical = new System.Management.ManagementObjectSearcher(scope,
+            "SELECT UniqueId, MediaType FROM MSFT_PhysicalDisk");
+        using var devices = physical.Get();
+        var candidates = new List<(string? Id, int? MediaType)>();
+        foreach (System.Management.ManagementObject device in devices)
+        {
+            using (device)
+            {
+                candidates.Add((device["UniqueId"] as string,
+                    int.TryParse(device["MediaType"]?.ToString(), out var type) ? type : null));
+            }
+        }
+        return ResolveMediaType(id, candidates);
+    }
+
+    internal static int? ResolveMediaType(string diskId, IEnumerable<(string? Id, int? MediaType)> devices)
+    {
+        if (string.IsNullOrWhiteSpace(diskId)) return null;
+        var matches = devices.Where(d => diskId.Equals(d.Id, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0].MediaType : null;
+    }
 
     internal static int CountAttention(IReadOnlyList<DetectionService.Check> checks)
         => checks.Count(c => string.Equals(c.Status, "attention", StringComparison.OrdinalIgnoreCase));
@@ -298,4 +438,14 @@ internal static class BottleneckDiagnostics
 
         return (tsRunning && xtuRunning, ringCap, vanguardActive && aceActive);
     }
+
+    [System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GetVolumePathNameW(string lpszFileName, [System.Runtime.InteropServices.Out] char[] lpszVolumePathName, uint cchBufferLength);
+
+    [System.Runtime.InteropServices.DefaultDllImportSearchPaths(System.Runtime.InteropServices.DllImportSearchPath.System32)]
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GetDiskFreeSpaceExW(string lpDirectoryName, out ulong lpFreeBytesAvailableToCaller, out ulong lpTotalNumberOfBytes, out ulong lpTotalNumberOfFreeBytes);
 }

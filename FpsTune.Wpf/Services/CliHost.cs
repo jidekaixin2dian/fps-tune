@@ -273,6 +273,8 @@ public static class CliHost
         }
 
         var result = BackupService.RestoreSystemBackups(ids, options.BackupFile);
+        if (result.Restored.Count > 0)
+            GainArchiveService.MarkRestoredFromResults(result.Restored, result.Failures);
         if (options.Json)
         {
             var payload = new

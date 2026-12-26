@@ -31,7 +31,7 @@ internal static class ConsoleDashboardData
             var hardware = HardwareInfoService.Get();
             var physicalCores = HardwareInfoService.GetPhysicalCoreCount();
             var memoryTopology = HardwareInfoService.GetMemoryTopology();
-            var bottleneckChecks = BottleneckDiagnostics.BuildChecks();
+            var bottleneckChecks = BottleneckDiagnostics.BuildChecks(gamePath);
             var bottleneckIssues = bottleneckChecks
                 .Where(c => string.Equals(c.Status, "attention", StringComparison.OrdinalIgnoreCase))
                 .ToArray();

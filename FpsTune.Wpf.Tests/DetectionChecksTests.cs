@@ -1,5 +1,6 @@
 using System.Text;
 using FpsTune.Wpf.Core;
+using FpsTune.Wpf.Services;
 using System.Text.RegularExpressions;
 using Xunit;
 
@@ -12,7 +13,6 @@ public class DetectionChecksTests
         "VC++ v14 运行库",
         "内存频率",
         "PCIe 链路",
-        "显示器刷新率",
         "颜色配置",
         "DirectStorage",
         "音频独占模式"
@@ -42,6 +42,30 @@ public class DetectionChecksTests
             .ToArray();
 
         Assert.Equal(ExpectedNames, actual);
+        Assert.Contains("checks = BuildChecks(gamePath)", source);
+        Assert.Contains("BottleneckDiagnostics.BuildChecks(gamePath)", buildChecks);
+        Assert.Equal("显示器刷新率", OptimizationCatalog.TryChinese("Str.DiagRefreshName"));
+    }
+
+    [Fact]
+    public void Memory_clock_mismatch_is_per_module_and_does_not_diagnose_a_disabled_profile()
+    {
+        var check = HardwareInfoService.EvaluateMemoryClocks([(6000, 4800), (4800, 6000)]);
+        Assert.Equal("attention", check.Status);
+        Assert.Equal(Str.T("Str.DiagMemoryMismatch", 4800, 6000), check.Message);
+        var text = OptimizationCatalog.TryChinese("Str.DiagMemoryMismatch")!;
+        Assert.Contains("XMP / EXPO", text);
+        Assert.Contains("上报偏差", text);
+        Assert.DoesNotContain("未开启", text);
+    }
+
+    [Fact]
+    public void Memory_clock_match_requires_complete_readings()
+    {
+        Assert.Equal("ok", HardwareInfoService.EvaluateMemoryClocks([(5600, 5600), (5600, 5600)]).Status);
+        Assert.Equal("attention", HardwareInfoService.EvaluateMemoryClocks([]).Status);
+        Assert.Equal("attention", HardwareInfoService.EvaluateMemoryClocks([(0, 4800)]).Status);
+        Assert.Equal("attention", HardwareInfoService.EvaluateMemoryClocks([(4800, 4800), (4800, 0)]).Status);
     }
 
     [Fact]

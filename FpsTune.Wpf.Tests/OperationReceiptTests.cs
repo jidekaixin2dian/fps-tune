@@ -124,6 +124,13 @@ public sealed class OperationReceiptTests : IDisposable
     [Fact]
     public void Unknown_legacy_power_target_does_not_block_known_registry_record()
     {
+        RegistryHelper.SnapshotOverride = (hive, path, name) =>
+        {
+            Assert.Equal(RegistryHive.CurrentUser, hive);
+            Assert.Equal(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", path);
+            Assert.Equal("EnableTransparency", name);
+            return new(true, 0, RegistryValueKind.DWord);
+        };
         Directory.CreateDirectory(_dir);
         var file = Path.Combine(_dir, "csharp-backup-mixed.json");
         File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(new[]

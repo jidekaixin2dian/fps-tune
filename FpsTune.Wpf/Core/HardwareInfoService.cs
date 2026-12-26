@@ -103,36 +103,36 @@ public static class HardwareInfoService
 
     /// <summary>
     /// 内存频率体检：直接走 WMI 查询（不再启动 powershell.exe 子进程），
-    /// 并对比标称频率(Speed)与实际运行频率(ConfiguredClockSpeed)，恢复 XMP 未开启的提示能力。
+    /// 对比每条内存的 Speed 与 ConfiguredClockSpeed。
     /// </summary>
     public static (string Status, string Message) GetMemoryCheck()
     {
-        const string fallback = "未识别到内存频率，可在任务管理器 / CPU-Z 查看";
         try
         {
-            var (speeds, configured) = QueryMemoryClocks();
+            var clocks = QueryMemoryClocks();
             var topo = GetMemoryTopology();
             var singlePrefix = topo.StickCount == 1
                 ? Str.T("Str.DiagMemorySinglePrefix", topo.FormatShort(Get().RamGB)) + " "
                 : string.Empty;
 
-            if (speeds.Count == 0)
-                return ("attention", singlePrefix + fallback);
-
-            var nominal = string.Join("/", speeds.Distinct().OrderBy(x => x));
-            if (configured.Count == 0)
-                return ("attention", singlePrefix + $"标称 {nominal} MHz（未读取到实际运行频率）");
-
-            var running = string.Join("/", configured.Distinct().OrderBy(x => x));
-            if (!speeds.Distinct().OrderBy(x => x).SequenceEqual(configured.Distinct().OrderBy(x => x)))
-                return ("attention",
-                    singlePrefix + $"当前运行 {running} MHz 与内存标称 {nominal} MHz 不一致，可进 BIOS 检查 XMP / A-XMP / EXPO / DOCP 是否开启。");
-            return ("ok", singlePrefix + $"当前 {running} MHz 与 BIOS 配置一致，无需进 BIOS 调整。");
+            var check = EvaluateMemoryClocks(clocks);
+            return (check.Status, singlePrefix + check.Message);
         }
         catch
         {
-            return ("attention", fallback);
+            return ("attention", Str.T("Str.DiagMemoryUnknown"));
         }
+    }
+
+    internal static (string Status, string Message) EvaluateMemoryClocks(
+        IReadOnlyList<(int Speed, int Configured)> clocks)
+    {
+        foreach (var (speed, configured) in clocks)
+            if (speed > 0 && configured > 0 && speed != configured)
+                return ("attention", Str.T("Str.DiagMemoryMismatch", configured, speed));
+        if (clocks.Count == 0 || clocks.Any(c => c.Speed <= 0 || c.Configured <= 0))
+            return ("attention", Str.T("Str.DiagMemoryUnknown"));
+        return ("ok", Str.T("Str.DiagMemoryMatch", string.Join("/", clocks.Select(c => c.Speed).Distinct().Order())));
     }
 
     public static MemoryTopology GetMemoryTopology()
@@ -229,10 +229,9 @@ public static class HardwareInfoService
     /// 只剩「读不到」而不是「页面挂掉」。
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static (List<int> Speeds, List<int> Configured) QueryMemoryClocks()
+    private static List<(int Speed, int Configured)> QueryMemoryClocks()
     {
-        var speeds = new List<int>();
-        var configured = new List<int>();
+        var clocks = new List<(int, int)>();
         // WMI 的 searcher/集合/对象都是 COM 资源，必须显式释放（对照 DetectionService 的写法）
         using var searcher = new System.Management.ManagementObjectSearcher(
             "SELECT Speed, ConfiguredClockSpeed FROM Win32_PhysicalMemory");
@@ -241,17 +240,16 @@ public static class HardwareInfoService
         {
             try
             {
-                if (int.TryParse(mo["Speed"]?.ToString(), out var s) && s > 0)
-                    speeds.Add(s);
-                if (int.TryParse(mo["ConfiguredClockSpeed"]?.ToString(), out var c) && c > 0)
-                    configured.Add(c);
+                int.TryParse(mo["Speed"]?.ToString(), out var speed);
+                int.TryParse(mo["ConfiguredClockSpeed"]?.ToString(), out var configured);
+                clocks.Add((speed, configured));
             }
             finally
             {
                 mo.Dispose();
             }
         }
-        return (speeds, configured);
+        return clocks;
     }
 
     public static string GetPcieLinkText()

@@ -17,15 +17,19 @@ public partial class GameTuningWorkspace : UserControl
 
     public GameTuningWorkspace() => InitializeComponent();
 
-    internal static bool Supports(string? path, string? section) =>
-        File.Exists(path) && GameTuning.Identify(path) is { } game && section switch
+    internal static bool Supports(string? path, string? section)
+    {
+        if (!File.Exists(path) || GameTuning.Identify(path) is not { } game) return false;
+        var caps = GameTuning.CapabilitiesFor(path, game);
+        return section switch
         {
-            "cache" => DeltaPreparation.IsGameExecutable(path),
+            "cache" => caps.SupportsCacheRepair,
             "delta" => game == CompetitiveGame.DeltaForce,
-            "valorant" or "cpu" or "dpc" => game == CompetitiveGame.Valorant,
-            "bench" => game is CompetitiveGame.Valorant or CompetitiveGame.DeltaForce,
+            "valorant" or "cpu" or "dpc" => caps.SupportsCpuChecks,
+            "bench" => caps.SupportsBenchmark,
             _ => true
         };
+    }
 
     internal void Open(string? section, string? requested = null, bool resume = false)
     {

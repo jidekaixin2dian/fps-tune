@@ -230,8 +230,12 @@
                                             </StackPanel>
                                             <TextBlock x:Name="QuickBottleneckSummary" Grid.Row="1" Text="{DynamicResource Str.ConsoleDeckHealthLoading}"
                                                        Style="{StaticResource ConsoleLabelStyle}" TextWrapping="Wrap" Margin="0,6,0,8" MaxHeight="36" TextTrimming="CharacterEllipsis"/>
-                                            <Button x:Name="QuickHealthActionButton" Grid.Row="2" Content="{DynamicResource Str.ConsoleDeckHealthAction}" Style="{StaticResource ConsoleLinkStyle}"
-                                                    Height="30" Padding="0,0,10,0" HorizontalAlignment="Left" Foreground="{DynamicResource ConsoleAccentBrush}" Click="Bottleneck_Click"/>
+                                            <StackPanel Grid.Row="2" Orientation="Horizontal">
+                                                <Button x:Name="QuickHealthActionButton" Content="{DynamicResource Str.ConsoleDeckHealthAction}" Style="{StaticResource ConsoleLinkStyle}"
+                                                        Height="30" Padding="0,0,10,0" HorizontalAlignment="Left" Foreground="{DynamicResource ConsoleAccentBrush}" Click="Bottleneck_Click"/>
+                                                <Button x:Name="QuickTriageCardButton" Content="{DynamicResource Str.TriageButton}" Style="{StaticResource ConsoleLinkStyle}"
+                                                        Height="30" Padding="8,0,6,0" HorizontalAlignment="Left" Click="TriageCard_Click"/>
+                                            </StackPanel>
                                         </Grid>
                                     </Border>
                                     <!-- 3. 常用直达（质感图标瓷砖） -->

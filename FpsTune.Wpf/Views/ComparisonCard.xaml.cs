@@ -24,7 +24,47 @@ public partial class ComparisonCard : UserControl
     public ComparisonCard()
     {
         InitializeComponent();
-        Unloaded += (_, _) => _cancellation?.Cancel();
+        Loaded += (_, _) =>
+        {
+            GainArchiveService.ArchiveChanged += OnArchiveChanged;
+            SyncRollbackFromArchive();
+        };
+        Unloaded += (_, _) =>
+        {
+            GainArchiveService.ArchiveChanged -= OnArchiveChanged;
+            _cancellation?.Cancel();
+        };
+    }
+
+    private void OnArchiveChanged()
+        => Dispatcher.InvokeAsync(() => { if (IsLoaded) SyncRollbackFromArchive(); });
+
+    private void SyncRollbackFromArchive()
+    {
+        var result = _result;
+        if (_running || result is null || result.RolledBack || string.IsNullOrWhiteSpace(result.BackupFile) || result.AppliedIds.Count == 0)
+            return;
+        string? normalized;
+        try { normalized = Path.GetFullPath(result.BackupFile); }
+        catch { return; }
+        var ids = result.AppliedIds.ToHashSet(StringComparer.Ordinal);
+        var entries = GainArchiveService.LoadReadOnly().Entries;
+        var matched = entries.Any(e => e is { RolledBack: true, Items.Count: > 0 }
+            && ids.SetEquals(e.Items)
+            && !string.IsNullOrWhiteSpace(e.BackupFile)
+            && string.Equals(SafeFullPath(e.BackupFile), normalized, StringComparison.OrdinalIgnoreCase));
+        if (!matched) return;
+        _result = result with { RolledBack = true, RollbackError = null };
+        RollbackButton.Content = Str.T("Str.ComparisonRolledBack");
+        RollbackButton.IsEnabled = false;
+        if (result.Verdict is not null)
+            SetVerdictBadge(GainDecision.Rollback, "Str.ComparisonActionRolledBack");
+
+        static string? SafeFullPath(string path)
+        {
+            try { return Path.GetFullPath(path); }
+            catch { return null; }
+        }
     }
 
     /// <summary>对照流程是否在跑（宿主页面据此拒绝重复启动）。</summary>
@@ -50,6 +90,8 @@ public partial class ComparisonCard : UserControl
         CancelComparisonButton.IsEnabled = true;
         RollbackButton.Visibility = Visibility.Collapsed;
         RollbackButton.Content = null;
+        ExportProofButton.Visibility = Visibility.Collapsed;
+        ExportProofButton.IsEnabled = false;
         ResultPanel.Visibility = Visibility.Collapsed;
         ResetStages();
         try
@@ -129,8 +171,10 @@ public partial class ComparisonCard : UserControl
     private async void Rollback_Click(object sender, RoutedEventArgs e)
     {
         var result = _result;
-        if (result is null || _running) return;
+        if (result is null || result.RolledBack || _running) return;
+        _running = true;
         RollbackButton.IsEnabled = false;
+        ExportProofButton.IsEnabled = false;
         StatusText.Text = Str.T("Str.ComparisonRollingBack");
         try
         {
@@ -138,20 +182,80 @@ public partial class ComparisonCard : UserControl
                 .ConfigureAwait(true);
             if (rollback.Ok)
             {
+                _result = result with { RolledBack = true, RollbackError = null };
                 RollbackButton.Content = Str.T("Str.ComparisonRolledBack");
                 StatusText.Text = Str.T("Str.ComparisonRollbackDone", rollback.RestoredCount);
                 SetVerdictBadge(GainDecision.Rollback, "Str.ComparisonActionRolledBack");
             }
             else
             {
+                _result = result with { RollbackError = rollback.Error };
                 RollbackButton.IsEnabled = true;
                 StatusText.Text = Str.T("Str.ComparisonRollbackFailed", PrivacyScrub.Sanitize(rollback.Error ?? ""));
             }
         }
         catch (Exception ex)
         {
+            _result = result with { RollbackError = ex.Message };
             RollbackButton.IsEnabled = true;
             StatusText.Text = Str.T("Str.ComparisonRollbackFailed", PrivacyScrub.Sanitize(ex.Message));
+        }
+        finally
+        {
+            _running = false;
+            ExportProofButton.IsEnabled = _result?.Verdict is not null;
+        }
+    }
+
+    private async void ExportProof_Click(object sender, RoutedEventArgs e)
+    {
+        SyncRollbackFromArchive();
+        if (_running || _result?.Verdict is null) return;
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = Str.T("Str.ProofExportDialogTitle"),
+            Filter = Str.T("Str.ProofExportFilter"),
+            FilterIndex = 1,
+            FileName = Str.T("Str.ProofExportFileName", DateTime.Now),
+        };
+        if (dlg.ShowDialog(Window.GetWindow(this)) != true) return;
+        SyncRollbackFromArchive();
+        var result = _result;
+        if (_running || result?.Verdict is null) return;
+
+        var includeJson = dlg.FilterIndex == 1;
+        if (includeJson)
+        {
+            var jsonPath = ComparisonProofCard.JsonPathFor(dlg.FileName);
+            if (File.Exists(jsonPath) && !DialogService.Confirm(
+                Str.T("Str.ProofExportOverwriteJsonTitle"),
+                Str.T("Str.ProofExportOverwriteJsonBody", Path.GetFileName(jsonPath))))
+            {
+                includeJson = false;
+            }
+        }
+
+        _running = true;
+        var rollbackWasEnabled = RollbackButton.IsEnabled;
+        RollbackButton.IsEnabled = false;
+        ExportProofButton.IsEnabled = false;
+        try
+        {
+            var gamePath = _gamePath ?? AppState.GamePath;
+            var setup = _lastSetup;
+            var data = await Task.Run(() => ComparisonProofCard.FromComparison(result, gamePath, setup)).ConfigureAwait(true);
+            ComparisonProofCard.Export(data, dlg.FileName, includeJson: includeJson, darkTheme: ThemeManager.IsDarkResolved);
+            StatusText.Text = Str.T(includeJson ? "Str.ProofExportDone" : "Str.ProofExportDonePngOnly", Path.GetFileName(dlg.FileName));
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = PrivacyScrub.Sanitize(ex.Message);
+        }
+        finally
+        {
+            _running = false;
+            RollbackButton.IsEnabled = rollbackWasEnabled && _result is { RolledBack: false };
+            ExportProofButton.IsEnabled = _result?.Verdict is not null;
         }
     }
 
@@ -236,6 +340,7 @@ public partial class ComparisonCard : UserControl
         if (result.FailedStage is { } stage)
             StageDot(stage).Background = (Brush)FindResource("DangerBrush");
         ResultPanel.Visibility = Visibility.Collapsed;
+        ExportProofButton.Visibility = Visibility.Collapsed;
         StatusText.Text = Str.T("Str.ComparisonFailed", PrivacyScrub.Sanitize(result.Error ?? ""));
         AppendRawCapture(result.Before, "Str.ComparisonStageBefore");
         AppendRawCapture(result.After, "Str.ComparisonStageAfter");
@@ -276,6 +381,8 @@ public partial class ComparisonCard : UserControl
             ? Visibility.Collapsed : Visibility.Visible;
         RollbackButton.Content = Str.T("Str.ComparisonRollbackNow");
         RollbackButton.IsEnabled = true;
+        ExportProofButton.Visibility = Visibility.Visible;
+        ExportProofButton.IsEnabled = true;
         StatusText.Text = result.Error is { } report
             ? PrivacyScrub.Sanitize(report) : Str.T("Str.ComparisonDone");
     }

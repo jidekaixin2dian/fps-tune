@@ -275,6 +275,8 @@ public static class ComparisonPlanner
         trace.Settle(result?.Ok == true ? "succeeded" : "failed");
         if (result is null)
             return new ComparisonRollbackResult(false, 0, "没有需要还原的改动。");
+        if (result.Ok)
+            GainArchiveService.MarkRolledBack(backupFile, changedIds);
         return result;
     }
 
@@ -316,6 +318,7 @@ public static class ComparisonPlanner
                     MachineFingerprint: GainArchiveService.CurrentFingerprint())
                 {
                     GameKey = before.GameKey,
+                    DetailVerdict = verdict.Analysis.Verdict,
                     MachineKey = GainArchiveService.CurrentMachineKey(),
                     P1Base = verdict.FrameEvidence?.Before.P1Low,
                     P1Test = verdict.FrameEvidence?.After.P1Low

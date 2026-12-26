@@ -81,7 +81,10 @@
                     <StackPanel>
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Content="{DynamicResource Str.TuneBenchTab}" Click="Bench_Click" Style="{StaticResource SecondaryButtonStyle}"/>
-                            <TextBlock x:Name="OverviewSample" Style="{StaticResource TuneCopy}" VerticalAlignment="Center" Margin="0,0,16,0"/>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
+                                <TextBlock Text="{DynamicResource Str.TuneTierMeasuredTitle}" Style="{StaticResource SectionLabelStyle}"/>
+                                <TextBlock x:Name="OverviewSample" Style="{StaticResource TuneCopy}" Margin="0,3,0,0"/>
+                            </StackPanel>
                         </DockPanel>
                     <ItemsControl x:Name="AdviceFindings" Margin="0,8,0,0">
                         <ItemsControl.ItemTemplate>
@@ -99,6 +102,12 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    <Border x:Name="MachineRiskSection" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0" Padding="0,12,0,0" Margin="0,10,0,0" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="{DynamicResource Str.TuneTierRiskTitle}" Style="{StaticResource SectionLabelStyle}"/>
+                            <TextBlock x:Name="MachineRiskSummary" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                        </StackPanel>
+                    </Border>
                     </StackPanel>
                 </Border>
             </StackPanel>
@@ -249,6 +258,7 @@
                         <CheckBox x:Name="RouteConfirmed" Margin="12,0,0,0" VerticalAlignment="Center" Content="{DynamicResource Str.TuneSameRoute}"/>
                         <Button x:Name="AdviceCaptureButton" Content="{DynamicResource Str.TuningAdviceCapture}" Style="{StaticResource PrimaryButtonStyle}" Click="AdviceCapture_Click" Margin="16,0,8,0"/>
                         <Button x:Name="AdviceStopButton" Content="{DynamicResource Str.TuneStopCapture}" Style="{StaticResource SecondaryButtonStyle}" Visibility="Collapsed" Click="AdviceStop_Click" Margin="0,0,8,0"/>
+                        <Button x:Name="ExportProofButton" Content="{DynamicResource Str.ProofExportButton}" Style="{StaticResource SecondaryButtonStyle}" Visibility="Collapsed" Click="ExportProof_Click" Margin="0,0,0,0"/>
                     </WrapPanel>
                     <TextBlock x:Name="AdviceSampleSummary" Visibility="Collapsed" Style="{StaticResource SectionLabelStyle}" TextWrapping="Wrap" Margin="0,14,0,0"/>
                     <TextBlock x:Name="AdviceFrameSplit" Visibility="Collapsed" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0"/>

@@ -21,6 +21,8 @@ public static partial class NativeOptimizationEngine
         => Task.Run(() =>
         {
             var result = RecoveryCoordinator.RestoreAllModules();
+            if (result.Restored.Count > 0)
+                Services.GainArchiveService.MarkRestoredFromResults(result.Restored, result.Failures);
             if (result.Restored.Count == 0 && result.Failures.Count == 0)
                 return new RunResult(0, "没有找到可还原的备份。");
 

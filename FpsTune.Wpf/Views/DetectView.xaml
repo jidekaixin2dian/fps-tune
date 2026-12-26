@@ -28,6 +28,11 @@
                             Style="{StaticResource PrimaryButtonStyle}"
                             MinWidth="110" Margin="0,0,10,0"
                             Click="RunButton_Click"/>
+                    <Button x:Name="TriageCardButton"
+                            Content="{DynamicResource Str.TriageButton}"
+                            Style="{StaticResource SecondaryButtonStyle}"
+                            MinWidth="96" Margin="0,0,10,0"
+                            Click="TriageCard_Click"/>
                     <Button x:Name="LoadButton"
                             Content="{DynamicResource Str.LoadToOptimize}"
                             Style="{StaticResource SecondaryButtonStyle}"

@@ -72,7 +72,8 @@ public static class UpdateService
         foreach (var entry in releases.EnumerateArray())
         {
             if (entry.ValueKind != JsonValueKind.Object ||
-                (entry.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True)) continue;
+                (entry.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True) ||
+                (entry.TryGetProperty("prerelease", out var prerelease) && prerelease.ValueKind == JsonValueKind.True)) continue;
             var tag = entry.TryGetProperty("tag_name", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
             var page = entry.TryGetProperty("html_url", out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
             if (tag is null || !TryNormalizeVersion(tag, out var version) || page != ReleaseUrlPrefix + "tag/" + tag) continue;
@@ -167,7 +168,7 @@ public static class UpdateService
     internal static string ReleaseAssetUrl(string tag, string fileName) => $"{ReleaseUrlPrefix}download/{tag}/{fileName}";
 
     // The maintained directory build publishes both Setup flavors. Historical .NET 8 tags never did.
-    internal static bool RequiresDirectoryRelease(string version) => Version.Parse(version).Major == 1;
+    internal static bool RequiresDirectoryRelease(string version) => Version.Parse(version).Major >= 1;
 
     internal static bool HasDirectoryInstaller(UpdateInfo info) => info.ReleaseTag is { } tag
         && info.LiteInstallerUrl == ReleaseAssetUrl(tag, LiteInstallerAssetName(info.Version));

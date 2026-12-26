@@ -9,7 +9,7 @@ internal static class GameBenchmark
     internal static CaptureRequest Request(string path, CompetitiveGame game, GameVideoConfig? config,
         bool routeConfirmed, ComparisonFrameGeneration generation)
     {
-        if (game is not (CompetitiveGame.DeltaForce or CompetitiveGame.Valorant) || GameTuning.Identify(path) != game)
+        if (!GameTuning.CapabilitiesFor(path, game).SupportsBenchmark || GameTuning.Identify(path) != game)
             throw new InvalidOperationException(Str.T("Str.PlanGameChanged"));
         var current = config?.Fresh(game);
         var setup = new ComparisonSetup(routeConfirmed ? GameTuning.Scene(path) : "",

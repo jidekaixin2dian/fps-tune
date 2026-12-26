@@ -142,6 +142,12 @@ public partial class ConsoleView : UserControl
         if (Window.GetWindow(this) is MainWindow main) main.NavigateTo("backup");
     }
 
+    private void TriageCard_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new TriageCardWindow { Owner = Window.GetWindow(this) };
+        window.ShowDialog();
+    }
+
     public ConsoleView() : this(new GamePreparationService()) { }
     internal ConsoleView(GamePreparationService preparation, MemoryCleanupService? quickMemory = null,
         BackgroundMemoryService? quickBackground = null)

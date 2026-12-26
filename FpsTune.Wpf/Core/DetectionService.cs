@@ -36,7 +36,7 @@ public static class DetectionService
         IReadOnlyList<Check> checks;
         try
         {
-            checks = BuildChecks();
+            checks = BuildChecks(gamePath);
         }
         catch (Exception ex)
         {
@@ -117,7 +117,7 @@ public static class DetectionService
         return (JsonObject)JsonSerializer.SerializeToNode(payload)!;
     }
 
-    private static IReadOnlyList<Check> BuildChecks()
+    private static IReadOnlyList<Check> BuildChecks(string? gamePath)
     {
         var checks = new List<Check>();
 
@@ -145,9 +145,6 @@ public static class DetectionService
             ? new Check("PCIe 链路", "attention", "未识别到 PCIe 链路，可安装 GPU-Z 查看")
             : new Check("PCIe 链路", "ok", pcie));
 
-        var refreshRate = GetDisplayRefreshRateCheck();
-        checks.Add(new Check("显示器刷新率", refreshRate.Status, refreshRate.Message));
-
         var colorProfile = GetColorProfileCheck();
         checks.Add(new Check("颜色配置", colorProfile.Status, colorProfile.Message));
 
@@ -158,7 +155,7 @@ public static class DetectionService
         checks.Add(new Check("音频独占模式", audio.Status, audio.Message));
 
         // 第一性原理 CPU/内存/虚拟化/外部冲突体检
-        checks.AddRange(BottleneckDiagnostics.BuildChecks());
+        checks.AddRange(BottleneckDiagnostics.BuildChecks(gamePath));
 
         // 服务检查：只报「运行状态 + 启动类型」两项事实，不判好坏——
         // SysMain / WSearch 被关可能是用户自己用优化项干的，报成异常会自相矛盾。
@@ -230,25 +227,6 @@ public static class DetectionService
         }
         catch { }
         return null;
-    }
-
-    private static (string Status, string Message) GetDisplayRefreshRateCheck()
-    {
-        try
-        {
-            var mode = new DevMode { dmSize = (short)Marshal.SizeOf<DevMode>() };
-            if (!EnumDisplaySettings(null, EnumCurrentSettings, ref mode) || mode.dmDisplayFrequency <= 1)
-                return ("attention", "无法通过 EnumDisplaySettings 可靠读取当前主显示器刷新率，待核实。");
-
-            var resolution = mode.dmPelsWidth > 0 && mode.dmPelsHeight > 0
-                ? $"（{mode.dmPelsWidth}×{mode.dmPelsHeight}）"
-                : string.Empty;
-            return ("ok", $"当前主显示器 {mode.dmDisplayFrequency} Hz{resolution}。");
-        }
-        catch
-        {
-            return ("attention", "无法通过 EnumDisplaySettings 可靠读取当前主显示器刷新率，待核实。");
-        }
     }
 
     private static (string Status, string Message) GetColorProfileCheck()

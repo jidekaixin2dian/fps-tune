@@ -27,6 +27,27 @@ public class UpdateFlowTests
     }
 
     [Fact]
+    public void Explicit_prerelease_flag_excludes_even_a_complete_newer_release()
+    {
+        var beta = JsonSerializer.SerializeToNode(Release("2.0.0-beta.1", directoryInstall: true))!;
+        beta["prerelease"] = true;
+        var stable = JsonSerializer.SerializeToNode(Release("0.9.4", directoryInstall: true))!;
+        stable["prerelease"] = false;
+        Assert.Equal("v0.9.4", UpdateService.SelectRelease(JsonSerializer.SerializeToElement(new[] { beta, stable }))?.ReleaseTag);
+        beta["prerelease"] = false;
+        Assert.Equal("v2.0.0-beta.1", UpdateService.SelectRelease(JsonSerializer.SerializeToElement(new[] { beta }))?.ReleaseTag);
+    }
+
+    [Theory]
+    [InlineData("2.0.0")]
+    [InlineData("3.1.2")]
+    public void Future_releases_must_include_lite(string version)
+    {
+        Assert.Null(UpdateService.SelectRelease(JsonSerializer.SerializeToElement(new[] { Release(version) })));
+        Assert.Throws<InvalidDataException>(() => UpdateRecovery.ValidateInfo(UpdateRecoveryTests.Info(version)));
+    }
+
+    [Fact]
     public void Frozen_net8_line_is_not_an_update_for_the_current_product()
     {
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new[] { Release("1.6.2"), Release("0.2.4-beta") }));
@@ -38,6 +59,8 @@ public class UpdateFlowTests
     [InlineData("0.8.0", "0.9.0", true)]
     [InlineData("0.9.0", "1.0.0", false)]
     [InlineData("0.9.0", "1.0.0", true)]
+    [InlineData("0.8.0", "2.0.0", false)]
+    [InlineData("0.9.4", "2.0.0", true)]
     public void Maintained_directory_release_selects_the_full_setup_with_both_flavors_in_any_order(string current, string next, bool reverse)
     {
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new[]

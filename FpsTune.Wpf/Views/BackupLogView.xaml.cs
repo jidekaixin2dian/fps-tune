@@ -215,6 +215,7 @@ public partial class BackupLogView : UserControl
                 : Str.T(definition.Reboot ? "Str.AuditDoneReboot" : "Str.AuditDoneOne", model.Title);
             if (result.Restored.Count > 0)
             {
+                GainArchiveService.MarkRestoredFromResults(result.Restored, result.Failures);
                 var game = AppState.GamePath;
                 (bool Optimized, string Current) state;
                 try { state = await Task.Run(() => DetectionService.GetItemState(definition, game)); }
