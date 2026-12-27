@@ -14,9 +14,7 @@ public sealed record GameTimerStatus(bool Enabled, bool Active, string? Game, ui
 internal sealed class GameTimerResolutionService : IDisposable
 {
     public const uint TargetResolution = 5000; // 0.5 ms，100ns 单位
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(3);
-
-    private readonly Timer _timer;
+    internal Action? RequestUpdate { get; set; }
     private readonly object _gate = new();
     private readonly CancellationTokenSource _stop = new();
     private bool _active;
@@ -28,24 +26,13 @@ internal sealed class GameTimerResolutionService : IDisposable
     internal Func<IReadOnlyList<StateStore.GameProfile>>? GamesProvider { get; set; }
     internal Func<string, string?, bool>? RunningProbe { get; set; }
 
-    public GameTimerResolutionService()
-        => _timer = new Timer(TimerTick, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-
-    public void Start()
+    internal void ApplySettings()
     {
-        lock (_gate)
-        {
-            if (_disposed != 0 || _stop.IsCancellationRequested) return;
-            _timer.Change(TimeSpan.Zero, PollInterval);
-        }
+        if (RequestUpdate is { } request) request();
+        else Poll();
     }
 
-    /// <summary>开关变化后立即重估状态（设置页保存时调用）。</summary>
-    internal void ApplySettings() => Poll();
-
-    private void TimerTick(object? state) => Poll();
-
-    internal void Poll()
+    internal void Poll(SessionFrame? frame = null)
     {
         if (Volatile.Read(ref _disposed) != 0) return;
         if (Interlocked.Exchange(ref _polling, 1) != 0) return;
@@ -53,12 +40,12 @@ internal sealed class GameTimerResolutionService : IDisposable
         {
             if (Volatile.Read(ref _disposed) != 0 || _stop.IsCancellationRequested) return;
             var settings = SettingsService.Current;
-            if (!settings.GameTimerBoostEnabled)
+            if (frame?.Paused == true || !settings.GameTimerBoostEnabled)
             {
                 Release(Str.T("Str.TimerReasonDisabled"));
                 return;
             }
-            var games = GamesProvider?.Invoke() ?? LibraryGames();
+            var games = frame?.Games ?? GamesProvider?.Invoke() ?? LibraryGames();
             if (games.Count == 0)
             {
                 Release(Str.T("Str.TimerReasonNoGame"));
@@ -66,17 +53,24 @@ internal sealed class GameTimerResolutionService : IDisposable
             }
             var probe = RunningProbe ?? DefaultProbe;
             string? running = null;
+            var uncertain = false;
             foreach (var game in games)
             {
                 // Process.GetProcessesByName 匹配的是不带扩展名的 ProcessName；
                 // 传完整文件名（xxx.exe）永远查不到进程，开关就成了摆设。
-                if (!probe(Path.GetFileNameWithoutExtension(game.ExePath), game.ExePath)) continue;
+                if (frame is not null)
+                {
+                    var observation = frame.Observe(game.ExePath);
+                    if (!observation.Reliable) { uncertain = true; continue; }
+                    if (observation.Run is null) continue;
+                }
+                else if (!probe(Path.GetFileNameWithoutExtension(game.ExePath), game.ExePath)) continue;
                 running = game.Name;
                 break;
             }
             if (running is null)
             {
-                Release(Str.T("Str.TimerReasonGameClosed"));
+                if (!uncertain) Release(Str.T("Str.TimerReasonGameClosed"));
                 return;
             }
             Acquire(running);
@@ -165,8 +159,6 @@ internal sealed class GameTimerResolutionService : IDisposable
         {
             if (Volatile.Read(ref _disposed) != 0) return;
             Volatile.Write(ref _disposed, 1);
-            _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-            _timer.Dispose();
             if (_active)
             {
                 try { NativeTimerResolution.Set(TargetResolution, enable: false); } catch { /* 退出时撤销失败不影响关闭 */ }

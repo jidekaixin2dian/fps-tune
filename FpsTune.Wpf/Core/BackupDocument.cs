@@ -218,10 +218,19 @@ public static partial class BackupService
     private static bool SameValue(object? a, object? b)
         => JsonSerializer.Serialize(a) == JsonSerializer.Serialize(b);
 
-    private static void VerifyRestorableState(BackupRecord record)
+    private enum RequiredState { Either, Original, Target }
+
+    private static void VerifyRestorableState(BackupRecord record, RequiredState required = RequiredState.Either)
     {
+        bool Accept(bool original, bool target) => required switch
+        {
+            RequiredState.Original => original,
+            RequiredState.Target => target,
+            _ => original || target
+        };
         if (record.Id == GpuIdentityService.BackupId) GpuIdentityService.VerifyIdentity(record);
         if (record.Id == "gpu-pstate-lock") GpuIdentityService.VerifyDriverTarget(record);
+        if (record.Id is "nic-power-save-off" or "net-nagle-off") VerifyNetworkTarget(record);
         if (record.MutationState == "legacy")
         {
             var expected = record.Id == "gpu-pstate-lock" ? 1 : SimpleRegistryTweak.For(record.Id)?.Value;
@@ -243,16 +252,16 @@ public static partial class BackupService
             var current = RegistryHelper.ReadSnapshot(Enum.Parse<Microsoft.Win32.RegistryHive>(record.Hive), record.Path, record.Name);
             if (current.Existed && current.Kind.ToString() != record.ValueKind)
                 throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
-            if (!(current.Existed == record.PostExisted && SameValue(current.Value, record.PostValue)) &&
-                !(current.Existed == record.Existed && SameValue(current.Value, record.OldValue)))
+            if (!Accept(current.Existed == record.Existed && SameValue(current.Value, record.OldValue),
+                current.Existed == record.PostExisted && SameValue(current.Value, record.PostValue)))
                 throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
             if (record.SecondaryExisted.HasValue)
             {
                 var second = RegistryHelper.ReadSnapshot(Enum.Parse<Microsoft.Win32.RegistryHive>(record.SecondaryHive!), record.SecondaryPath!, record.SecondaryName!);
                 if (second.Existed && second.Kind != Microsoft.Win32.RegistryValueKind.DWord)
                     throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
-                if (!(second.Existed == record.SecondaryPostExisted && SameValue(second.Value, record.SecondaryPostValue)) &&
-                    !(second.Existed == record.SecondaryExisted && SameValue(second.Value, record.SecondaryValue)))
+                if (!Accept(second.Existed == record.SecondaryExisted && SameValue(second.Value, record.SecondaryValue),
+                    second.Existed == record.SecondaryPostExisted && SameValue(second.Value, record.SecondaryPostValue)))
                     throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
             }
         }
@@ -264,10 +273,11 @@ public static partial class BackupService
             var state = NativeSystem.GetServiceState(record.ServiceName!);
             var delayed = RegistryHelper.ReadSnapshot(Microsoft.Win32.RegistryHive.LocalMachine,
                 @"SYSTEM\CurrentControlSet\Services\" + record.ServiceName, "DelayedAutostart");
-            if (start != record.PostStartValue && start != record.OldStartValue ||
-                state != record.PostState && state != record.OldState && !(record.PostState == "STOP_PENDING" && state == "STOPPED") ||
-                !(delayed.Existed == record.PostDelayedExisted && SameValue(delayed.Value, record.PostDelayedValue) ||
-                  delayed.Existed == record.OldDelayedExisted && SameValue(delayed.Value, record.OldDelayedValue)))
+            if (!Accept(start == record.OldStartValue, start == record.PostStartValue) ||
+                !Accept(state == record.OldState, state == record.PostState || record.PostState == "STOP_PENDING" && state == "STOPPED") ||
+                delayed.Existed && delayed.Kind != Microsoft.Win32.RegistryValueKind.DWord ||
+                !Accept(delayed.Existed == record.OldDelayedExisted && SameValue(delayed.Value, record.OldDelayedValue),
+                    delayed.Existed == record.PostDelayedExisted && SameValue(delayed.Value, record.PostDelayedValue)))
                 throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
         }
         else if (record.Kind is "bcdedit" or "hibernate" or MemoryCompression.Kind)
@@ -279,7 +289,7 @@ public static partial class BackupService
                 "bcdedit" => NativeSystem.GetDynamicTickState().ToString().ToLowerInvariant(),
                 _ => NativeSystem.IsHibernateEnabled() ? "on" : "off"
             };
-            if (current != record.PostState && current != record.OldState)
+            if (!Accept(current == record.OldState, current == record.PostState))
                 throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
         }
         else if (record.Kind == "power-plan")
@@ -301,7 +311,7 @@ public static partial class BackupService
             void Check(string group, string setting, int? post, int? original)
             {
                 var current = NativePowerSettings.ReadAc(record.TargetPlanGuid!, group, setting);
-                if (current != post && current != original) throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+                if (!Accept(current == original, current == post)) throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
             }
             if (record.Kind == "power-aspm") Check("501a4d13-42af-4429-9fd1-a8218c268e20", "ee12f906-d277-404b-b6da-e5fa1a576df5", record.PostAspmValue, record.OldAspmValue);
             else

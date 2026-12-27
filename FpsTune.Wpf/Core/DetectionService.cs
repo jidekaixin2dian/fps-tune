@@ -141,9 +141,7 @@ public static class DetectionService
         checks.Add(new Check("内存频率", memory.Status, memory.Message));
 
         var pcie = HardwareInfoService.GetPcieLinkText();
-        checks.Add(pcie.StartsWith("未知", StringComparison.Ordinal)
-            ? new Check("PCIe 链路", "attention", "未识别到 PCIe 链路，可安装 GPU-Z 查看")
-            : new Check("PCIe 链路", "ok", pcie));
+        checks.Add(new Check("PCIe 链路", pcie == Str.T("Str.Unknown") ? "unknown" : "ok", pcie));
 
         var colorProfile = GetColorProfileCheck();
         checks.Add(new Check("颜色配置", colorProfile.Status, colorProfile.Message));

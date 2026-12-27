@@ -24,7 +24,14 @@ public sealed record StutterEvidenceSnapshot(
     string? HagsState,
     string? MpoState,
     string? Source = null,
-    string? TargetProcess = null);
+    string? TargetProcess = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? GpuMemoryUsedMb { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool GpuSystemWide { get; init; }
+}
 
 internal sealed record StutterEvidenceHistory(IReadOnlyList<StutterEvidenceSnapshot> Records, int Skipped, bool Unavailable);
 
@@ -56,7 +63,7 @@ public static class StutterEvidence
     {
         try
         {
-            var gpu = GpuReadOverride?.Invoke() ?? GpuTelemetryService.Read();
+            var gpu = GpuReadOverride?.Invoke() ?? await Task.Run(() => GpuTelemetryService.Read()).ConfigureAwait(false);
             var background = BackgroundTopOverride?.Invoke() ?? await CollectBackgroundAsync();
             var reading = gpu.Reading;
             var snapshot = new StutterEvidenceSnapshot(
@@ -69,7 +76,11 @@ public static class StutterEvidence
                 reading?.PowerW,
                 background,
                 ReadHags(), ReadMpo(),
-                context.Source, context.TargetProcess);
+                context.Source, context.TargetProcess)
+            {
+                GpuMemoryUsedMb = reading?.MemoryUsedMb,
+                GpuSystemWide = reading?.SystemWide == true
+            };
             var directory = EvidenceRootOverride ?? EvidenceRoot;
             Directory.CreateDirectory(directory);
             var stamp = snapshot.At.ToLocalTime().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);

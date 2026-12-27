@@ -60,7 +60,11 @@ public class UpdateFlowTests
     [InlineData("0.9.0", "1.0.0", false)]
     [InlineData("0.9.0", "1.0.0", true)]
     [InlineData("0.8.0", "2.0.0", false)]
+    [InlineData("0.8.0", "2.0.0", true)]
+    [InlineData("0.9.4", "2.0.0", false)]
     [InlineData("0.9.4", "2.0.0", true)]
+    [InlineData("1.6.2", "2.0.0", false)]
+    [InlineData("1.6.2", "2.0.0", true)]
     public void Maintained_directory_release_selects_the_full_setup_with_both_flavors_in_any_order(string current, string next, bool reverse)
     {
         using var doc = JsonDocument.Parse(JsonSerializer.Serialize(new[]

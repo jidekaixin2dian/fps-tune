@@ -5,15 +5,11 @@ using FpsTune.Wpf.Core;
 
 namespace FpsTune.Wpf.Services;
 
-/// <summary>
-/// 按绑定的进程名自动应用 Profile。
-/// 轮询只使用 Process.GetProcessesByName，不读取 MainModule、进程路径或进程内存。
-/// </summary>
+/// <summary>仅消费统一会话快照；绑定须与同一会话内的可执行文件完整路径相符。</summary>
 public sealed class AutoProfileService : IDisposable, IAsyncDisposable
 {
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(3);
-
-    private readonly Timer _timer;
+    private bool _started;
+    internal string? SwitchedPath { get; private set; }
     private readonly CancellationTokenSource _stop = new();
     private readonly object _lifetimeGate = new();
     private readonly ProcessEdgeTracker _edgeTracker = new();
@@ -27,48 +23,38 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
     private TaskCompletionSource<object?>? _pollsDrained;
     private Task? _disposeTask;
 
-    public AutoProfileService()
-    {
-        _timer = new Timer(TimerTick, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-    }
-
     public void Start()
     {
-        lock (_lifetimeGate)
-        {
-            if (_disposed != 0 || _stop.IsCancellationRequested)
-                return;
-            _timer.Change(TimeSpan.Zero, PollInterval);
-        }
+        lock (_lifetimeGate) _started = _disposed == 0;
     }
 
-    private void TimerTick(object? state)
+    internal Task ProcessAsync(SessionFrame frame)
     {
-        if (Volatile.Read(ref _disposed) != 0
-            || Interlocked.Exchange(ref _polling, 1) != 0)
-            return;
+        SwitchedPath = null;
+        if (!_started || Volatile.Read(ref _disposed) != 0 || Interlocked.Exchange(ref _polling, 1) != 0)
+            return Task.CompletedTask;
 
         lock (_lifetimeGate)
         {
             if (_disposed != 0 || _stop.IsCancellationRequested)
             {
                 Volatile.Write(ref _polling, 0);
-                return;
+                return Task.CompletedTask;
             }
 
             if (_activePolls++ == 0)
                 _pollsDrained = new TaskCompletionSource<object?>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             // 在生命周期锁内启动 async 方法：Dispose 若先取得锁，绝不会在其后启动新的轮询。
-            _ = RunPollAsync();
+            return RunPollAsync(frame);
         }
     }
 
-    private async Task RunPollAsync()
+    private async Task RunPollAsync(SessionFrame frame)
     {
         try
         {
-            await PollAsync(_stop.Token).ConfigureAwait(false);
+            await PollAsync(frame, _stop.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested)
         {
@@ -77,8 +63,8 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
         {
             TryAudit(
                 new AutoProfileEvent(DateTime.Now, AutoProfileActivityStore.KindFailed, "", null,
-                    "轮询异常：" + SafeError(ex)),
-                "轮询异常：" + SafeError(ex));
+                    Str.T("Str.AutoBindingPoll", SafeError(ex))),
+                Str.T("Str.AutoBindingPoll", SafeError(ex)));
         }
         finally
         {
@@ -94,11 +80,11 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
         }
     }
 
-    private async Task PollAsync(CancellationToken cancellationToken)
+    private async Task PollAsync(SessionFrame frame, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var settings = SettingsService.Current;
-        if (!settings.AutoProfileEnabled)
+        if (frame.Paused || !settings.AutoProfileEnabled)
         {
             _edgeTracker.Reset();
             _probeErrors.Clear();
@@ -108,7 +94,7 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
         }
 
         // 即使绑定被停用也继续观察其进程名：这样停用/重新启用时，正在运行的进程
-        // 不会被误判成新的启动边沿。轮询仍然只调用 Process.GetProcessesByName。
+        // 不会被误判成新的启动边沿。
         var configured = settings.AutoProfileBindings?
             .Where(x => x is not null)
             .Select(x => x.Clone())
@@ -146,17 +132,19 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
             if (states.ContainsKey(binding.ProcessName))
                 continue;
 
-            var probe = ProbeProcess(binding.ProcessName, binding.ExePath);
-            states[binding.ProcessName] = probe.Running;
-            if (probe.Error is { } error)
+            var matches = string.Equals(binding.ProcessName, Path.GetFileNameWithoutExtension(binding.ExePath), StringComparison.OrdinalIgnoreCase);
+            var probe = matches ? frame.Observe(binding.ExePath) : new GameProcessObservation(null, false);
+            states[binding.ProcessName] = probe.Reliable ? probe.Run is not null : null;
+            if (!probe.Reliable)
             {
+                var error = Str.T("Str.GuardUnknown");
                 if (!_probeErrors.TryGetValue(binding.ProcessName, out var previous)
                     || !string.Equals(previous, error, StringComparison.Ordinal))
                 {
                     var profile = activeBindings.TryGetValue(binding.ProcessName, out var active)
                         ? active.ProfileName
                         : null;
-                    var detail = $"扫描进程「{binding.ProcessName}」失败：{error}；本轮不会触发启动边沿。";
+                    var detail = Str.T("Str.AutoBindingProbe", binding.ProcessName, error);
                     TryAudit(new AutoProfileEvent(
                         DateTime.Now, AutoProfileActivityStore.KindFailed, binding.ProcessName, profile, detail), detail);
                 }
@@ -187,19 +175,10 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
         foreach (var processName in _edgeTracker.Update(states))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            // 0.2.2 M2 收尾：游戏进程启动边沿 → 自动切换游戏上下文（该进程名对应游戏档案时）。
-            // 需在 UI 线程执行（订阅方重建页面）；检测进行中由 GameContextService 忙检拒绝。
-            var gameExe = StateStore.FindGameByProcessName(processName)?.ExePath;
-            if (gameExe is not null)
-            {
-                // 这里在轮询线程上，必须用 BeginInvoke：App.OnExit 会在 UI 线程上等本服务排空
-                // （Dispose → GetAwaiter().GetResult() → _pollsDrained），同步 Invoke 会和那次排空互相等死，
-                // 表现为「点关闭后窗口不消失」。TrayService 里同一处坑已有相同注释。
-                System.Windows.Application.Current?.Dispatcher.BeginInvoke(
-                    () => GameContextService.SwitchTo(gameExe, detectIfMissing: true));
-            }
             if (activeBindings.TryGetValue(processName, out var binding))
             {
+                // 切换留待本轮写入完成后由 UI 线程处理，使用已核对的完整路径。
+                SwitchedPath = binding.ExePath;
                 var applyTask = StartBinding(binding, cancellationToken);
                 if (applyTask is null)
                     return;
@@ -216,43 +195,8 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
             {
                 TryAudit(new AutoProfileEvent(
                     DateTime.Now, AutoProfileActivityStore.KindSkipped, processName, null,
-                    "检测到进程启动，但没有对应的有效启用绑定。"));
+                    Str.T("Str.AutoBindingInactive")));
             }
-        }
-    }
-
-    private sealed record ProcessProbe(bool? Running, string? Error);
-
-    private static ProcessProbe ProbeProcess(string processName, string? expectedExePath)
-    {
-        Process[]? processes = null;
-        try
-        {
-            processes = Process.GetProcessesByName(processName);
-            // 进程名命中后还要求可执行文件完整路径与绑定档案一致：
-            // 改名冒充的进程不允许触发上下文切换与自动应用。绑定缺少路径时一律视为未运行。
-            var running = false;
-            foreach (var process in processes)
-            {
-                if (ProcessIdentity.MatchesPath(process, expectedExePath))
-                {
-                    running = true;
-                    break;
-                }
-            }
-            return new ProcessProbe(running, null);
-        }
-        catch (Exception ex)
-        {
-            // 查询失败时保留上一轮边沿状态，避免一次权限/瞬时错误重复触发；
-            // 同时把失败原因交给活动中心，而不是静默吞掉。
-            return new ProcessProbe(null, SafeError(ex));
-        }
-        finally
-        {
-            if (processes is not null)
-                foreach (var process in processes)
-                    process.Dispose();
         }
     }
 
@@ -284,7 +228,7 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
             // Dispose 若先取得锁，绝不会在退出后再产生新的应用或审计。
             AutoProfileActivityStore.Append(new AutoProfileEvent(
                 DateTime.Now, AutoProfileActivityStore.KindMatch, binding.ProcessName, binding.ProfileName,
-                "检测到进程启动，准备自动应用方案。"));
+                Str.T("Str.AutoBindingMatched")));
             Interlocked.Increment(ref _activeApplications);
             try
             {
@@ -306,12 +250,12 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
         {
             if (!TryAudit(
                     new AutoProfileEvent(DateTime.Now, kind, binding.ProcessName, binding.ProfileName, message),
-                    title + "：" + message))
+                    Str.T("Str.AutoBindingLog", title, message)))
                 return;
 
             try
             {
-                TrayService.NotifyComplete("FPS 帧律 · " + title, message);
+                TrayService.NotifyComplete(Str.T("Str.AuditRowDetail", Str.T("Str.AppName"), title), message);
             }
             catch (Exception ex)
             {
@@ -319,7 +263,7 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
                 // gate held while it marshals to the UI dispatcher.
                 TryAudit(new AutoProfileEvent(
                     DateTime.Now, AutoProfileActivityStore.KindFailed, binding.ProcessName, binding.ProfileName,
-                    "通知失败：" + SafeError(ex)), "通知失败：" + SafeError(ex));
+                    Str.T("Str.AutoBindingNotify", SafeError(ex))), Str.T("Str.AutoBindingNotify", SafeError(ex)));
             }
         }
 
@@ -327,7 +271,7 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
         {
             if (!ProfileStore.TryLoad(out var profiles, out var loadError))
             {
-                Notify(AutoProfileActivityStore.KindFailed, "自动应用失败", $"方案文件读取失败：{loadError}");
+                Notify(AutoProfileActivityStore.KindFailed, Str.T("Str.AutoBindingFailure"), Str.T("Str.AutoBindingRead", loadError));
                 return;
             }
 
@@ -335,8 +279,8 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
                 && string.Equals(x.Name, binding.ProfileName, StringComparison.OrdinalIgnoreCase));
             if (profile is null)
             {
-                Notify(AutoProfileActivityStore.KindSkipped, "自动应用跳过",
-                    $"未找到方案「{binding.ProfileName}」，未修改系统设置。");
+                Notify(AutoProfileActivityStore.KindSkipped, Str.T("Str.AutoBindingSkip"),
+                    Str.T("Str.AutoBindingMissing", binding.ProfileName));
                 return;
             }
 
@@ -348,8 +292,10 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
                 .ToArray();
             if (invalidIds.Length > 0)
             {
-                Notify(AutoProfileActivityStore.KindSkipped, "自动应用跳过",
-                    $"方案「{profile.Name}」包含未知或无效优化项（{string.Join("、", invalidIds.Where(x => !string.IsNullOrWhiteSpace(x)).DefaultIfEmpty("空 id"))}），整份方案已跳过。");
+                var invalid = string.Join(Str.T("Str.ListSeparator"),
+                    invalidIds.Where(x => !string.IsNullOrWhiteSpace(x)).DefaultIfEmpty(Str.T("Str.AutoBindingEmptyId")));
+                Notify(AutoProfileActivityStore.KindSkipped, Str.T("Str.AutoBindingSkip"),
+                    Str.T("Str.AutoBindingInvalid", profile.Name, invalid));
                 return;
             }
 
@@ -364,15 +310,15 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
                 .ToArray();
             if (ids.Length == 0)
             {
-                Notify(AutoProfileActivityStore.KindSkipped, "自动应用跳过",
-                    $"方案「{profile.Name}」为空或不包含有效优化项，未修改系统设置。");
+                Notify(AutoProfileActivityStore.KindSkipped, Str.T("Str.AutoBindingSkip"),
+                    Str.T("Str.AutoBindingEmpty", profile.Name));
                 return;
             }
 
             if (ids.Any(id => catalog[id].Admin) && !AdminHelper.IsAdministrator())
             {
-                Notify(AutoProfileActivityStore.KindSkipped, "自动应用跳过",
-                    $"方案「{profile.Name}」包含需要管理员权限的项目；当前不是管理员，整份方案已跳过。");
+                Notify(AutoProfileActivityStore.KindSkipped, Str.T("Str.AutoBindingSkip"),
+                    Str.T("Str.AutoBindingAdmin", profile.Name));
                 return;
             }
 
@@ -382,30 +328,30 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
             var failed = receipt.Results.Where(r => !r.Ok && !r.Skipped).ToArray();
             if (failed.Length > 0)
             {
-                var detail = string.Join("、", failed.Select(r => $"{r.Id} — {r.Message}"));
-                Notify(AutoProfileActivityStore.KindFailed, "自动应用失败",
-                    $"方案「{profile.Name}」执行失败：{detail}");
+                var detail = string.Join(Str.T("Str.ListSeparator"), failed.Select(r => $"{r.Id} — {r.Message}"));
+                Notify(AutoProfileActivityStore.KindFailed, Str.T("Str.AutoBindingFailure"),
+                    Str.T("Str.AutoBindingFailedItems", profile.Name, detail));
                 return;
             }
 
             var skipped = receipt.Results.Where(r => r.Skipped).Select(r => r.Id).ToArray();
             if (skipped.Length > 0)
             {
-                Notify(AutoProfileActivityStore.KindSkipped, "自动应用未完成",
-                    $"方案「{profile.Name}」有 {skipped.Length} 项未完成：{string.Join("、", skipped)}");
+                Notify(AutoProfileActivityStore.KindSkipped, Str.T("Str.AutoBindingPartial"),
+                    Str.T("Str.AutoBindingSkippedItems", profile.Name, skipped.Length, string.Join(Str.T("Str.ListSeparator"), skipped)));
                 return;
             }
 
-            Notify(AutoProfileActivityStore.KindApplied, "自动应用完成",
-                $"检测到「{binding.DisplayName}」启动，已应用方案「{profile.Name}」（{ids.Length} 项）。");
+            Notify(AutoProfileActivityStore.KindApplied, Str.T("Str.AutoBindingSuccess"),
+                Str.T("Str.AutoBindingApplied", binding.DisplayName, profile.Name, ids.Length));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
         catch (Exception ex)
         {
-            Notify(AutoProfileActivityStore.KindFailed, "自动应用失败",
-                $"方案「{binding.ProfileName}」执行异常：{SafeError(ex)}");
+            Notify(AutoProfileActivityStore.KindFailed, Str.T("Str.AutoBindingFailure"),
+                Str.T("Str.AutoBindingError", binding.ProfileName, SafeError(ex)));
         }
     }
 
@@ -450,8 +396,6 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
             {
                 _disposed = 1;
                 _stop.Cancel();
-                _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-                _timer.Dispose();
                 _edgeTracker.Reset();
                 _probeErrors.Clear();
             }
@@ -460,7 +404,7 @@ public sealed class AutoProfileService : IDisposable, IAsyncDisposable
             if (Volatile.Read(ref _activeApplications) > 0)
             {
                 Trace.WriteLine(
-                    "AutoProfileService 正在退出：底层 ApplyItemsWithReceiptAsync 不支持取消，等待其完成且不再发送通知/审计。");
+                    "AutoProfileService is draining non-cancellable operations.");
             }
         }
 

@@ -27,7 +27,8 @@ public static partial class BackupService
         return RestoreBackups(changedIds, backupFile);
     }
 
-    private static RestoreAllResult RestoreBackups(IReadOnlyCollection<string>? ids, string? onlyBackupFile)
+    private static RestoreAllResult RestoreBackups(IReadOnlyCollection<string>? ids, string? onlyBackupFile,
+        RebootComparison? comparison = null)
     {
         Mutex? mutex = null;
         var acquired = false;
@@ -55,7 +56,18 @@ public static partial class BackupService
                 return result;
             }
 
-            result = RestoreAllCore(ids, onlyBackupFile);
+            if (RebootComparison.Pending)
+            {
+                var pending = RebootComparison.Load();
+                if ((ids is null || ids.Contains(pending.ItemId)) && (pending.OperationId != comparison?.OperationId
+                    || pending.BackupName != comparison.BackupName || pending.ItemId != comparison.ItemId))
+                {
+                    result = new RestoreAllResult();
+                    result.Failures.Add(Str.T("Str.RebootAlreadyPending"));
+                    return result;
+                }
+            }
+            result = RestoreAllCore(ids, onlyBackupFile, comparison);
             if (abandoned)
                 result.Failures.Insert(0, "检测到上次还原进程异常退出，已接管互斥；请核对还原结果与未决标记。");
             return result;
@@ -91,7 +103,7 @@ public static partial class BackupService
     }
 
     private static RestoreAllResult RestoreAllCore(
-        IReadOnlyCollection<string>? ids = null, string? onlyBackupFile = null)
+        IReadOnlyCollection<string>? ids, string? onlyBackupFile, RebootComparison? comparison)
     {
         HashSet<string>? selection = null;
         if (ids is not null)
@@ -319,11 +331,7 @@ public static partial class BackupService
 
                 try
                 {
-                    if (RestoreRecordOverride is not null)
-                        RestoreRecordOverride(record);
-                    else
-                        RestoreOne(record);
-                    record.Restored = true;
+                    RestoreAndMark(record, verifyOriginal: comparison is not null);
                     result.Restored.Add((file, record.Id));
 
                     // 每项都先持久化 Restored，再清理未决标记；任一步失败都留下标记，
@@ -392,6 +400,16 @@ public static partial class BackupService
         }
     }
 
+    private static void RestoreAndMark(BackupRecord record, bool verifyOriginal)
+    {
+        if (RestoreRecordOverride is not null)
+            RestoreRecordOverride(record);
+        else
+            RestoreOne(record);
+        if (verifyOriginal) VerifyRestorableState(record, RequiredState.Original);
+        record.Restored = true;
+    }
+
     private static void RestoreOne(BackupRecord r)
     {
         ValidateRecord(r);
@@ -440,7 +458,7 @@ public static partial class BackupService
         if (r.Existed)
         {
             var old = ConvertValue(r.OldValue ?? throw new InvalidDataException(Str.T("Str.BackupFormatInvalid")), kind);
-            if (fixedTarget?.KeyMustExist == true || r.Id == "gpu-pstate-lock")
+            if (fixedTarget?.KeyMustExist == true || r.Id is "gpu-pstate-lock" or "net-nagle-off" or "nic-power-save-off")
                 RegistryHelper.SetExisting(hive, r.Path, r.Name, (int)old, fixedTarget?.ExistingMax.HasValue == true);
             else RegistryHelper.SetValue(hive, r.Path, r.Name, old, kind);
         }
@@ -457,7 +475,10 @@ public static partial class BackupService
         if (r.SecondaryExisted.HasValue && !string.IsNullOrEmpty(r.SecondaryHive))
         {
             var secHive = Enum.Parse<RegistryHive>(r.SecondaryHive);
-            if (r.SecondaryExisted.Value)
+            if (r.SecondaryExisted.Value && r.Id == "net-nagle-off")
+                RegistryHelper.SetExisting(secHive, r.SecondaryPath!, r.SecondaryName!,
+                    (int)ConvertValue(r.SecondaryValue!, RegistryValueKind.DWord), false);
+            else if (r.SecondaryExisted.Value)
                 // EnsureSecondary 已拒绝「存在却无值」（那只可能来自导入的构造备份）；
                 // 这里不再兜底 0——那会把「恢复原值」变成改写注册表。
                 RegistryHelper.SetValue(secHive, r.SecondaryPath!, r.SecondaryName!,

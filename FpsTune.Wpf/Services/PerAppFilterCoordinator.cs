@@ -93,7 +93,10 @@ internal static class PerAppFilterExecution
     [ThreadStatic] private static bool _useProgramBackups;
     internal static Func<string>? PendingPathOverride { get; set; }
     private sealed record Pending(int SchemaVersion, string Identity, string ProcessName, string Preset, DateTime CreatedAt,
-        FilterRecoveryOwner? Owner = null);
+        FilterRecoveryOwner? Owner = null, Guid? Operation = null, FilterChannel Channels = FilterChannel.None);
+    internal static bool HasPending => FilterWriteGuard.Exists(PendingPath);
+    internal static bool Owns(string identity) => ReadPending() is { } pending &&
+        StringComparer.OrdinalIgnoreCase.Equals(pending.Identity, identity);
     private static string PendingPath => PendingPathOverride?.Invoke()
         ?? Path.Combine(UserDataPaths.Root, "game-filters", "perapp-pending.json");
 
@@ -101,7 +104,7 @@ internal static class PerAppFilterExecution
         => _useProgramBackups ? Path.Combine(directory, "per-app") : directory;
     internal static bool UsesProgramBackups => _useProgramBackups;
 
-    public static string Apply(string identity, FilterAppRule rule)
+    public static string Apply(string identity, FilterAppRule rule, Guid? operation = null)
     {
         var plan = PerAppFilterPlan.Create(identity, rule);
         var (preset, file) = plan.ResolveIcc();
@@ -110,17 +113,19 @@ internal static class PerAppFilterExecution
             ? screen.ToSettings()
             : preset is { } p ? ScreenColorSettings.ForPreset(p) : new ScreenColorSettings();
         using var gate = SystemMutationGate.Acquire();
+        if (FullscreenPendingStore.HasPending()) throw new InvalidOperationException(Str.T("Str.GuardFilterOwned"));
         // 单份凭证只能对应一台显示器。之前仍有待还原的内容时，先完成还原再接管。
         RestoreOnStartup();
         var pending = new Pending(ScopedBackupSchema, identity, rule.ProcessName, rule.PresetFileName, DateTime.Now,
-            FilterRecoveryOwner.Current);
+            FilterRecoveryOwner.Current, operation ?? Guid.NewGuid());
         WritePending(pending);
         _useProgramBackups = true;
         try
         {
             // 独立备份记录接管前的桌面值，未写过的通道没有独立备份。
-            return ColorWorkspaceService.Apply(identity, settings, preset is not null || file is not null,
-                preset, file, plan.Vibrance, applyScreen: plan.HasScreen, startNewBaselineOnDrift: false, perApp: true);
+            return FilterWriteGuard.Automatic(() => ColorWorkspaceService.Apply(identity, settings, preset is not null || file is not null,
+                preset, file, plan.Vibrance, applyScreen: plan.HasScreen, startNewBaselineOnDrift: false, perApp: true),
+                (channel, owned) => pending = Checkpoint(pending, channel, owned));
         }
         catch (Exception applyError)
         {
@@ -135,11 +140,13 @@ internal static class PerAppFilterExecution
         finally { _useProgramBackups = false; }
     }
 
-    public static string Restore(string identity)
+    public static string Restore(string identity, Guid? operation = null)
     {
         using var gate = SystemMutationGate.Acquire();
         var pending = ReadPending();
         if (pending is null) return "";
+        if (pending.Owner?.OtherInstanceAlive == true) throw new InvalidOperationException(Str.T("Str.GuardOtherOwner"));
+        if (operation is not null && pending.Operation != operation) return "";
         if (!StringComparer.OrdinalIgnoreCase.Equals(pending.Identity, identity))
             throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
         return RestorePending(pending);
@@ -152,6 +159,7 @@ internal static class PerAppFilterExecution
         using var gate = SystemMutationGate.Acquire();
         if (ReadPending() is not { } pending) return false;
         if (skipLiveOwner && pending.Owner?.IsAlive() == true) return false;
+        if (pending.Owner?.OtherInstanceAlive == true) throw new InvalidOperationException(Str.T("Str.GuardOtherOwner"));
         RestorePending(pending);
         return true;
     }
@@ -162,9 +170,11 @@ internal static class PerAppFilterExecution
         {
             using var stream = File.Open(PendingPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length > 64 * 1024) throw new InvalidDataException(Str.T("Str.ColorBackupLarge"));
-            var pending = System.Text.Json.JsonSerializer.Deserialize<Pending>(stream);
+            var pending = System.Text.Json.JsonSerializer.Deserialize<Pending>(stream, FilterWriteGuard.ReceiptJson);
             if (pending is not { SchemaVersion: 1 or ScopedBackupSchema, Identity.Length: <= 4096 }
-                || string.IsNullOrWhiteSpace(pending.Identity))
+                || string.IsNullOrWhiteSpace(pending.Identity) || pending.Owner is { Valid: false }
+                || (pending.Channels & ~(FilterChannel.Gamma | FilterChannel.Icc | FilterChannel.Vibrance)) != 0
+                || pending.Operation == Guid.Empty || pending.Operation is not null && pending.Owner is null)
                 throw new InvalidDataException(Str.T("Str.ColorBackupInvalid"));
             return pending;
         }
@@ -175,15 +185,32 @@ internal static class PerAppFilterExecution
 
     private static string RestorePending(Pending pending)
     {
+        if (FullscreenPendingStore.Load() is { } fullscreen &&
+            StringComparer.OrdinalIgnoreCase.Equals(fullscreen.Identity, pending.Identity))
+            throw new InvalidOperationException(Str.T("Str.GuardFilterOwned"));
         var previousScope = _useProgramBackups;
         _useProgramBackups = pending.SchemaVersion == ScopedBackupSchema;
         try
         {
-            var result = ColorWorkspaceService.Restore(pending.Identity);
+            var result = FilterWriteGuard.Automatic(() => ColorWorkspaceService.Restore(pending.Identity),
+                (channel, owned) => pending = Checkpoint(pending, channel, owned));
+            if (pending.Channels != FilterChannel.None || ReadPending() != pending)
+                throw new InvalidOperationException(Str.T("Str.ColorBackupInvalid"));
             File.Delete(PendingPath);
             return result;
         }
         finally { _useProgramBackups = previousScope; }
+    }
+
+    // 备份落盘后、真正写入前登记通道。读回原值后先销账，再删除该通道的备份。
+    // 旧回执没有通道标记，沿用原有的逐通道恢复。
+    private static Pending Checkpoint(Pending pending, FilterChannel channel, bool owned)
+    {
+        var next = pending with { Channels = owned ? pending.Channels | channel : pending.Channels & ~channel };
+        if (next == pending) return pending;
+        if (ReadPending() != pending) throw new InvalidOperationException(Str.T("Str.GuardOtherOwner"));
+        WritePending(next);
+        return next;
     }
 
     private static void WritePending(Pending pending)
@@ -198,6 +225,9 @@ internal static class PerAppFilterExecution
 internal sealed record FilterRecoveryOwner(int ProcessId, long StartedUtcTicks)
 {
     internal static FilterRecoveryOwner Current { get; } = ReadCurrent();
+
+    internal bool Valid => ProcessId > 0 && StartedUtcTicks > 0 && StartedUtcTicks <= DateTime.MaxValue.Ticks;
+    internal bool OtherInstanceAlive => this != Current && IsAlive();
 
     internal bool IsAlive()
     {

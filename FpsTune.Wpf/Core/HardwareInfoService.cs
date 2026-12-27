@@ -256,24 +256,7 @@ public static class HardwareInfoService
     {
         try
         {
-            var r = NativeSystem.Run(
-                "nvidia-smi.exe",
-                "--query-gpu=pcie.link.gen.current,pcie.link.width.current",
-                "--format=csv,noheader");
-
-            if (!r.Success)
-                return Str.T("Str.Unknown");
-
-            var line = r.Output.Trim();
-            var parts = line.Split(',');
-            if (parts.Length >= 2 &&
-                int.TryParse(parts[0].Trim(), out var gen) &&
-                int.TryParse(parts[1].Trim(), out var width))
-            {
-                return $"PCIe {gen}.0 x{width}";
-            }
-
-            return Str.T("Str.Unknown");
+            return NvidiaTelemetry.Shared.Pcie() ?? Str.T("Str.Unknown");
         }
         catch
         {
@@ -364,7 +347,7 @@ public static class HardwareInfoService
         try
         {
             var cands = new List<(string Name, bool Pci, string Pnp)>();
-            foreach (var (rawName, rawPnp) in QueryVideoControllers())
+            foreach (var (rawName, rawPnp, _) in QueryVideoControllers())
             {
                 var name = rawName;
                 if (name.Length == 0 || IsVirtualOrBasicGpu(name))
@@ -417,16 +400,18 @@ public static class HardwareInfoService
     /// 让 System.Management 加载失败落进调用方的 catch，而不是在 GetGpuName 入栈时直接抛出去。
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static List<(string Name, string Pnp)> QueryVideoControllers()
+    internal static List<(string Name, string Pnp, string Driver)> QueryVideoControllers()
     {
-        var devices = new List<(string Name, string Pnp)>();
+        var devices = new List<(string Name, string Pnp, string Driver)>();
         using var searcher = new System.Management.ManagementObjectSearcher(
-            "SELECT Name, PNPDeviceID FROM Win32_VideoController");
-        foreach (System.Management.ManagementObject mo in searcher.Get())
+            "SELECT Name, PNPDeviceID, DriverVersion FROM Win32_VideoController");
+        using var results = searcher.Get();
+        foreach (System.Management.ManagementObject mo in results)
         {
             try
             {
-                devices.Add(((mo["Name"]?.ToString() ?? "").Trim(), (mo["PNPDeviceID"]?.ToString() ?? "").Trim()));
+                devices.Add(((mo["Name"]?.ToString() ?? "").Trim(), (mo["PNPDeviceID"]?.ToString() ?? "").Trim(),
+                    (mo["DriverVersion"]?.ToString() ?? "").Trim()));
             }
             finally
             {
@@ -434,6 +419,24 @@ public static class HardwareInfoService
             }
         }
         return devices;
+    }
+
+    // NVML 和命令行都只枚举同一厂商的设备。跨厂商或清单缺失时，独占归属无法核实。
+    internal static bool NvidiaCoversSystem(int count)
+    {
+        try { return NvidiaCovers(QueryVideoControllers().Select(d => d.Pnp), count); }
+        catch { return false; }
+    }
+
+    internal static bool NvidiaCovers(IEnumerable<string> ids, int? count = null)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var id in ids)
+        {
+            if (string.IsNullOrWhiteSpace(id) || !id.StartsWith(@"PCI\VEN_10DE&", StringComparison.OrdinalIgnoreCase)
+                || !seen.Add(id)) return false;
+        }
+        return seen.Count is > 0 and <= 64 && (!count.HasValue || seen.Count == count);
     }
 
     private static double GetRamGB()

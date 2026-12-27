@@ -265,7 +265,10 @@ public class CatalogConsistencyTests
         BackupService.BackupDirOverride = Path.Combine(tmp, "backup");
         try
         {
-            // 仅 HKCU 只读采样，不写系统设置；文件落在临时目录。
+            // 覆盖主值及关联值，回执内容与测试主机设置无关。
+            RegistryHelper.SnapshotOverride = (_, _, name) => name.StartsWith("Allow", StringComparison.Ordinal)
+                ? new(false, null, Microsoft.Win32.RegistryValueKind.None)
+                : new(true, 1, Microsoft.Win32.RegistryValueKind.DWord);
             var file = BackupService.Capture(new[] { "game-mode", "dvr-off" }, null);
             Assert.True(File.Exists(file));
             Assert.Matches(@"^v2-backup-\d{8}-\d{6}-\d{3}-[0-9a-f]{8}\.json$", Path.GetFileName(file));
@@ -274,11 +277,14 @@ public class CatalogConsistencyTests
             Assert.NotNull(list);
             Assert.NotEmpty(list!);
             Assert.All(list!, r => Assert.True(r.Id is "game-mode" or "dvr-off"));
+            Assert.All(list, r => Assert.True(r.Existed));
+            Assert.All(list, r => Assert.False(r.SecondaryExisted));
 
             Assert.Contains(file, BackupService.ListBackups());
         }
         finally
         {
+            RegistryHelper.SnapshotOverride = null;
             BackupService.BackupDirOverride = null;
             if (Directory.Exists(tmp))
                 Directory.Delete(tmp, recursive: true);

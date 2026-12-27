@@ -175,7 +175,9 @@ internal static partial class UpdateRecovery
                     if (Directory.Exists(directory) && !IsReparsePoint(directory)) queue.Enqueue(directory);
                 }
                 foreach (var name in new[] { "settings.json", "profiles.json", "games.json", "game-path.txt", "lang.txt", "onboarding.done",
-                    "experiment/state.json", "experiment/state-v2.json", "experiment/in-flight-v2.json", "experiment/wizard.json" })
+                    "experiment/state.json", "experiment/state-v2.json", "experiment/in-flight-v2.json", "experiment/wizard.json",
+                    "session/background-pending.json", "session/refresh-pending.json", "reboot-comparison.json", "reboot-rollback.json",
+                    "game-filters/perapp-pending.json", "fullscreen-preset/pending.json" })
                 {
                     var file = Path.Combine(source, name);
                     if (File.Exists(file) && !HasLinkedSegmentInsideRoot(source, file)) Copy(file);

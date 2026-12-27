@@ -114,6 +114,7 @@ internal static partial class ResolutionService
     internal static string Begin(string id, ResolutionPlan plan)
     {
         using var gate = SystemMutationGate.Acquire();
+        GameSessionAutomationService.RequireFreeRefresh(id);
         // Never trust the draft snapshot after a hotplug or an external display change.
         var fresh = Plan(id, plan.Mode.Width, plan.Mode.Height, plan.Mode.Hz, plan.Scaling);
         if (fresh != plan) throw new InvalidOperationException(Str.T("Str.Resolution.ResolutionService.21"));
@@ -211,6 +212,7 @@ internal static partial class ResolutionService
         if (id is null) return false;
         using var gate = SystemMutationGate.Acquire(); var r = Load(id); if (r is null) return false;
         if (token is not null && (r.Token != token || !r.Pending)) return false;
+        if (!r.Pending) GameSessionAutomationService.RequireFreeRefresh(id);
         try { RollbackCore(r, !r.Pending); return true; }
         catch (Exception ex) { RecordTrialFailure(r, ResolutionTrialPhase.RetryNeeded, ex); throw; }
     }

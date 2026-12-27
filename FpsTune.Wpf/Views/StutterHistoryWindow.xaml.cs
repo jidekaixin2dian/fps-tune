@@ -73,7 +73,8 @@ public partial class StutterHistoryWindow : Window
             : Str.T(record.MedianMs > 0 ? "Str.StutterNoSpikes" : "Str.StutterNoFrames");
         GpuTitle.Text = string.IsNullOrWhiteSpace(record.GpuName) ? "GPU" : record.GpuName;
         GpuText.Text = Str.T("Str.StutterGpuDetail", Format(record.GpuUtilizationPercent, "%"),
-            Format(record.GpuMemoryPercent, "%"), Format(record.GpuTemperatureC, "°C"), Format(record.GpuPowerW, "W"));
+            record.GpuMemoryPercent is null ? Format(record.GpuMemoryUsedMb, "MiB") : Format(record.GpuMemoryPercent, "%"),
+            Format(record.GpuTemperatureC, "°C"), Format(record.GpuPowerW, "W"));
         SwitchText.Text = Str.T("Str.StutterSwitches", State(record.HagsState), State(record.MpoState));
         var background = record.BackgroundTop.Where(item => !string.IsNullOrWhiteSpace(item)).Take(3).ToArray();
         BackgroundText.Text = background.Length == 0 ? Str.T("Str.StutterNoBackground") : string.Join("\n", background);

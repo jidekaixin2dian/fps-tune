@@ -14,7 +14,7 @@
   </Style>
  </UserControl.Resources>
  <Grid Margin="28,16,28,20">
-  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
   <Border Style="{StaticResource PageHeaderBarStyle}">
    <ContentControl Style="{StaticResource WorkspaceHeading}" Tag="{StaticResource ConsoleListIcon}">
        <StackPanel>
@@ -43,7 +43,7 @@
     </Border>
    </DockPanel>
   </Border>
-  <Grid Grid.Row="2">
+  <Grid x:Name="ItemWorkspace" Grid.Row="2">
    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="292"/></Grid.ColumnDefinitions>
    <Border x:Name="OptimizationItemsCard" Grid.Column="0" Style="{StaticResource CardStyle}" Padding="14">
     <Grid>
@@ -208,7 +208,7 @@
      </Grid>
    </Border>
   </Grid>
-  <Border Grid.Row="3" Background="{DynamicResource ConsolePanelBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusCard}" Padding="16,10" Margin="0,12,0,0">
+  <Border x:Name="SelectionBar" Grid.Row="3" Background="{DynamicResource ConsolePanelBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}" BorderThickness="1" CornerRadius="{DynamicResource RadiusCard}" Padding="16,10" Margin="0,12,0,0">
    <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
      <TextBlock x:Name="SelectionSummary" Text="{DynamicResource Str.PendingZero}" Foreground="{DynamicResource ConsoleAccentBrush}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,0,4" TextWrapping="Wrap"/>
@@ -226,6 +226,13 @@
     </StackPanel>
    </Grid>
   </Border>
-  <local:ComparisonCard x:Name="ComparisonPanel" Grid.Row="4" Margin="0,16,0,0" Visibility="Collapsed"/>
+  <Grid x:Name="ComparisonWorkspace" Grid.Row="1" Grid.RowSpan="3" Background="{DynamicResource AppBackgroundBrush}" Visibility="Collapsed">
+   <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+   <ScrollViewer x:Name="ComparisonScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <local:ComparisonCard x:Name="ComparisonPanel"/>
+   </ScrollViewer>
+   <Button Grid.Row="1" x:Name="ReturnToItemsButton" Content="{DynamicResource Str.RebootReturnToItems}" Click="ReturnToItems_Click"
+           Style="{StaticResource SecondaryButtonStyle}" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+  </Grid>
  </Grid>
 </UserControl>

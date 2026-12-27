@@ -32,6 +32,7 @@ public sealed class CaptureOrchestratorTests : IDisposable
         CaptureOrchestrator.PresentMonOverride = null;
         CaptureOrchestrator.SamplerOverride = null;
         CaptureOrchestrator.FindProcessOverride = null;
+        CaptureOrchestrator.TargetInstanceOverride = null;
         CaptureOrchestrator.FindFailureOverride = null;
         CaptureOrchestrator.GpuReadOverride = null;
         CaptureOrchestrator.MetricsFactoryOverride = null;
@@ -119,6 +120,109 @@ public sealed class CaptureOrchestratorTests : IDisposable
             var ordinary = await CaptureOrchestrator.CaptureAsync(request with { KeepDisplayOnly = false }, CancellationToken.None);
             Assert.Equal(CaptureGuidance.ParseFailed, ordinary.ReasonCode);
         }
+    }
+
+    [Fact]
+    public async Task Native_graphics_queries_check_both_ends_without_starting_the_command()
+    {
+        UseDefaultInjection();
+        UseFrameSampler();
+        var commands = 0;
+        try
+        {
+            foreach (var switched in new[] { false, true })
+            {
+                var driver = new GpuReplayTests.Replay(switched: switched);
+                NvidiaTelemetry.Override = new(driver, _ =>
+                {
+                    commands++;
+                    return new(-1, "", "");
+                }, _ => true);
+                Assert.Equal("PCIe 4.0 x16", HardwareInfoService.GetPcieLinkText());
+                var run = await CaptureOrchestrator.CaptureAsync(
+                    new CaptureRequest("fixture", DurationSec: 1, IncludeBackground: false), CancellationToken.None);
+                Assert.Null(run.Error);
+                Assert.Equal(2, driver.AdapterLookups);
+                Assert.NotNull(driver.LastAdapter);
+                Assert.Equal(!switched, run.GpuTelemetryMatchesTarget == true);
+                Assert.Equal(!switched, run.Gpu is { SystemWide: false, UtilizationPercent: 42 });
+                Assert.Equal("Adapter", GpuTelemetryService.Read(allowCache: false).Reading?.Name);
+            }
+            Assert.Equal(0, commands);
+        }
+        finally { NvidiaTelemetry.Override = null; }
+    }
+
+    [Theory]
+    [InlineData("before")]
+    [InlineData("start-time")]
+    [InlineData("session")]
+    [InlineData("path")]
+    [InlineData("gone")]
+    public async Task Reused_or_unverifiable_capture_target_cannot_inherit_a_graphics_match(string damage)
+    {
+        UseDefaultInjection();
+        const string path = @"C:\fixture\arena.exe";
+        var changed = false;
+        var sampled = false;
+        CaptureOrchestrator.TargetInstanceOverride = _ => !changed ? (path, 10L, 1u) : damage switch
+        {
+            "path" => (@"C:\different\arena.exe", 10L, 1u),
+            "session" => (path, 10L, 2u),
+            "gone" => null,
+            _ => (path, 20L, 1u)
+        };
+        CaptureOrchestrator.ForegroundOverride = _ => { if (damage == "before") changed = true; return true; };
+        CaptureOrchestrator.SamplerOverride = (_, pid, _, _, csv, _) =>
+        {
+            sampled = true;
+            changed = true;
+            WriteGeneratedCsv(csv, pid!.Value, 60);
+            return Task.FromResult(new PresentMonSampler.CaptureOutcome(true));
+        };
+        NvidiaTelemetry.Override = new(new GpuReplayTests.Replay(), _ => throw new InvalidOperationException(), _ => true);
+        try
+        {
+            var run = await CaptureOrchestrator.CaptureAsync(new("arena", GamePath: path, DurationSec: 1,
+                IncludeBackground: false, RequireForeground: true), CancellationToken.None);
+            Assert.Equal(damage != "before", sampled);
+            Assert.Equal("process-changed", run.ReasonCode);
+            Assert.Null(run.GpuTelemetryMatchesTarget);
+            Assert.False(File.Exists(run.JsonPath));
+        }
+        finally { NvidiaTelemetry.Override = null; }
+    }
+
+    [Fact]
+    public async Task End_probe_waits_for_the_actual_trace_even_without_resource_timeline()
+    {
+        UseDefaultInjection();
+        var read = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var moved = false;
+        var driver = new GpuReplayTests.Replay
+        {
+            OnRead = () => read.TrySetResult(),
+            AdapterMoved = () => Volatile.Read(ref moved)
+        };
+        NvidiaTelemetry.Override = new(driver, _ => throw new InvalidOperationException(), _ => true);
+        try
+        {
+            CaptureOrchestrator.SamplerOverride = async (_, _, _, _, csv, ct) =>
+            {
+                await read.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                await Task.Delay(160, ct);
+                Volatile.Write(ref moved, true);
+                WriteFrameCsv(csv);
+                return new(true);
+            };
+            var run = await CaptureOrchestrator.CaptureAsync(
+                new("fixture", DurationSec: 1, IncludeBackground: false), CancellationToken.None);
+            Assert.Null(run.Error);
+            Assert.Equal(2, driver.AdapterLookups);
+            Assert.Null(run.GpuTelemetryMatchesTarget);
+            Assert.Null(run.Gpu);
+        }
+        finally { NvidiaTelemetry.Override = null; }
     }
 
     [Fact]

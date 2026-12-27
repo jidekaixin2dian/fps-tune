@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using FpsTune.Wpf.Core;
+using Microsoft.Win32.SafeHandles;
 
 namespace FpsTune.Wpf.Services;
 
@@ -20,24 +21,31 @@ internal static class ProcessIdentity
     {
         if (ImagePathOverride is not null)
             return ImagePathOverride(process);
+        try { return ReadInstance(process.Id)?.Path; }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    // 只打开查询句柄。路径、创建时刻和会话必须属于同一实例，不能用两次 PID 查询拼接身份。
+    internal static (string Path, long Started, uint Session)? ReadInstance(int pid)
+    {
         try
         {
-            // PROCESS_QUERY_LIMITED_INFORMATION：最低权限即可查询路径，普通用户态进程都能取到。
-            var handle = OpenProcess(0x1000u, false, process.Id);
-            if (handle == IntPtr.Zero)
-                return null;
-            try
+            using var handle = OpenProcess(0x1000u, false, pid);
+            if (handle.IsInvalid || !GetProcessTimes(handle, out var created, out _, out _, out _) || created <= 0
+                || !ProcessIdToSessionId(pid, out var session)) return null;
+            var buffer = new StringBuilder(260);
+            var length = buffer.Capacity;
+            if (!QueryFullProcessImageNameW(handle, 0, buffer, ref length))
             {
-                var buffer = new StringBuilder(32768);
-                var length = buffer.Capacity;
-                return QueryFullProcessImageName(handle, 0, buffer, ref length) ? buffer.ToString() : null;
+                if (Marshal.GetLastWin32Error() != 122) return null;
+                buffer = new StringBuilder(32768);
+                length = buffer.Capacity;
+                if (!QueryFullProcessImageNameW(handle, 0, buffer, ref length)) return null;
             }
-            finally { CloseHandle(handle); }
+            if (!GetExitCodeProcess(handle, out var exit) || exit != 259) return null;
+            return (buffer.ToString(), DateTime.FromFileTimeUtc(created).Ticks, session);
         }
-        catch
-        {
-            return null;
-        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { return null; }
     }
 
     /// <summary>进程可执行文件路径与期望的完全限定路径一致（忽略大小写）；期望为空或取不到路径都算不匹配。</summary>
@@ -293,13 +301,17 @@ internal static class ProcessIdentity
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, int pid);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool QueryFullProcessImageName(IntPtr process, int flags, StringBuilder name, ref int size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, int flags, StringBuilder name, ref int size);
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool CloseHandle(IntPtr handle);
+    [DllImport("kernel32.dll")]
+    private static extern bool GetProcessTimes(SafeProcessHandle process, out long created, out long exited, out long kernel, out long user);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool ProcessIdToSessionId(int pid, out uint session);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool GetExitCodeProcess(SafeProcessHandle process, out uint code);
 }

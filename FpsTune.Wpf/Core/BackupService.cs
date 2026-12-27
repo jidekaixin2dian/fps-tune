@@ -71,6 +71,7 @@ public sealed class BackupRecord
 
     // 定向还原后保留原始快照供审计，同时防止同一记录被后续 RestoreAll 重复覆盖。
     public bool Restored { get; set; }
+    internal BackupRecord Copy() => (BackupRecord)MemberwiseClone();
 }
 
 public static partial class BackupService

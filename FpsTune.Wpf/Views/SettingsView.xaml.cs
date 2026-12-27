@@ -203,6 +203,7 @@ public partial class SettingsView : UserControl
         AutoPreparationCheck.IsChecked = s.AutoPreparationEnabled;
         AutoRefreshCheck.IsChecked = s.AutoRefreshBoostEnabled;
         AutoAffinityCheck.IsChecked = s.AutoAffinityIsolateEnabled;
+        AutoEcoQosCheck.IsChecked = s.AutoEcoQosEnabled;
         _suppressUiEvents = false;
         UpdateTimerBoostStatus();
 
@@ -646,6 +647,7 @@ public partial class SettingsView : UserControl
             SetAutoProfileStatus(Str.T("Str.SettingsAutoApplySaveFailed", result.Detail!), warning: true);
             return;
         }
+        App.Guard?.RequestUpdate();
         SetAutoProfileStatus(result.Message(SettingsService.Current.AutoProfileEnabled ? Str.T("Str.AutoApplyOn") : Str.T("Str.AutoApplyOff")), result.MemoryOnly);
     }
 
@@ -667,36 +669,41 @@ public partial class SettingsView : UserControl
 
     private void AutoSessionSetting_Changed(object sender, RoutedEventArgs e)
     {
-        if (_suppressUiEvents || AutoPreparationCheck.IsChecked is null || AutoRefreshCheck.IsChecked is null || AutoAffinityCheck.IsChecked is null) return;
+        if (_suppressUiEvents || AutoPreparationCheck.IsChecked is null || AutoRefreshCheck.IsChecked is null || AutoAffinityCheck.IsChecked is null || AutoEcoQosCheck.IsChecked is null) return;
         var settings = SettingsService.Current;
         var oldPrep = settings.AutoPreparationEnabled;
         var oldRefresh = settings.AutoRefreshBoostEnabled;
         var oldAffinity = settings.AutoAffinityIsolateEnabled;
+        var oldEco = settings.AutoEcoQosEnabled;
         var wantedPrep = AutoPreparationCheck.IsChecked == true;
         var wantedRefresh = AutoRefreshCheck.IsChecked == true;
         var wantedAffinity = AutoAffinityCheck.IsChecked == true;
+        var wantedEco = AutoEcoQosCheck.IsChecked == true;
         var result = SettingBinder.Persist(
             () =>
             {
                 settings.AutoPreparationEnabled = wantedPrep;
                 settings.AutoRefreshBoostEnabled = wantedRefresh;
                 settings.AutoAffinityIsolateEnabled = wantedAffinity;
+                settings.AutoEcoQosEnabled = wantedEco;
             },
             () =>
             {
                 settings.AutoPreparationEnabled = oldPrep;
                 settings.AutoRefreshBoostEnabled = oldRefresh;
                 settings.AutoAffinityIsolateEnabled = oldAffinity;
+                settings.AutoEcoQosEnabled = oldEco;
             });
         if (!result.Ok)
         {
-            // 三个勾选框会被一起弹回，必须说一声：否则用户以为设置已经生效
+            // 勾选框会被一起弹回，必须说一声：否则用户以为设置已经生效
             _suppressUiEvents = true;
             try
             {
                 AutoPreparationCheck.IsChecked = oldPrep;
                 AutoRefreshCheck.IsChecked = oldRefresh;
                 AutoAffinityCheck.IsChecked = oldAffinity;
+                AutoEcoQosCheck.IsChecked = oldEco;
             }
             finally { _suppressUiEvents = false; }
             SetAutoSessionStatus(Str.T("Str.AutoSessionSaveFailed", result.Detail!), warning: true);
@@ -743,6 +750,7 @@ public partial class SettingsView : UserControl
             () => settings.AutoProfileBindings = next,
             () => settings.AutoProfileBindings = oldBindings);
         error = result.Detail;
+        if (result.Ok) App.Guard?.RequestUpdate();
         ShowMemoryOnly(result, Str.T("Str.SettingsGame"));
         return result.Ok;
     }

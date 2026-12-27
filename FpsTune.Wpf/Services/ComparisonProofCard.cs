@@ -47,7 +47,10 @@ public sealed record ProofCardData(
     IReadOnlyList<string> ProgramVerified,
     IReadOnlyList<string> PlayerConfirmed,
     IReadOnlyList<string> UnverifiedBounds,
-    int SampleSecondsAfter = 0);
+    int SampleSecondsAfter = 0)
+{
+    public bool AcrossReboot { get; init; }
+}
 
 /// <summary>
 /// 纯 WPF 可复核蓝图战报生成器（零第三方图像处理包）：
@@ -70,8 +73,11 @@ public static class ComparisonProofCard
         string? gamePath,
         ComparisonSetup? setup = null,
         IReadOnlyList<string>? itemDisplayNames = null)
+        => FromComparison(result, gamePath, setup, itemDisplayNames, TriageCardBuilder.CaptureHardwareSummary());
+
+    internal static ProofCardData FromComparison(ComparisonResult result, string? gamePath, ComparisonSetup? setup,
+        IReadOnlyList<string>? itemDisplayNames, TriageHardwareSummary hw)
     {
-        var hw = TriageCardBuilder.CaptureHardwareSummary();
         var gameName = !string.IsNullOrWhiteSpace(gamePath)
             ? SafeDisplayName(gamePath)
             : hw.GameDisplayName ?? Str.T("Str.Unknown");
@@ -116,11 +122,12 @@ public static class ComparisonProofCard
             beforeSec > 0 && afterSec > 0
                 ? Str.T("Str.ProofCheckActualDuration", beforeSec, afterSec)
                 : Str.T("Str.ProofCheckDuration", before?.DurationSec ?? 60),
-            Str.T(isSingle ? "Str.ProofCheckSingleItem" : "Str.ProofCheckBundleItem", ids.Count),
+            result.AcrossReboot ? Str.T("Str.RebootComparisonTitle")
+                : Str.T(isSingle ? "Str.ProofCheckSingleItem" : "Str.ProofCheckBundleItem", ids.Count),
         };
         var hasEvidenceIssue = !string.IsNullOrWhiteSpace(result.ReasonCode)
             || verdict?.Decision == GainDecision.Insufficient;
-        if (!hasEvidenceIssue && before?.TargetProcessId is > 0 && before.TargetProcessId == after?.TargetProcessId)
+        if (!result.AcrossReboot && !hasEvidenceIssue && before?.TargetProcessId is > 0 && before.TargetProcessId == after?.TargetProcessId)
             programVerified.Add(Str.T("Str.ProofCheckSamePid"));
         if (before is { EventsLost: null or 0 } && after is { EventsLost: null or 0 })
             programVerified.Add(Str.T("Str.ProofCheckNoDrop"));
@@ -143,6 +150,7 @@ public static class ComparisonProofCard
         }));
 
         var unverified = new List<string>();
+        if (result.AcrossReboot) unverified.Add(Str.T("Str.RebootBoundary"));
         if (hasEvidenceIssue && !string.IsNullOrWhiteSpace(verdict?.ReasonKey))
             unverified.Add(Str.T(verdict.ReasonKey));
         if (!string.IsNullOrWhiteSpace(result.RollbackError))
@@ -193,7 +201,8 @@ public static class ComparisonProofCard
             ProgramVerified: programVerified,
             PlayerConfirmed: playerConfirmed,
             UnverifiedBounds: unverified,
-            SampleSecondsAfter: afterSec > 0 ? (int)Math.Round(afterSec) : after?.DurationSec ?? before?.DurationSec ?? 60);
+            SampleSecondsAfter: afterSec > 0 ? (int)Math.Round(afterSec) : after?.DurationSec ?? before?.DurationSec ?? 60)
+            { AcrossReboot = result.AcrossReboot };
     }
 
     internal static ProofCardData FromBenchmarkPair(
@@ -341,7 +350,7 @@ public static class ComparisonProofCard
                 data.SampleSeconds,
                 sampleSecondsAfter = data.SampleSecondsAfter > 0 ? data.SampleSecondsAfter : data.SampleSeconds,
             },
-            verdict = new { data.VerdictCode, data.RolledBack },
+            verdict = new { data.VerdictCode, data.RolledBack, data.AcrossReboot },
             transparency = new
             {
                 programVerified = data.ProgramVerified.Select(TriageCardBuilder.Clean).ToArray(),
@@ -417,6 +426,9 @@ public static class ComparisonProofCard
         var dangerBrush = BrushOf(dark ? "#F87171" : "#B91C1C");
 
         var (stampText, stampBrush) = ResolveStamp(data.VerdictCode, data.RolledBack, okBrush, warnBrush, dangerBrush, accent);
+        if (data.AcrossReboot)
+            stampText = Str.T(RebootComparison.Label(data.VerdictCode)) +
+                (data.RolledBack ? " · " + Str.T("Str.ComparisonRolledBack") : "");
         var bodyFont = TryFont("ConsoleFont") ?? new FontFamily("Microsoft YaHei UI");
         var numFont = TryFont("ConsoleNumbers") ?? new FontFamily("Consolas");
 
@@ -450,6 +462,7 @@ public static class ComparisonProofCard
         {
             Text = $"{TriageCardBuilder.Clean(data.Scene)}  |  {data.CapturedAt.ToLocalTime():yyyy-MM-dd HH:mm}",
             FontFamily = bodyFont, FontSize = 13.5, Foreground = textMuted, Margin = new Thickness(0, 6, 0, 0),
+            TextWrapping = TextWrapping.Wrap,
         });
         header.Children.Add(titleStack);
 

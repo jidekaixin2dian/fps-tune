@@ -50,7 +50,7 @@ public sealed class AppSettings
     // 低配模式: 减弱动效与阴影、拉长采样间隔
     public bool LowSpecMode { get; set; }
 
-    // 按游戏自动应用：仅按进程名轮询，不读取进程路径或进程内存。
+    // 按游戏自动应用：同一用户会话内核对可执行文件完整路径，不读取进程内存。
     public bool AutoProfileEnabled { get; set; }
     public List<AutoProfileBinding> AutoProfileBindings { get; set; } = new();
 
@@ -62,6 +62,7 @@ public sealed class AppSettings
     public bool AutoRefreshBoostEnabled { get; set; }
     // 游戏时后台应用让路：按用户在维护页挑选的后台应用清单，隔离到效率核并降优先级。
     public bool AutoAffinityIsolateEnabled { get; set; }
+    public bool AutoEcoQosEnabled { get; set; }
     // 独立程序滤镜守护（opt-in，默认关闭）：前台进程命中规则时切滤镜 ICC。
     public bool FilterWatcherEnabled { get; set; }
     // 关闭后保持：关掉主窗口不退出，留在托盘里继续跟随（默认关）。

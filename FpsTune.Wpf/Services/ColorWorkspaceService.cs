@@ -10,6 +10,7 @@ internal static class ColorWorkspaceService
     {
         settings.Validate();
         using var gate = SystemMutationGate.Acquire();
+        FilterWriteGuard.RequireDesktop(identity);
         DisplayTopology.Require(identity);
         if (iccMode)
         {
@@ -90,6 +91,7 @@ internal static class ColorWorkspaceService
     internal static string Restore(string identity)
     {
         using var gate = SystemMutationGate.Acquire();
+        FilterWriteGuard.RequireDesktop(identity);
         var outcomes = new List<string>(); var failed = false;
         void Restore(string name, Func<bool> action)
         {

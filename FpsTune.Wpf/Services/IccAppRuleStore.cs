@@ -58,7 +58,10 @@ public sealed record FilterAppRule(
         : IccAppRuleStore.NormalizeProcess(ProcessName);
 }
 
-public sealed record ForegroundAppInfo(string ProcessName, string ExePath = "", string WindowTitle = "", int ProcessId = 0);
+public sealed record ForegroundAppInfo(string ProcessName, string ExePath = "", string WindowTitle = "", int ProcessId = 0)
+{
+    internal long? StartedUtcTicks { get; init; }
+}
 
 public static class FilterAppRuleMatcher
 {

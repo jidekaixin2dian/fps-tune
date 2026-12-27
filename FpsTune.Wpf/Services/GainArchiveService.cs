@@ -49,11 +49,12 @@ public static class GainArchiveService
     {
         if (FingerprintOverride is { } injected) return injected();
         var hardware = HardwareInfoService.Get();
-        return GainArchiveEntry.Fingerprint(hardware.Gpu, hardware.Cpu, DriverVersion());
+        return GainArchiveEntry.Fingerprint(hardware.Gpu, hardware.Cpu, GainEnvironment.ReadDriverVersion() ?? "unavailable");
     }
 
     private static readonly Lazy<string?> MachineKey = new(ReadMachineKey);
-    internal static string? CurrentMachineKey() => MachineKey.Value;
+    internal static Func<string?>? MachineKeyOverride { get; set; }
+    internal static string? CurrentMachineKey() => MachineKeyOverride is { } read ? read() : MachineKey.Value;
 
     private static string? ReadMachineKey()
     {
@@ -77,17 +78,6 @@ public static class GainArchiveService
             try { listener(); }
             catch (Exception ex) { FailureLog.Record("gain-archive.changed", ex); }
         }
-    }
-
-    private static string DriverVersion()
-    {
-        try
-        {
-            var key = NativeSystem.GetMainGpuDriverKeyPath();
-            return key is null ? "unavailable" : RegistryHelper.ReadValue(
-                RegistryHive.LocalMachine, key, "DriverVersion")?.ToString() ?? "unavailable";
-        }
-        catch { return "unavailable"; }
     }
 
     /// <summary>读取档案。损坏 / 未来 schema 时留档原文件并返回空档案；读取失败同样按空处理。</summary>
@@ -146,6 +136,23 @@ public static class GainArchiveService
             entries.Add(entry);
             return true;
         });
+
+    // 复测只更新附属记录。采样期间若发生了还原、替换或并发复测，拒绝覆盖较新的状态。
+    internal static bool SaveRetest(GainArchiveEntry origin, GainRetest retest)
+    {
+        var changed = false;
+        SaveChanges(entries =>
+        {
+            var index = entries.FindIndex(e => e.At == origin.At && e.DedupeKey == origin.DedupeKey
+                && e.RolledBack == origin.RolledBack && e.LastRetest == origin.LastRetest && e.Setup == origin.Setup
+                && e.SettingsDigest == origin.SettingsDigest);
+            if (index < 0) return false;
+            entries[index] = entries[index] with { LastRetest = retest };
+            changed = true;
+            return true;
+        });
+        return changed;
+    }
 
     public static void MarkRolledBack(string? backupFile, IReadOnlyList<string> items)
     {

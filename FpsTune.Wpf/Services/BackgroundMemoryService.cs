@@ -78,11 +78,19 @@ internal sealed class WindowsBackgroundMemoryApi : IBackgroundMemoryApi
         using (var owner = new WindowsIdentity(token.DangerousGetHandle()))
         using (var current = WindowsIdentity.GetCurrent()) return owner.User == current.User;
     }
+    internal static bool EligibleHandle(SafeProcessHandle handle)
+        => IsProcessCritical(handle, out var critical) && !critical && SameUser(handle);
+
+    internal static bool EligibleImage(string path)
+        => !path.StartsWith(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+            && !ExcludedName(Path.GetFileName(path), new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                { Path.GetFileName(AppState.GamePath ?? "") });
+
     private static SafeProcessHandle Open(int pid, bool trim)
     {
         var handle = OpenProcess(0x1000u | (trim ? 0x100u : 0u), false, pid);
         if (handle.IsInvalid) { var error = Marshal.GetLastWin32Error(); handle.Dispose(); throw new Win32Exception(error); }
-        if (!IsProcessCritical(handle, out var critical) || critical || !SameUser(handle))
+        if (!EligibleHandle(handle))
         { handle.Dispose(); throw new InvalidOperationException(Str.T("Str.MemoryProcessProtected")); }
         return handle;
     }

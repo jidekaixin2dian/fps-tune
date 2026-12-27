@@ -38,6 +38,7 @@ public partial class OptimizeView : UserControl
             GainArchiveService.ArchiveChanged += OnArchiveChanged;
             RefreshWorkspaceLabels();
             RefreshBadges();
+            ShowPendingComparison();
         };
         Unloaded += (_, _) =>
         {
@@ -196,8 +197,9 @@ public partial class OptimizeView : UserControl
         var currentGameKey = ConsoleDashboardData.GameKey(AppState.GamePath);
         var fingerprint = entries.Count == 0 ? null : GainArchiveService.CurrentFingerprint();
         var machineKey = entries.Count == 0 ? null : GainArchiveService.CurrentMachineKey();
+        var environment = entries.Any(e => e.Environment is not null) ? GainEnvironment.Read(AppState.GamePath) : null;
         foreach (var vm in Items)
-            vm.VerdictBadge = GainBadges.For(vm.Id, entries, currentGame, fingerprint, machineKey, currentGameKey);
+            vm.VerdictBadge = GainBadges.For(vm.Id, entries, currentGame, fingerprint, machineKey, currentGameKey, environment);
     }
 
     public void ReloadFromState()
