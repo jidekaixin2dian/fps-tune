@@ -42,13 +42,12 @@ public static class IccFilterService
             PerAppFilterExecution.BackupDirectory(BackupDirOverride ?? Path.Combine(UserDataPaths.Root, "display-icc")));
 
     private static string BackupPath(string? identity = null) => DisplayBackupFiles.PathFor(BackupDir(), "backup", identity);
-    private static bool UsesAutomaticBackups => PerAppFilterExecution.UsesProgramBackups || FullscreenPresetWatcher.UsesScopedIccBackups;
 
     private sealed record Backup(string AssociationSubKey, string? DefaultProfile, string[] ListBefore, string CreatedAt, string? ExpectedProfile = null, string? PreviousProfile = null, string? Identity = null, string? DisplayName = null);
 
     private static Backup ParseBackup(string json)
     {
-        var backup = JsonSerializer.Deserialize<Backup>(json);
+        var backup = JsonSerializer.Deserialize<Backup>(json, FilterWriteGuard.ReceiptJson);
         if (backup is null || backup.ListBefore is null || backup.ListBefore.Length > 1000
             || string.IsNullOrWhiteSpace(backup.AssociationSubKey)
             || string.IsNullOrWhiteSpace(backup.DefaultProfile) && (backup.Identity is null || backup.ListBefore.Length != 0))
@@ -67,7 +66,7 @@ public static class IccFilterService
     private static Backup? ReadBackup(string? identity = null)
     {
         var path = BackupPath(identity);
-        if (!File.Exists(path))
+        if (!FilterWriteGuard.Exists(path))
             return null;
         try
         {
@@ -76,7 +75,7 @@ public static class IccFilterService
         }
         catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or IOException)
         {
-            if (UsesAutomaticBackups) throw new InvalidDataException(Str.T("Str.ColorBackupInvalid"), ex);
+            if (FilterWriteGuard.IsAutomatic || ex is IOException) throw new InvalidDataException(Str.T("Str.ColorBackupInvalid"), ex);
             // 损坏的备份既不能当「无改动」让 Apply 拿滤镜态当基线，也不能永远卡死 Apply/Restore：
             // 留档 .corrupt 后清掉，按无备份处理（Apply 会用当前真实状态重建基线）。
             try { AtomicFile.PreserveCorrupt(path); } catch { }
@@ -106,7 +105,10 @@ public static class IccFilterService
         string? UnsupportedReason,
         string? CurrentProfileName,
         string? CurrentProfilePath,
-        bool Restorable, bool CanApply = false, string? BackupNotice = null);
+        bool Restorable, bool CanApply = false, string? BackupNotice = null)
+    {
+        internal bool MatchesReceipt { get; init; }
+    }
 
     public static IccState GetState(string? identity = null)
     {
@@ -133,7 +135,11 @@ public static class IccFilterService
             current,
             current is null ? null : Path.Combine(colorDir, current),
             backup is not null && backup.AssociationSubKey == display.AssociationSubKey,
-            canApply, changed ? Str.T("Str.IccNewBaselineHint") : null);
+            canApply, changed ? Str.T("Str.IccNewBaselineHint") : null)
+        {
+            MatchesReceipt = !changed && backup?.ExpectedProfile is { } expected
+                && string.Equals(current, expected, StringComparison.OrdinalIgnoreCase)
+        };
     }
 
     /// <summary>本工具从用户文件安装的自定义 profile 统一用此前缀（漂移检查据此放行）。</summary>
@@ -186,6 +192,7 @@ public static class IccFilterService
     private static (IccDisplayInfo Display, string ColorDir) RequireDisplayAndColorDir(IIccSystemApi api, string? identity)
     {
         var display = SelectDisplay(api, identity);
+        FilterWriteGuard.RequireDesktop(DisplayTopology.Identity(display));
         if (!display.UsePerUserProfiles)
             throw new InvalidOperationException("当前显示器使用系统级色彩关联，本版本暂不支持切换。");
         var colorDir = api.TryGetColorDirectory() ?? throw new InvalidOperationException("无法读取系统色彩目录。");
@@ -218,6 +225,7 @@ public static class IccFilterService
         WriteBackup(backup);
 
         api.ValidateConnection(display);
+        FilterWriteGuard.Claim(FilterChannel.Icc);
         if (!api.SetDisplayDefaultAssociation(display, profileName))
             throw new InvalidOperationException("系统拒绝了 profile 切换请求（未生效）。");
 
@@ -264,6 +272,7 @@ public static class IccFilterService
         if (!HasRestorableBackup()) return false;
         var api = CreateApi();
         var display = SelectDisplay(api, identity);
+        FilterWriteGuard.RequireDesktop(DisplayTopology.Identity(display));
         if (!display.UsePerUserProfiles) throw new InvalidOperationException(Str.T("Str.BackupTargetChanged"));
         var backup = ReadForDisplay(display);
         if (backup is null)
@@ -296,26 +305,10 @@ public static class IccFilterService
         if (!after.SequenceEqual(backup.ListBefore) || verified != backup.DefaultProfile)
             throw new InvalidOperationException("还原后验证失败，备份已保留，可重试。");
 
-        // 清掉我们装进色彩目录、但还原后已不被关联的 profile（含历史 FpsTune-Custom-* 残留）。
-        if (!UsesAutomaticBackups) TryRemoveUnusedInstalledProfiles(colorDir, after);
+        // 色彩目录由所有显示器和用户共享。单屏的关联列表不能证明某个文件已无人使用。
+        FilterWriteGuard.Release(FilterChannel.Icc);
         DeleteBackup(backup.Identity);
         return true;
-    }
-
-    /// <summary>只删"我们装的（FpsTune- 前缀）且当前没有任何关联"的文件，系统/厂商 profile 不动。</summary>
-    private static void TryRemoveUnusedInstalledProfiles(string? colorDir, string[] associations)
-    {
-        if (string.IsNullOrWhiteSpace(colorDir) || !Directory.Exists(colorDir)) return;
-        try
-        {
-            foreach (var file in Directory.EnumerateFiles(colorDir, "FpsTune-*.icc"))
-            {
-                var name = Path.GetFileName(file);
-                if (associations.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
-                try { File.Delete(file); } catch { }
-            }
-        }
-        catch { }
     }
 
     /// <summary>把预设 profile 写到本地并安装进系统色彩目录（幂等）。返回系统色彩目录内的文件名。</summary>

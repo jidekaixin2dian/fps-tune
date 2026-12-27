@@ -105,6 +105,17 @@
                                 <Button x:Name="SelectGameButton" Content="{DynamicResource Str.LibrarySelect}" Style="{StaticResource PrimaryButtonStyle}" Click="Select_Click" Margin="0,0,8,6"/>
                                 <Button x:Name="DetectGameButton" Content="{DynamicResource Str.LibraryDetect}" Style="{StaticResource SecondaryButtonStyle}" Click="Route_Click" Tag="detect" Margin="0,0,0,6"/>
                             </WrapPanel>
+                            <Border x:Name="VersionPanel" Background="{DynamicResource SurfaceAltBrush}" BorderBrush="{DynamicResource ConsoleLineBrush}"
+                                    BorderThickness="1" CornerRadius="{DynamicResource RadiusControl}" Padding="14,10" Margin="0,8,0,0" Visibility="Collapsed">
+                                <StackPanel>
+                                    <TextBlock x:Name="VersionChanges" Foreground="{DynamicResource ConsoleAccentBrush}" FontSize="14"
+                                               FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="VersionDetail" Style="{StaticResource MutedTextStyle}" FontSize="13"
+                                               TextWrapping="Wrap" Margin="0,5,0,0" AutomationProperties.LiveSetting="Polite"/>
+                                    <Button x:Name="RetestButton" HorizontalAlignment="Left" Margin="0,10,0,0"
+                                            Style="{StaticResource SecondaryButtonStyle}" Click="Retest_Click"/>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </Border>
 

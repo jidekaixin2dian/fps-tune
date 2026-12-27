@@ -17,7 +17,8 @@ internal sealed record FullscreenPending(
     DateTime AppliedAt,
     ushort[]? Original = null,
     ushort[]? Expected = null,
-    FilterRecoveryOwner? Owner = null);
+    FilterRecoveryOwner? Owner = null,
+    bool IccReceipt = false);
 
 /// <summary>单文件凭证（全机只有一份：同一时刻只允许一个显示器处于全屏方案状态）。</summary>
 internal static class FullscreenPendingStore
@@ -33,12 +34,7 @@ internal static class FullscreenPendingStore
 
     internal static string FilePath => Path.Combine(DirectoryPath, "pending.json");
 
-    internal static bool HasPending()
-    {
-        try { _ = File.GetAttributes(FilePath); return true; }
-        catch (FileNotFoundException) { return false; }
-        catch (DirectoryNotFoundException) { return false; }
-    }
+    internal static bool HasPending() => FilterWriteGuard.Exists(FilePath);
 
     internal static FullscreenPending? Load()
     {
@@ -46,7 +42,7 @@ internal static class FullscreenPendingStore
         {
             using var stream = File.Open(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (stream.Length > 256 * 1024) throw new InvalidDataException(Str.T("Str.ColorBackupLarge"));
-            return Validate(JsonSerializer.Deserialize<FullscreenPending>(stream))
+            return Validate(JsonSerializer.Deserialize<FullscreenPending>(stream, FilterWriteGuard.ReceiptJson))
                 ?? throw new InvalidDataException(Str.T("Str.ColorBackupInvalid"));
         }
         catch (FileNotFoundException) { return null; }
@@ -66,10 +62,12 @@ internal static class FullscreenPendingStore
     internal static FullscreenPending? Validate(FullscreenPending? pending)
     {
         if (pending is null) return null;
-        if (pending.Version is not (LegacyVersion or CurrentVersion)) throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
+        if (pending.Version is not (LegacyVersion or CurrentVersion) || pending.Owner is { Valid: false }) throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
         if (string.IsNullOrWhiteSpace(pending.Identity) || pending.Identity.Length > 4096)
             throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
         if (pending.Channel is not (FullscreenPresetWatcher.ChannelGamma or FullscreenPresetWatcher.ChannelIcc))
+            throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
+        if (pending.IccReceipt && pending.Channel != FullscreenPresetWatcher.ChannelIcc)
             throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
         if (pending.Channel == FullscreenPresetWatcher.ChannelGamma
             && (pending.Original?.Length != RampLength || pending.Expected?.Length != RampLength))
@@ -96,6 +94,8 @@ internal static class TransientGamma
     internal static FullscreenPending Apply(string identity, IccFilterPreset preset)
     {
         using var gate = SystemMutationGate.Acquire();
+        if (FullscreenPendingStore.HasPending() || PerAppFilterExecution.HasPending)
+            throw new InvalidOperationException(Str.T("Str.GuardFilterOwned"));
         var display = DisplayTopology.Require(identity);
         DisplayTopology.ValidateConnection(display);
         if (Api.IsHdr(display)) throw new InvalidOperationException(Str.T("Str.ColorHdr"));

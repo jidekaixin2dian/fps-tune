@@ -115,10 +115,13 @@
                                             </DataTemplate>
                                         </ComboBox.ItemTemplate>
                                     </ComboBox>
-                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,2,0,12">
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,5">
                                         <Ellipse x:Name="GameStatusLed" Width="7" Height="7" Fill="{DynamicResource ConsoleAccentBrush}"
                                                  Stroke="{DynamicResource ConsoleAccentBrush}" StrokeThickness="1" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                        <TextBlock x:Name="GameReadyText" Style="{StaticResource ConsoleLabelStyle}" Foreground="{DynamicResource ConsoleLabelBrush}" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="GameReadyText" Style="{StaticResource ConsoleLabelStyle}" Foreground="{DynamicResource ConsoleLabelBrush}"
+                                                   VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                                        <Button x:Name="GuardAction" Style="{StaticResource ConsoleLinkStyle}" Height="32" Padding="8,0"
+                                                Foreground="{DynamicResource ConsoleAccentBrush}" Margin="4,0,0,0" Click="GuardAction_Click"/>
                                     </StackPanel>
                                     <WrapPanel x:Name="PreparationActions" HorizontalAlignment="Center">
                                         <Button x:Name="StartPreparationButton" Content="{DynamicResource Str.PrepareTitle}" Tag="{StaticResource ConsolePlayIcon}"

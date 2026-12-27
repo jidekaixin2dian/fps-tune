@@ -9,7 +9,7 @@ namespace FpsTune.Wpf.Views;
 
 /// <summary>
 /// 显卡实时状态卡：利用率、显存、温度、功耗、频率、风扇与降频原因，并给一句结论。
-/// 只读 nvidia-smi；页面可见时每 2 秒采一次，离开页面即停（不在后台常驻轮询）。
+/// 页面可见时每 2 秒只读查询一次，离开页面即停。
 /// </summary>
 public partial class GpuLivePanel : UserControl
 {
@@ -22,16 +22,17 @@ public partial class GpuLivePanel : UserControl
         InitializeComponent();
         Loaded += (_, _) =>
         {
-            Refresh();
+            if (IsVisible) Refresh();
             SyncTimer();
         };
+        IsVisibleChanged += (_, _) => SyncTimer();
         Unloaded += (_, _) => StopTimer();
     }
 
     /// <summary>按开关起停轮询；离开页面时无论开关如何都停。</summary>
     private void SyncTimer()
     {
-        if (AutoRefreshToggle?.IsChecked != true || !IsLoaded)
+        if (AutoRefreshToggle?.IsChecked != true || !IsLoaded || !IsVisible)
         {
             StopTimer();
             return;
@@ -57,14 +58,15 @@ public partial class GpuLivePanel : UserControl
     private void Refresh_Click(object sender, RoutedEventArgs e) => Refresh();
 
     /// <summary>采一次并刷新界面；internal 供用例直接驱动。</summary>
-    internal void Refresh()
+    internal async void Refresh()
     {
         if (_busy) return;
         _busy = true;
         try
         {
-            var snapshot = GpuTelemetryService.Read(allowCache: false);
-            Apply(snapshot);
+            var snapshot = GpuTelemetryService.ReadOverride is { } injected ? injected()
+                : await Task.Run(() => GpuTelemetryService.Read(allowCache: false));
+            if (IsLoaded || GpuTelemetryService.ReadOverride is not null) Apply(snapshot);
         }
         finally
         {
@@ -105,7 +107,8 @@ public partial class GpuLivePanel : UserControl
         FanText.Text = GpuTelemetryService.FormatPercent(reading.FanPercent);
 
         var reasons = GpuTelemetryService.ThrottleReasons(reading);
-        ThrottleText.Text = reasons.Count == 0 ? Str.T("Str.GpuLiveNoThrottle") : string.Join(" / ", reasons);
+        ThrottleText.Text = !reading.HasThrottleData ? "—"
+            : reasons.Count == 0 ? Str.T("Str.GpuLiveNoThrottle") : string.Join(" / ", reasons);
         AdviceText.Text = Str.T(GpuTelemetry.AdviceKey(snapshot.Verdict));
         StatusText.Text = "";
     }

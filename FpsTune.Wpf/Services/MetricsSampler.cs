@@ -161,6 +161,11 @@ public sealed class MetricsSampler : IDisposable
 
     }
 
+    // 单独取整机 GPU 数据，不启动计时器，也不打开 CPU 计数器。
+    // 多卡下注册表容量不一定对应在线适配器集合，只报告计数器提供的专用显存用量。
+    internal MetricSample ReadGpuOnly() =>
+        new(DateTime.Now, null, null, ReadGpuPercent(), ReadVramUsedBytes(), null);
+
     private void Publish(MetricSample sample, IReadOnlyDictionary<string, string> reasons)
     {
         _publishedReasons = reasons;

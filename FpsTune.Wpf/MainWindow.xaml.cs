@@ -66,7 +66,7 @@ public partial class MainWindow : Window
         Closed += (_, _) =>
         {
             UnhookHudController();
-            App.AutomaticRecording?.Dispose();
+            App.Guard?.Dispose();
             App.CloseHud();
             _updateLifetime.Cancel();
             _updateCard?.Cancel();

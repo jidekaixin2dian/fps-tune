@@ -82,6 +82,7 @@ public static class DigitalVibranceService
             throw new NvdrsException(-1, "当前显示路径不支持数字振动（DVC）。");
 
         var display = api.DisplayIdentity() ?? throw new InvalidOperationException(Str.T("Str.BackupTargetChanged"));
+        FilterWriteGuard.RequireDesktop(display);
         var backup = ReadForDisplay(api) ?? new VibranceBackup(current, display, Min: min, Max: max, DisplayName: api.DisplayName());
         var rebased = false;
         if (startNewBaselineOnDrift && backup.Display == display && !MatchesBackup(backup, display, current, min, max))
@@ -97,6 +98,7 @@ public static class DigitalVibranceService
         MigrateLegacy(backup, api);
         var level = min + (int)Math.Round((max - min) * (percent / 100.0));
         WriteBackup(backup with { Expected = level, Previous = current });
+        FilterWriteGuard.Claim(FilterChannel.Vibrance);
         api.SetLevel(level);
         VerifyLevel(api, level, min, max);
         WriteBackup(backup with { Expected = level, Previous = null });
@@ -121,6 +123,7 @@ public static class DigitalVibranceService
         using var api = CreateApi();
         if (!api.TryInitialize()) throw new NvdrsException(-5, api.LastError ?? "NVAPI unavailable");
         if (!api.TrySelectDisplay(identity)) throw new InvalidOperationException(Str.T("Str.DisplayDvcUnavailable"));
+        FilterWriteGuard.RequireDesktop(api.DisplayIdentity() ?? throw new InvalidOperationException(Str.T("Str.BackupTargetChanged")));
         var backup = ReadForDisplay(api);
         if (backup is null)
         {
@@ -133,11 +136,12 @@ public static class DigitalVibranceService
         MigrateLegacy(backup, api);
         api.SetLevel(backup.Level);
         VerifyLevel(api, backup.Level, min, max);
+        FilterWriteGuard.Release(FilterChannel.Vibrance);
         try
         {
             File.Delete(BackupPath(backup.Display));
         }
-        catch (IOException)
+        catch (IOException) when (!FilterWriteGuard.IsAutomatic)
         {
             // 档位已还原并验证过；凭证暂时删不掉（被占用）只影响下次重复还原的判定，
             // 重试路径幂等可自愈，不该向用户报「还原失败」。
@@ -199,16 +203,17 @@ public static class DigitalVibranceService
     private static VibranceBackup? ReadBackup(string? identity = null)
     {
         var path = BackupPath(identity);
-        if (!File.Exists(path))
+        if (!FilterWriteGuard.Exists(path))
             return null;
         try
         {
             if (new FileInfo(path).Length > 1024 * 1024) throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
-            return System.Text.Json.JsonSerializer.Deserialize<VibranceBackup>(File.ReadAllText(path))
+            return System.Text.Json.JsonSerializer.Deserialize<VibranceBackup>(File.ReadAllText(path), FilterWriteGuard.ReceiptJson)
                 ?? throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
         }
         catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or IOException)
         {
+            if (FilterWriteGuard.IsAutomatic || ex is IOException) throw new InvalidDataException(Str.T("Str.ColorBackupInvalid"), ex);
             // 损坏的备份留档后清掉，按无备份处理：否则这块屏的 Apply/Restore 永久卡死。
             try { AtomicFile.PreserveCorrupt(path); } catch { }
             try { File.Delete(path); } catch { }

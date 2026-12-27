@@ -460,6 +460,10 @@ public class CoreLogicTests
         Directory.CreateDirectory(dir);
         BackupService.BackupDirOverride = dir;
         BackupService.RestoreRecordOverride = _ => { };
+        RegistryHelper.SnapshotOverride = (hive, path, name) =>
+            name.StartsWith("Mouse", StringComparison.Ordinal)
+                ? new(true, "1", RegistryValueKind.String)
+                : new(false, null, RegistryValueKind.None);
         try
         {
             var file = BackupService.Capture(new[] { "mouse-accel-off", "dvr-off" }, null);
@@ -476,6 +480,7 @@ public class CoreLogicTests
         }
         finally
         {
+            RegistryHelper.SnapshotOverride = null;
             BackupService.RestoreRecordOverride = null;
             BackupService.BackupDirOverride = null;
             Directory.Delete(dir, recursive: true);

@@ -58,8 +58,9 @@ public static partial class NativeOptimizationEngine
             .Select(r => r.Id).ToArray();
     }
 
-    internal static Task<ApplyReceipt> ApplyItemsWithReceiptAsync(IEnumerable<string> ids, string? gamePath, Action<string>? beforeWrite = null)
-        => Task.Run(() => ExecuteNative(ids.Distinct().ToArray(), gamePath, beforeWrite));
+    internal static Task<ApplyReceipt> ApplyItemsWithReceiptAsync(IEnumerable<string> ids, string? gamePath, Action<string>? beforeWrite = null,
+        Action<IReadOnlyList<BackupRecord>>? captured = null)
+        => Task.Run(() => ExecuteNative(ids.Distinct().ToArray(), gamePath, beforeWrite, captured));
 
     /// <summary>
     /// 同步版 receipt 应用：仅供开局准备等已在同一同步工作线程持有 SystemMutationGate 的调用方使用。
@@ -68,7 +69,8 @@ public static partial class NativeOptimizationEngine
     internal static ApplyReceipt ApplyItemsWithReceipt(IEnumerable<string> ids, string? gamePath)
         => ExecuteNative(ids.Distinct().ToArray(), gamePath);
 
-    private static ApplyReceipt ExecuteNative(IReadOnlyList<string> ids, string? gamePath, Action<string>? beforeWrite = null)
+    private static ApplyReceipt ExecuteNative(IReadOnlyList<string> ids, string? gamePath, Action<string>? beforeWrite = null,
+        Action<IReadOnlyList<BackupRecord>>? captured = null)
     {
         // 应用优化是用户最常反馈"执行失败"的入口，过去结果只在界面上一闪而过、诊断报告里什么也没有。
         // 这里统一落一条逐项回执：成功/失败/跳过各是什么、卡在哪个阶段、是否为管理员。
@@ -89,13 +91,20 @@ public static partial class NativeOptimizationEngine
                     Str.T("Str.OptApplyNeedsAdminItems", adminItems.Length,
                         string.Join(Str.T("Str.ListSeparator"), adminItems.Select(def => def.DisplayName))));
             BackupService.EnsureNoPendingWrites(ids);
+            if (RebootComparison.Pending && ids.Contains(RebootComparison.Load().ItemId))
+                throw new InvalidOperationException(Str.T("Str.RebootAlreadyPending"));
             trace.Stage("capture");
             var backupFile = BackupService.Capture(Array.Empty<string>(), gamePath);
             // Persist the caller's operation anchor before the first system write.
             beforeWrite?.Invoke(backupFile);
             trace.Stage("apply");
             var results = NativeOptimizationEngine.ApplyAll(ids, gamePath,
-                id => BackupService.AppendCapture(backupFile, id, gamePath),
+                id =>
+                {
+                    var records = BackupService.AppendCapture(backupFile, id, gamePath);
+                    captured?.Invoke(records);
+                    return records;
+                },
                 result => BackupService.CompleteCapture(backupFile, result));
             foreach (var result in results)
             {

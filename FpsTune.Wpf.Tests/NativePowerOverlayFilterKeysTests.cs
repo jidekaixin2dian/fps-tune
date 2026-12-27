@@ -44,6 +44,15 @@ public sealed class NativePowerOverlayFilterKeysTests : IDisposable
         };
     }
 
+    [Fact]
+    public void Denied_overlay_probe_disables_only_this_capability()
+    {
+        RegistryHelper.SnapshotOverride = (_, _, _) => throw new System.Security.SecurityException();
+        Assert.False(NativePowerOverlay.IsSupported());
+        RegistryHelper.SnapshotOverride = (_, _, _) => throw new UnauthorizedAccessException();
+        Assert.False(NativePowerOverlay.IsSupported());
+    }
+
     private void FakeOverlay()
     {
         NativePowerOverlay.SupportedOverride = () => true;

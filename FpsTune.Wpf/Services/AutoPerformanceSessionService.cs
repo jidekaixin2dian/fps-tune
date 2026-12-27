@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.IO;
-using System.Windows.Threading;
 using FpsTune.Wpf.Core;
 
 namespace FpsTune.Wpf.Services;
@@ -15,7 +14,7 @@ internal sealed class AutoPerformanceSessionService : IDisposable
     private readonly Func<(bool Enabled, IReadOnlyList<string> Paths)> _options;
     private readonly Func<string, GameProcessObservation> _probe;
     private readonly Func<bool> _busy;
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(3) };
+    internal Action? RequestUpdate { get; set; }
     private readonly Dictionary<string, GameProcessRun?> _observed = new(StringComparer.OrdinalIgnoreCase);
     private (Guid Id, string Path, GameProcessRun Run)? _owned;
     private string _signature = "";
@@ -23,7 +22,8 @@ internal sealed class AutoPerformanceSessionService : IDisposable
     private bool _polling, _refreshPending, _disposed, _uncertain;
     internal event Action? Changed;
     internal string Status { get; private set; } = Str.T("Str.AutoRecordOff");
-    internal bool IsObserving => _timer.IsEnabled;
+    internal bool IsObserving => !_disposed && _options().Enabled && _options().Paths.Count != 0;
+    internal string? RecordingPath => _owned is { } owned && _session.IsRunning && _session.RunId == owned.Id ? owned.Path : null;
 
     internal AutoPerformanceSessionService(PerformanceSessionService session,
         Func<(bool Enabled, IReadOnlyList<string> Paths)>? options = null,
@@ -33,7 +33,6 @@ internal sealed class AutoPerformanceSessionService : IDisposable
         _options = options ?? (() => (SettingsService.Current.AutoRecordEnabled, SettingsService.Current.AutoRecordGames));
         _probe = probe ?? ObserveProcess;
         _busy = busy ?? (() => GamePreparationService.IsRunning);
-        _timer.Tick += async (_, _) => await PollAsync();
     }
     internal static string[] NormalizePaths(IEnumerable<string>? paths) => (paths ?? []).Select(SafePath).OfType<string>()
         .Distinct(StringComparer.OrdinalIgnoreCase).Take(32).Order(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -47,12 +46,37 @@ internal sealed class AutoPerformanceSessionService : IDisposable
     internal void ApplySettings()
     {
         if (_disposed) return;
-        _generation++; _refreshPending = true;
-        var enabled = _options().Enabled;
-        if (enabled || _owned is not null) _timer.Start(); else _timer.Stop();
+        _generation++;
+        if (RequestUpdate is { } request) { request(); return; }
+        _refreshPending = true;
         if (!_polling) _ = PollAsync();
     }
-    internal async Task PollAsync()
+    // 上一局先停录并保存，再还原会话内的临时改动。手动启动的录制绝不接管。
+    internal async Task RetireAsync(SessionFrame frame)
+    {
+        if (_disposed) return;
+        try { await RetireOwnedAsync(frame); }
+        catch (Exception ex) { SetStatus(Str.T("Str.AutoRecordFailed", PrivacyScrub.Sanitize(ex.Message))); }
+    }
+
+    private async Task RetireOwnedAsync(SessionFrame frame)
+    {
+        if (frame.Paused)
+        {
+            _signature = "";
+            _observed.Clear();
+            await SaveOwnedAsync();
+            SetStatus(Str.T("Str.GuardPaused"));
+            return;
+        }
+        if (_owned is not { } active) return;
+        var options = _options();
+        var observation = frame.Observe(active.Path);
+        if (!options.Enabled || !NormalizePaths(options.Paths).Contains(active.Path, StringComparer.OrdinalIgnoreCase)
+            || observation.Reliable && observation.Run != active.Run) await SaveOwnedAsync();
+    }
+
+    internal async Task PollAsync(SessionFrame? frame = null)
     {
         if (_disposed || _polling) return;
         _polling = true; _refreshPending = false;
@@ -74,9 +98,11 @@ internal sealed class AutoPerformanceSessionService : IDisposable
             if (!options.Enabled || paths.Length == 0)
             {
                 SetStatus(Str.T(options.Enabled ? "Str.AutoRecordSelectGames" : "Str.AutoRecordOff"));
-                _timer.Stop(); return;
+                return;
             }
-            var observations = await Task.Run(() => paths.ToDictionary(p => p, _probe, StringComparer.OrdinalIgnoreCase));
+            var observations = frame is null
+                ? await Task.Run(() => paths.ToDictionary(p => p, _probe, StringComparer.OrdinalIgnoreCase))
+                : paths.ToDictionary(p => p, frame.Observe, StringComparer.OrdinalIgnoreCase);
             if (_disposed || generation != _generation) return;
             if (_owned is { } active && observations.TryGetValue(active.Path, out var current)
                 && current.Reliable && current.Run != active.Run)
@@ -107,6 +133,8 @@ internal sealed class AutoPerformanceSessionService : IDisposable
                 {
                     _owned = (_session.RunId, path, observation.Run);
                     SetStatus(Str.T("Str.AutoRecordRunning", GamePathService.LabelFor(path)));
+                    if (RequestUpdate is not null)
+                        TrayService.NotifyImportant(Str.T("Str.AutoRecordTitle"), Status);
                 }
                 else SetStatus(Str.T("Str.AutoRecordRejected"));
             }
@@ -114,7 +142,6 @@ internal sealed class AutoPerformanceSessionService : IDisposable
         catch (Exception ex)
         {
             SetStatus(Str.T("Str.AutoRecordFailed", PrivacyScrub.Sanitize(ex.Message)));
-            if (!_options().Enabled && _owned is null) _timer.Stop();
         }
         finally
         {
@@ -146,8 +173,8 @@ internal sealed class AutoPerformanceSessionService : IDisposable
         return (Str.T("Str.AutoRecordSummaryTitle"),
             Str.T("Str.AutoRecordSummary", saved.Name, fps.AvgFps, fps.P1Low, fps.Stutters, minutes));
     }
-    private void SetStatus(string text) { Status = text; Changed?.Invoke(); }
-    public void Dispose() { _disposed = true; _generation++; _timer.Stop(); }
+    private void SetStatus(string text) { if (Status == text) return; Status = text; Changed?.Invoke(); }
+    public void Dispose() { _disposed = true; _generation++; }
 
     internal static GameProcessObservation ObserveProcess(string path)
     {
@@ -163,10 +190,10 @@ internal sealed class AutoPerformanceSessionService : IDisposable
                 try
                 {
                     if (process.SessionId != own.SessionId) continue;
-                    var image = ProcessIdentity.TryGetImagePath(process);
-                    if (image is null) { if (!process.HasExited) uncertain = true; continue; }
-                    if (image.Equals(path, StringComparison.OrdinalIgnoreCase))
-                        matches.Add(new(process.Id, process.StartTime.ToUniversalTime().Ticks));
+                    if (ProcessIdentity.ReadInstance(process.Id) is not { } instance)
+                    { if (!process.HasExited) uncertain = true; continue; }
+                    if (instance.Session == own.SessionId && instance.Path.Equals(path, StringComparison.OrdinalIgnoreCase))
+                        matches.Add(new(process.Id, instance.Started));
                 }
                 catch { uncertain = true; }
             }

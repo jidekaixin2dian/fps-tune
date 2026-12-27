@@ -14,7 +14,8 @@ public static class GainBadges
     /// 仅认可当前机器、当前硬件指纹与同一安装路径（或旧版本地回执匹配）的单项独立实测记录。
     /// </summary>
     public static string? For(string itemId, IReadOnlyList<GainArchiveEntry> entries, string? gameId,
-        string? currentFingerprint = null, string? currentMachineKey = null, string? currentGameKey = null)
+        string? currentFingerprint = null, string? currentMachineKey = null, string? currentGameKey = null,
+        GainEnvironment? environment = null)
     {
         if (entries.Count == 0)
             return null;
@@ -27,8 +28,11 @@ public static class GainBadges
             .Where(e => e.MachineFingerprint == currentFingerprint && MatchesMachine(e, currentMachineKey))
             .Where(e => MatchesGame(e, gameId, currentGameKey))
             .MaxBy(e => e.At);
-        if (hit is null)
+        if (hit is null || environment?.ChangedFrom(hit.Environment) == true)
             return null;
+        if (hit.AcrossReboot)
+            return Str.T(RebootComparison.Label(hit.Verdict == "keep" ? "keep" : hit.DetailVerdict ?? hit.Verdict))
+                + (hit.RolledBack ? " · " + Str.T("Str.ComparisonRolledBack") : "");
 
         // A steadier frame-time distribution can justify "keep" even with negligible average FPS change.
         if (hit.Verdict == "keep" || hit.DetailVerdict == VerdictCodes.VerdictConfirmed)

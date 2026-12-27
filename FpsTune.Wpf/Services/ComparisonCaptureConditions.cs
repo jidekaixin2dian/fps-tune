@@ -26,16 +26,22 @@ public sealed record ComparisonCaptureConditions(ComparisonSetup Setup, IReadOnl
             Quality = PrivacyScrub.Sanitize(setup.Quality.Trim()),
         };
         IReadOnlyDictionary<string, string>? settings = null;
+        string? identity = null;
         if (!string.IsNullOrWhiteSpace(path) && GameTuning.Identify(path) is { } game)
         {
             try
             {
                 var candidates = GameVideoConfig.Discover(path, game);
-                if (candidates.Count == 1) settings = GameVideoConfig.Read(candidates[0], game).Values;
+                if (candidates.Count == 1)
+                {
+                    var config = GameVideoConfig.Read(candidates[0], game);
+                    settings = config.Values;
+                    identity = GameTuning.Key(config.Path);
+                }
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException) { }
         }
-        return new(normalized, settings);
+        return new(normalized, settings) { ConfigKey = identity };
     }
 
     internal static string? Issue(ComparisonCaptureConditions? a, ComparisonCaptureConditions? b)

@@ -117,6 +117,8 @@ public sealed class SettingBinderUiTests
                 var autoPrep = (CheckBox)view.FindName("AutoPreparationCheck");
                 var autoRefresh = (CheckBox)view.FindName("AutoRefreshCheck");
                 var autoAffinity = (CheckBox)view.FindName("AutoAffinityCheck");
+                var eco = (CheckBox)view.FindName("AutoEcoQosCheck");
+                Assert.False(eco.IsChecked);
                 var timerStatus = (TextBlock)view.FindName("TimerBoostStatus");
                 var timerHeadline = (TextBlock)view.FindName("TimerBoostHeadline");
                 var timerDot = (System.Windows.Shapes.Ellipse)view.FindName("TimerStatusDot");
@@ -135,7 +137,7 @@ public sealed class SettingBinderUiTests
                 Assert.NotNull(timerDot.Fill);
                 Assert.True(timerHeadline.ActualHeight > 0);
 
-                // 失败路径：settings.json 被独占打开，三个联动勾选框必须一起弹回并说清原因。
+                // 失败路径：settings.json 被独占打开，联动勾选框必须一起弹回并说清原因。
                 using (File.Open(Path.Combine(root, "settings.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
                     autoPrep.IsChecked = true;
@@ -143,6 +145,9 @@ public sealed class SettingBinderUiTests
                     Assert.False(autoPrep.IsChecked == true);
                     Assert.False(autoRefresh.IsChecked == true);
                     Assert.False(autoAffinity.IsChecked == true);
+                    eco.IsChecked = true;
+                    Assert.False(SettingsService.Current.AutoEcoQosEnabled);
+                    Assert.False(eco.IsChecked);
                     Assert.Equal(Visibility.Visible, autoSessionStatus.Visibility);
                     Assert.False(string.IsNullOrWhiteSpace(autoSessionStatus.Text));
 
@@ -155,6 +160,9 @@ public sealed class SettingBinderUiTests
                 // 解除占用后同一批开关必须能真正保存（回滚只是把界面拉回真实状态，不是把功能锁死）。
                 autoPrep.IsChecked = true;
                 Assert.True(SettingsService.Current.AutoPreparationEnabled);
+                eco.IsChecked = true;
+                Assert.True(SettingsService.Current.AutoEcoQosEnabled);
+                Assert.False(SettingsService.Current.AutoAffinityIsolateEnabled);
                 timerBoost.IsChecked = false;
                 Assert.False(SettingsService.Current.GameTimerBoostEnabled);
                 using (var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "settings.json"))))

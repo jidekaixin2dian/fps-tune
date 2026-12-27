@@ -7,7 +7,10 @@ public sealed record GpuEngineInstance(
     string? Pid,
     string Adapter,
     string EngineType,
-    string Raw);
+    string Raw)
+{
+    internal int? EngineIndex { get; init; }
+}
 
 /// <summary>
 /// GPU 性能计数器实例名的解析与聚合（纯逻辑，可单测）。
@@ -18,7 +21,7 @@ public sealed record GpuEngineInstance(
 ///   luid_0x00000000_0x0000C770_phys_0
 ///
 /// 聚合口径（避免同一数据被重复累计）：
-/// - 利用率：同一适配器内，按引擎类型把多个进程求和（共享引擎），再在引擎类型间取最大
+/// - 利用率：同一适配器内，按引擎编号把多个进程求和（共享引擎），再在引擎间取最大
 ///   （不同引擎是独立硬件单元，直接全求和会双重计数），最后在多个适配器间取最大。
 /// - 专用显存：按适配器身份去重（同一适配器只计一次，重复实例取最大），再跨适配器求和。
 /// </summary>
@@ -41,6 +44,7 @@ public static class GpuCounterMath
     {
         var raw = (instanceName ?? "").Trim();
         string? pid = null, luid = null, phys = null, engType = null;
+        int? engineIndex = null;
         var tokens = raw.Split('_');
         for (var i = 0; i < tokens.Length; i++)
         {
@@ -60,6 +64,12 @@ public static class GpuCounterMath
                 phys = tokens[i + 1];
                 continue;
             }
+            if (tokens[i].Equals("eng", StringComparison.OrdinalIgnoreCase) && i + 1 < tokens.Length
+                && int.TryParse(tokens[i + 1], out var number) && number >= 0)
+            {
+                engineIndex = number;
+                continue;
+            }
             if (tokens[i].Equals("engtype", StringComparison.OrdinalIgnoreCase))
             {
                 engType = string.Join('_', tokens[(i + 1)..]);
@@ -68,7 +78,7 @@ public static class GpuCounterMath
         }
 
         var adapter = luid is null ? (raw.Length > 0 ? raw : "gpu") : (phys is null ? luid : luid + "_phys_" + phys);
-        return new GpuEngineInstance(pid, adapter, engType ?? "unknown", raw);
+        return new GpuEngineInstance(pid, adapter, engType ?? "unknown", raw) { EngineIndex = engineIndex };
     }
 
     /// <summary>解析 GPU Adapter Memory 实例名为适配器身份；无法识别时回退为原始名。</summary>
@@ -81,7 +91,7 @@ public static class GpuCounterMath
     /// </summary>
     public static double? AggregateGpuUtilization(IEnumerable<(string Instance, double Value)> samples)
     {
-        // adapter -> engType -> sum（多进程共享同一引擎）
+        // 同类硬件可以有多个独立引擎，按编号分开。
         var byAdapter = new Dictionary<string, Dictionary<string, double>>(StringComparer.OrdinalIgnoreCase);
         foreach (var (instance, value) in samples)
         {
@@ -98,7 +108,8 @@ public static class GpuCounterMath
                 byAdapter[inst.Adapter] = engines = new Dictionary<string, double>(StringComparer.OrdinalIgnoreCase);
             // Per-process values are summed within an engine, but saturating at 100
             // avoids a double overflow from turning an abnormal reading into Infinity.
-            engines[inst.EngineType] = engines.TryGetValue(inst.EngineType, out var sum)
+            var engine = inst.EngineIndex.HasValue ? $"{inst.EngineIndex}:{inst.EngineType}" : inst.EngineType;
+            engines[engine] = engines.TryGetValue(engine, out var sum)
                 ? Math.Min(100, sum + Math.Min(100, value))
                 : Math.Min(100, value);
         }
@@ -106,7 +117,7 @@ public static class GpuCounterMath
         double? result = null;
         foreach (var engines in byAdapter.Values)
         {
-            // 引擎类型间取最大，避免多引擎重复累计
+            // 引擎间取最大，避免多引擎重复累计
             var adapterUsed = engines.Values.Count > 0 ? engines.Values.Max() : 0.0;
             result = result is null ? adapterUsed : Math.Max(result.Value, adapterUsed);
         }
@@ -125,7 +136,9 @@ public static class GpuCounterMath
         {
             if (double.IsNaN(value) || double.IsInfinity(value) || value < 0)
                 continue;
-            var adapter = ParseAdapterInstance(instance);
+            var parsed = ParseEngineInstance(instance);
+            if (parsed.Adapter == parsed.Raw || parsed.Raw.Length == 0) continue;
+            var adapter = parsed.Adapter;
             perAdapter[adapter] = perAdapter.TryGetValue(adapter, out var cur) ? Math.Max(cur, value) : value;
         }
         if (perAdapter.Count == 0)

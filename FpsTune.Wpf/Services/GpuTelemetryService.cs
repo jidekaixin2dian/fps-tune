@@ -18,8 +18,7 @@ internal sealed record GpuTelemetrySnapshot(
 }
 
 /// <summary>
-/// 显卡实时状态：一次 nvidia-smi 查询拿到利用率、显存、温度、功耗、频率、风扇与降频原因。
-/// 全程只读；没有 nvidia-smi（A 卡/Intel、精简驱动）时如实说明读不到。
+/// 实时面板、取证和定量采样共用的只读入口。整机读数不能代替指定适配器的读数。
 /// </summary>
 internal static class GpuTelemetryService
 {
@@ -28,32 +27,23 @@ internal static class GpuTelemetryService
 
     internal static readonly TimeSpan CacheWindow = TimeSpan.FromSeconds(2);
 
-    private static GpuTelemetrySnapshot? _cached;
+    private static volatile GpuTelemetrySnapshot? _cached;
+    private static readonly object CounterGate = new();
+    private static readonly Lazy<MetricsSampler> Counters = new(() => new MetricsSampler(capacity: 1));
+    private static long? _lastCounterRead;
 
     internal static GpuTelemetrySnapshot Read(bool allowCache = true, string? adapter = null)
     {
         if (ReadOverride is { } injected) return injected();
-        if (adapter is null && allowCache && _cached is { } cached && DateTimeOffset.Now - cached.At < CacheWindow) return cached;
+        if (adapter is null && NvidiaTelemetry.Override is null && allowCache && _cached is { } cached && DateTimeOffset.Now >= cached.At
+            && DateTimeOffset.Now - cached.At < CacheWindow) return cached;
 
         GpuTelemetrySnapshot snapshot;
         try
         {
-                        string[] arguments = adapter is null
-                ? [GpuTelemetry.Query, "--format=csv,noheader,nounits"]
-                : ["--id=" + adapter, GpuTelemetry.Query, "--format=csv,noheader,nounits"];
-            var result = NativeSystem.RunWithTimeout("nvidia-smi.exe", 3000, arguments);
-            if (!result.Success || string.IsNullOrWhiteSpace(result.Output))
-            {
-                snapshot = GpuTelemetrySnapshot.Unavailable(Str.T("Str.GpuUnavailableNoSmi",
-                    PrivacyScrub.Sanitize(result.Error.Trim())));
-            }
-            else
-            {
-                var reading = GpuTelemetry.Parse(result.Output.Split('\n')[0]);
-                snapshot = reading is null
-                    ? GpuTelemetrySnapshot.Unavailable(Str.T("Str.GpuUnavailableParse"))
-                    : new GpuTelemetrySnapshot(reading, GpuTelemetry.Evaluate(reading), DateTimeOffset.Now, null);
-            }
+            snapshot = NvidiaTelemetry.Shared.Read(adapter) is { } reading
+                ? new GpuTelemetrySnapshot(reading, GpuTelemetry.Evaluate(reading), DateTimeOffset.Now, null)
+                : adapter is null ? ReadCounters() : GpuTelemetrySnapshot.Unavailable(Str.T("Str.GpuSourcesMissing"));
         }
         catch (Exception ex)
         {
@@ -61,19 +51,46 @@ internal static class GpuTelemetryService
             snapshot = GpuTelemetrySnapshot.Unavailable(PrivacyScrub.Sanitize(ex.Message));
         }
 
-        if (adapter is null) _cached = snapshot;
+        if (adapter is null && NvidiaTelemetry.Override is null) _cached = snapshot;
         return snapshot;
     }
 
-    // Use the selected process's graphics context rather than assuming the first NVIDIA adapter.
+    internal static GpuTelemetrySnapshot ReadCounters()
+    {
+        lock (CounterGate)
+        {
+            var sample = Counters.Value.ReadGpuOnly();
+            if (_lastCounterRead is null || Environment.TickCount64 - _lastCounterRead.Value > 5000)
+            {
+                // 利用率需要两个时间点，首次和长时间暂停后重新建立基线。
+                Thread.Sleep(180);
+                sample = Counters.Value.ReadGpuOnly();
+            }
+            _lastCounterRead = Environment.TickCount64;
+            return FromCounters(sample);
+        }
+    }
+
+    internal static GpuTelemetrySnapshot FromCounters(MetricSample sample)
+    {
+        var util = sample.GpuPercent is >= 0 and <= 100 ? sample.GpuPercent : null;
+        double? used = sample.VramUsedBytes is >= 0 and < double.PositiveInfinity
+            ? sample.VramUsedBytes / 1048576d : null;
+        if (util is null && used is null) return GpuTelemetrySnapshot.Unavailable(Str.T("Str.GpuSourcesMissing"));
+        var reading = new GpuReading(Str.T("Str.GpuSystemName"), util, used, null, null, null, null,
+            null, null, null, 0) { SystemWide = true, HasThrottleData = false };
+        return new(reading, GpuVerdict.SystemWide, DateTimeOffset.Now, null);
+    }
+
     internal static string? FindGraphicsAdapter(int pid)
     {
         if (ReadOverride is not null) return null;
-        var result = NativeSystem.RunWithTimeout("nvidia-smi.exe", 2500, "-q", "-x");
-        return result.Success ? FindGraphicsAdapter(result.Output, pid) : null;
+        return NvidiaTelemetry.Shared.GraphicsAdapter(pid);
     }
 
-    internal static string? FindGraphicsAdapter(string xml, int pid)
+    internal static string? FindGraphicsAdapter(string xml, int pid) => ParseGraphicsMatch(xml, pid)?.Uuid;
+
+    internal static NvidiaAdapterMatch? ParseGraphicsMatch(string xml, int pid)
     {
         if (pid <= 0 || xml.Length is 0 or > 2_000_000) return null;
         try
@@ -85,19 +102,35 @@ internal static class GpuTelemetryService
             });
             var root = XDocument.Load(reader).Root;
             if (root?.Name != "nvidia_smi_log") return null;
-            string? match = null;
-            foreach (var gpu in root.Elements("gpu"))
+            var gpus = root.Elements("gpu").ToArray();
+            if (gpus.Length is 0 or > 64 || root.Elements("attached_gpus").Skip(1).Any()) return null;
+            if (root.Element("attached_gpus") is { } count && (count.HasElements ||
+                !int.TryParse(count.Value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var total)
+                || gpus.Length != total)) return null;
+
+            NvidiaAdapterMatch? match = null;
+            var devices = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var gpu in gpus)
             {
-                var processes = gpu.Element("processes")?.Elements("process_info");
-                if (processes is null || !processes.Any(item =>
-                    int.TryParse(item.Element("pid")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var id)
-                    && id == pid && item.Element("type")?.Value.Trim().Split('+').Contains("G") == true))
-                    continue;
-                var uuid = gpu.Element("uuid")?.Value;
-                if (match is not null || uuid?.StartsWith("GPU-", StringComparison.Ordinal) != true
-                    || !Guid.TryParseExact(uuid.AsSpan(4), "D", out var guid))
-                    return null;
-                match = "GPU-" + guid.ToString("D");
+                if (gpu.Elements("uuid").ToArray() is not [{ HasElements: false } device]
+                    || NvidiaTelemetry.NormalizeUuid(device.Value.Trim()) is not { } uuid || !devices.Add(uuid)
+                    || gpu.Elements("processes").ToArray() is not [var list]
+                    || list.Nodes().OfType<XText>().Any(t => !string.IsNullOrWhiteSpace(t.Value))) return null;
+                var found = false;
+                foreach (var item in list.Elements())
+                {
+                    if (item.Name != "process_info" || item.Elements("pid").ToArray() is not [{ HasElements: false } process]
+                        || !int.TryParse(process.Value.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+                        || id <= 0) return null;
+                    if (id != pid) continue;
+                    if (item.Elements("type").ToArray() is not [{ HasElements: false } type]) return null;
+                    var tokens = type.Value.Split('+', StringSplitOptions.TrimEntries);
+                    if (tokens.Any(token => token is not ("C" or "G"))) return null;
+                    found |= tokens.Contains("G");
+                }
+                if (!found) continue;
+                if (match is not null) return null;
+                match = new(uuid, gpus.Length);
             }
             return match;
         }
@@ -110,7 +143,7 @@ internal static class GpuTelemetryService
         => reading is { MemoryUsedMb: { } used, MemoryTotalMb: { } total }
             ? Str.T("Str.GpuMemoryFormat", (used / 1024d).ToString("0.0", CultureInfo.InvariantCulture),
                 (total / 1024d).ToString("0.0", CultureInfo.InvariantCulture))
-            : "—";
+            : reading.MemoryUsedMb is { } only ? only.ToString("0", CultureInfo.InvariantCulture) + " MiB" : "—";
 
     internal static string FormatPercent(double? value) => value is { } number
         ? number.ToString("0", CultureInfo.InvariantCulture) + "%"

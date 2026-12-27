@@ -66,7 +66,7 @@ public static partial class NativeOptimizationEngine
                 stage = "capture";
                 var records = beforeApply?.Invoke(id);
                 stage = "apply";
-                var (ok, changed, skipped, message) = ApplyOne(def, gamePath, records?.FirstOrDefault());
+                var (ok, changed, skipped, message) = ApplyOne(def, gamePath, records);
                 result = new(id, def.Name, ok, changed, skipped,
                     RecoveryValueGuard.ContainsCredential(message) ? Str.T("Str.OptFailUnknown") : message);
                 if (!ok && !skipped)
@@ -151,32 +151,46 @@ public static partial class NativeOptimizationEngine
         throw new ReadbackFailure();
     }
 
-    private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyNagleOff()
+    private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyCapturedNetwork(
+        string id, IReadOnlyList<BackupRecord>? records)
     {
-        const string baseKey = @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
-        using var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-        using var interfaces = root.OpenSubKey(baseKey);
-        if (interfaces is null)
-            return (true, false, false, "未找到网络接口配置");
-
-        var touched = 0;
-        var changed = false;
-        foreach (var sub in interfaces.GetSubKeyNames())
+        if (records is not { Count: > 0 })
+            return (true, false, true, Str.T("Str.NoCapturedNetwork"));
+        var writes = new List<(BackupRecord Row, string Name, object? Old, int Target)>();
+        foreach (var row in records)
         {
-            touched++;
-            using var key = interfaces.OpenSubKey(sub, writable: true) ?? interfaces.CreateSubKey(sub, writable: true);
-            if (key is null)
-                continue;
-            foreach (var name in new[] { "TcpAckFrequency", "TCPNoDelay" })
+            if (row.Id != id || row.Id == "nic-power-save-off" && row.DeviceFingerprint is null)
+                throw new BeforeWriteConflict();
+            BackupService.ValidateRecord(row);
+            BackupService.VerifyNetworkTarget(row);
+            if (id == "nic-power-save-off")
+                writes.Add((row, row.Name, row.OldValue, (row.OldValue is int value ? value : 0) | 0x18));
+            else
             {
-                var cur = key.GetValue(name);
-                if (cur is int i && i == 1)
-                    continue;
-                key.SetValue(name, 1, RegistryValueKind.DWord);
-                changed = true;
+                if (!row.SecondaryExisted.HasValue) throw new BeforeWriteConflict();
+                writes.Add((row, row.Name, row.OldValue, 1));
+                writes.Add((row, row.SecondaryName!, row.SecondaryValue, 1));
             }
         }
-        return (true, changed, false, $"已对 {touched} 个网络接口关闭 Nagle(重启后完全生效)");
+        static bool Matches(BackupRecord row, string name, object? expected)
+        {
+            var snapshot = RegistryHelper.ReadSnapshot(RegistryHive.LocalMachine, row.Path, name);
+            return expected is null ? !snapshot.Existed :
+                snapshot.Existed && snapshot.Kind == RegistryValueKind.DWord && Equals(expected, snapshot.Value);
+        }
+        if (writes.Any(w => !Matches(w.Row, w.Name, w.Old))) throw new BeforeWriteConflict();
+        var changed = false;
+        foreach (var (row, name, old, target) in writes)
+        {
+            if (Equals(old, target)) continue;
+            BackupService.VerifyNetworkTarget(row);
+            if (!Matches(row, name, old)) throw new ReadbackFailure();
+            RegistryHelper.SetExisting(RegistryHive.LocalMachine, row.Path, name, target, old is not null);
+            changed = true;
+            if (!Matches(row, name, target)) throw new ReadbackFailure();
+        }
+        return (true, changed, false, !changed ? AlreadyDoneMessage :
+            Str.T(id == "nic-power-save-off" ? "Str.NicOffDone" : "Str.NagleOffDone", records.Count));
     }
 
     private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyMouseAccelOff()
@@ -201,8 +215,9 @@ public static partial class NativeOptimizationEngine
         OptimizationItemDefinition item, string? gamePath = null) => ApplyOne(item, gamePath);
 
     private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyOne(
-        OptimizationItemDefinition item, string? gamePath, BackupRecord? backup = null)
+        OptimizationItemDefinition item, string? gamePath, IReadOnlyList<BackupRecord>? records = null)
     {
+        var backup = records?.FirstOrDefault();
         if (SimpleRegistryTweak.For(item.Id) is { } tweak)
         {
             if (tweak.SkipReason() is { } skip)
@@ -235,10 +250,10 @@ public static partial class NativeOptimizationEngine
             // 深度不再写死：值来自设置（维护页「键鼠缓冲区深度」），这里只负责夹区间、写、读回。
             case "keyboard-latency":
                 return ApplyInputQueueDepth(@"SYSTEM\CurrentControlSet\Services\kbdclass\Parameters",
-                    "KeyboardDataQueueSize", SettingsService.Current.KeyboardQueueDepth);
+                    "KeyboardDataQueueSize", SettingsService.Current.KeyboardQueueDepth, backup);
             case "mouse-latency":
                 return ApplyInputQueueDepth(@"SYSTEM\CurrentControlSet\Services\mouclass\Parameters",
-                    "MouseDataQueueSize", SettingsService.Current.MouseQueueDepth);
+                    "MouseDataQueueSize", SettingsService.Current.MouseQueueDepth, backup);
             case "keyboard-repeat":
                 return ApplyHkcuStringTweaks(@"Control Panel\Keyboard",
                     new[] { ("KeyboardDelay", "0"), ("KeyboardSpeed", "31") },
@@ -251,9 +266,8 @@ public static partial class NativeOptimizationEngine
                 return ApplyHkcuStringTweaks(@"Control Panel\Desktop", new[] { ("MenuShowDelay", "0") },
                     changed => changed ? "菜单延迟已归零" : "菜单延迟本已为 0");
             case "net-nagle-off":
-                return ApplyNagleOff();
             case "nic-power-save-off":
-                return ApplyNicPowerSaveOff();
+                return ApplyCapturedNetwork(item.Id, records);
             case "mmcss-games":
                 return ApplyMmcssGames();
             case "mem-compress-off":
@@ -519,104 +533,86 @@ public static partial class NativeOptimizationEngine
         const string subProcessor = "54533251-82be-4824-96c1-47b60b740d00";
         const string perfBoostMode = "be337238-0d82-4146-a960-4f3749d470c7";
 
-        var applied = new List<string>();
-        var skipped = new List<string>();
-        var failures = new List<string>();
-        TrySetPowerIndex(plan, subUsb, usbSelectiveSuspend, "0", "USB3 链路省电", applied, skipped, failures);
-        TrySetPowerIndex(plan, subProcessor, perfBoostMode, "2", "处理器性能提升", applied, skipped, failures);
-
-        if (failures.Count > 0)
-            return (false, applied.Count > 0, false, "调整电源隐藏项失败：" + string.Join("；", failures));
-
-        if (applied.Count == 0)
-            return (true, false, true, $"平台不支持，已跳过：{string.Join("、", skipped)}");
-
-        var apply = NativeSystem.Run("powercfg.exe", "-setactive", plan);
-        if (!apply.Success)
-            return (false, applied.Count > 0, false, $"应用电源隐藏项失败：{NativeDetail(apply)}");
-
-        var message = $"已调整：{string.Join("、", applied)}";
-        if (skipped.Count > 0)
-            message += $"；平台不支持已跳过：{string.Join("、", skipped)}";
-        return (true, true, false, message);
+        if (backup.OldUsbValue is not int usb || backup.OldBoostValue is not int boost)
+            throw new BeforeWriteConflict();
+        return ApplyPowerIndices(plan, backup, [
+            new(subUsb, usbSelectiveSuspend, usb, 0, "USB3 链路省电"),
+            new(subProcessor, perfBoostMode, boost, 2, "处理器性能提升")
+        ]);
     }
 
     private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyPcieAspmOff(BackupRecord? backup)
     {
-        var plan = backup?.TargetPlanGuid ?? throw new InvalidOperationException("A durable target plan is required.");
-        // SUB_PCIEXPRESS\ASPM = 0（None）。GUID 来自 Microsoft Learn《Link state power management》。
-        const string subPciExpress = "501a4d13-42af-4429-9fd1-a8218c268e20";
-        const string aspm = "ee12f906-d277-404b-b6da-e5fa1a576df5";
+        if (backup?.TargetPlanGuid is not { } plan || backup.OldAspmValue is not int aspm)
+            throw new BeforeWriteConflict();
+        return ApplyPowerIndices(plan, backup, [
+            new("501a4d13-42af-4429-9fd1-a8218c268e20", "ee12f906-d277-404b-b6da-e5fa1a576df5", aspm, 0, "PCIe")
+        ]);
+    }
 
+    private sealed record PowerIndex(string Group, string Setting, int Original, int Target, string Label);
+
+    private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyPowerIndices(
+        string plan, BackupRecord backup, PowerIndex[] settings)
+    {
+        var saveIntent = backup.SavePowerIntent ?? throw new BeforeWriteConflict();
+        var expected = settings.Select(s => s.Original).ToArray();
         var applied = new List<string>();
         var skipped = new List<string>();
-        var failures = new List<string>();
-        TrySetPowerIndex(plan, subPciExpress, aspm, "0", "PCIe", applied, skipped, failures);
-
-        if (failures.Count > 0)
-            return (false, applied.Count > 0, false, Str.T("Str.PcieAspmFail", string.Join("; ", failures)));
-        if (applied.Count == 0)
-            return (true, false, true, Str.T("Str.PowerSkippedUnsupported", string.Join("; ", skipped)));
-
-        var apply = NativeSystem.Run("powercfg.exe", "-setactive", plan);
-        if (!apply.Success)
-            return (false, applied.Count > 0, false, Str.T("Str.PowerApplyFail", NativeDetail(apply)));
-        return (true, true, false, Str.T("Str.PcieAspmOffDone"));
-    }
-
-    // {4d36e972-...} = 网卡类设备。Characteristics 位 0x1（NCF_VIRTUAL）= 虚拟适配器，跳过；
-    // PnPCapabilities 位 0x18 置位 = 取消「允许计算机关闭此设备以节约电源」。不同驱动资料混用
-    // 0x18/0x24，因此已有值时按位或叠加，不破坏其它位；还原按备份的原值（或删除新建值）。
-    private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyNicPowerSaveOff()
-    {
-        const string classPath = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}";
-        using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
-        using var classKey = baseKey.OpenSubKey(classPath, writable: true);
-        if (classKey is null)
-            return (false, false, false, Str.T("Str.NicRegOpenFail"));
-
-        var changed = new List<string>();
-        var already = 0;
-        foreach (var sub in classKey.GetSubKeyNames())
+        void CheckSnapshot()
         {
-            using var key = classKey.OpenSubKey(sub, writable: true);
-            if (key is null) continue;
-            if (key.GetValue("Characteristics") is int caps && (caps & 0x1) != 0) continue;
-            if (key.GetValue("DriverDesc") is not string desc) continue;
-            var current = key.GetValue("PnPCapabilities");
-            if (current is int v && (v & 0x18) == 0x18) { already++; continue; }
-            key.SetValue("PnPCapabilities", current is int w ? w | 0x18 : 0x18, RegistryValueKind.DWord);
-            changed.Add(desc);
+            // Before the first command, an unreadable or changed snapshot is a zero-write
+            // conflict. Later failures must keep the partial operation recoverable.
+            try
+            {
+                for (var i = 0; i < settings.Length; i++)
+                    if (NativePowerSettings.ReadAc(plan, settings[i].Group, settings[i].Setting) != expected[i])
+                        throw new ReadbackFailure();
+                if (!string.Equals(NativeSystem.GetActivePowerSchemeGuid(), plan, StringComparison.OrdinalIgnoreCase))
+                    throw new ReadbackFailure();
+            }
+            catch (Exception) when (applied.Count == 0) { throw new BeforeWriteConflict(); }
         }
 
-        if (changed.Count == 0)
-            return (true, false, true, already > 0
-                ? Str.T("Str.NicAllAlready", already)
-                : Str.T("Str.NicNoneFound"));
-        var message = Str.T("Str.NicOffDone", changed.Count);
-        if (already > 0)
-            message += Str.T("Str.NicAlreadyPart", already);
-        return (true, true, false, message);
-    }
-
-    // 只有 powercfg 明确报告“设置不存在/不支持”时才跳过；访问拒绝等不能伪装成兼容性问题。
-    private static void TrySetPowerIndex(
-        string plan, string subgroup, string setting, string value, string label,
-        List<string> applied, List<string> skipped, List<string> failures)
-    {
-        var r = NativeSystem.Run("powercfg.exe", "-setacvalueindex", plan, subgroup, setting, value);
-        if (r.Success)
-            applied.Add(label);
-        else
-            AddPowerSettingFailure(label, r, skipped, failures);
-    }
-
-    private static void AddPowerSettingFailure(string label, NativeResult result, List<string> skipped, List<string> failures)
-    {
-        if (IsPowerSettingUnsupported(result))
-            skipped.Add(label);
-        else
-            failures.Add($"{label}（{NativeDetail(result)}）");
+        CheckSnapshot();
+        for (var i = 0; i < settings.Length; i++)
+        {
+            var setting = settings[i];
+            if (setting.Original == setting.Target) continue;
+            if (i > 0) CheckSnapshot();
+            saveIntent(i, setting.Target);
+            try { CheckSnapshot(); }
+            catch
+            {
+                // No command was dispatched. Drop this field even if the new external
+                // value happens to equal the planned target.
+                saveIntent(i, setting.Original);
+                throw;
+            }
+            var result = NativeSystem.Run("powercfg.exe", "-setacvalueindex", plan, setting.Group,
+                setting.Setting, setting.Target.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (!result.Success)
+            {
+                var unsupported = IsPowerSettingUnsupported(result);
+                if (!result.Started || unsupported) saveIntent(i, setting.Original);
+                if (!unsupported) throw new NativeExecutionException(result, previousWrite: applied.Count != 0);
+                skipped.Add(setting.Label);
+                CheckSnapshot();
+                continue;
+            }
+            applied.Add(setting.Label);
+            expected[i] = setting.Target;
+            CheckSnapshot();
+        }
+        var skippedMessage = Str.T("Str.PowerSkippedUnsupported", string.Join("、", skipped));
+        if (applied.Count == 0) return skipped.Count == 0
+            ? (true, false, false, AlreadyDoneMessage) : (true, false, true, skippedMessage);
+        CheckSnapshot();
+        var activate = NativeSystem.Run("powercfg.exe", "-setactive", plan);
+        if (!activate.Success) throw new NativeExecutionException(activate, previousWrite: true);
+        CheckSnapshot();
+        var message = backup.Kind == "power-aspm" ? Str.T("Str.PcieAspmOffDone") : $"已调整：{string.Join("、", applied)}";
+        return (true, true, false, skipped.Count == 0 ? message : message + " · " + skippedMessage);
     }
 
     internal static bool IsPowerSettingUnsupported(NativeResult result)
@@ -685,10 +681,15 @@ public static partial class NativeOptimizationEngine
     /// 注册表被组策略或驱动安装程序改写时，读回不一致必须报出来，不能当成功。
     /// </summary>
     private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyInputQueueDepth(
-        string path, string name, int depth)
+        string path, string name, int depth, BackupRecord? backup)
     {
-        var value = InputQueuePolicy.Normalize(depth);
-        var current = RegistryHelper.ReadValue(RegistryHive.LocalMachine, path, name);
+        var value = InputQueuePolicy.Normalize(backup?.PostValue is int locked ? locked : depth);
+        var snapshot = RegistryHelper.ReadSnapshot(RegistryHive.LocalMachine, path, name);
+        if (snapshot.Existed && (snapshot.Kind != RegistryValueKind.DWord || snapshot.Value is not int) ||
+            backup is not null && (backup.Path != path || backup.Name != name ||
+                backup.Existed != snapshot.Existed || !Equals(backup.OldValue, snapshot.Value)))
+            throw new BeforeWriteConflict();
+        var current = snapshot.Value;
         if (current is not null && string.Equals(current.ToString(), value.ToString(), StringComparison.Ordinal))
             return (true, false, false, AlreadyDoneMessage);
 

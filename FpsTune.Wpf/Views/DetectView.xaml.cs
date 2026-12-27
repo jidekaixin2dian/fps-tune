@@ -521,7 +521,7 @@ public partial class DetectView : UserControl
             var name = node?["name"]?.GetValue<string>() ?? Str.T("Str.DetectCheckItemName");
             var status = node?["status"]?.GetValue<string>() ?? string.Empty;
             var message = node?["message"]?.GetValue<string>() ?? string.Empty;
-            var statusLabel = status switch { "ok" => Str.T("Str.StatusOk"), "attention" => Str.T("Str.StatusPending"), "danger" => Str.T("Str.StatusError"), _ => status };
+            var statusLabel = status switch { "ok" => Str.T("Str.StatusOk"), "attention" => Str.T("Str.StatusPending"), "danger" => Str.T("Str.StatusError"), "unknown" => Str.T("Str.StatusNotDetected"), _ => status };
             var summary = string.IsNullOrWhiteSpace(status) && string.IsNullOrWhiteSpace(message)
                 ? Str.T("Str.StatusNotDetected")
                 : statusLabel;

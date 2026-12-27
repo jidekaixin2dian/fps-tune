@@ -12,12 +12,34 @@ public partial class OptimizeView
     internal Func<IReadOnlyList<string>, string?, Task<NativeOptimizationEngine.ApplyReceipt>>? ApplyItemsOverride { get; set; }
     internal Func<Task<bool>>? RefreshDetectionOverride { get; set; }
 
-    /// <summary>对照一下（0.5.0 M2）：改前采样 → 审阅确认应用 → 冷却 → 改后采样 → 结论卡。
-    /// 写入仍走既有审阅窗确认，本入口不绕过审阅。</summary>
+    private void ShowPendingComparison()
+    {
+        if (_operationBusy || ComparisonPanel.IsRunning || !RebootComparison.Pending) return;
+        ShowComparisonWorkspace(true);
+        ComparisonPanel.LoadPending();
+    }
+
+    internal void ShowComparisonWorkspace(bool visible)
+    {
+        PresetControlsCard.Visibility = SelectionBar.Visibility = ItemWorkspace.Visibility =
+            visible ? Visibility.Collapsed : Visibility.Visible;
+        ComparisonWorkspace.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        if (visible) ComparisonScroll.ScrollToTop();
+        CompareButton.SetResourceReference(ContentControl.ContentProperty, RebootComparison.Pending
+            ? "Str.RebootOpen" : "Str.ComparisonStart");
+    }
+
+    private void ReturnToItems_Click(object sender, RoutedEventArgs e)
+    {
+        if (!ComparisonPanel.IsRunning) ShowComparisonWorkspace(false);
+    }
+
+    /// <summary>Both paths use the same review, including hidden selections and elevation.</summary>
     private void CompareButton_Click(object sender, RoutedEventArgs e)
     {
         if (_operationBusy) return;
         if (ComparisonPanel.IsRunning) return;
+        if (RebootComparison.Pending) { ShowPendingComparison(); return; }
         var plan = CaptureReviewPlan();
         if (plan.Items.Count == 0)
         {
@@ -28,12 +50,10 @@ public partial class OptimizeView
             DialogService.Info(Str.T("Str.ComparisonTitle"), Str.T("Str.ComparisonTargetRequired"));
             return;
         }
-        if (plan.Items.Any(item => item.RequiresReboot))
+        var reboot = plan.Items.Any(item => item.RequiresReboot);
+        if (reboot && plan.Items.Count != 1)
         {
-            if (DialogService.Confirm(Str.T("Str.ComparisonTitle"), Str.T("Str.ComparisonNeedsSeparateSessions"),
-                    confirmText: Str.T("Str.ComparisonGoToSessions"))
-                && Window.GetWindow(this) is MainWindow main)
-                main.NavigateTo("session");
+            DialogService.Info(Str.T("Str.RebootComparisonTitle"), Str.T("Str.RebootSingle"));
             return;
         }
         // 管理员预检与审阅应用同口径：提权类项目在开始对照前就拦下，不让用户等完一次采样才知道跑不了。
@@ -48,29 +68,33 @@ public partial class OptimizeView
             return;
         }
 
-        ComparisonPanel.Visibility = Visibility.Visible;
+        ShowComparisonWorkspace(true);
         SetOperationBusy(true);
         ComparisonPanel.Start(
             new ComparisonRequest(plan.Ids, plan.GamePath),
             MakeCompareApply(plan),
-            onFinished: () => SetOperationBusy(false));
+            onFinished: () => SetOperationBusy(false),
+            restartReview: reboot ? () => ReviewComparisonAsync(plan) : null);
     }
+
+    private async Task<bool> ReviewComparisonAsync(OptimizationApplyPlan plan) =>
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (!IsLoaded || !string.Equals(plan.GamePath, AppState.GamePath, StringComparison.OrdinalIgnoreCase))
+                return false;
+            var review = new OptimizationReviewWindow(plan)
+            {
+                Owner = Window.GetWindow(this) ?? Application.Current?.MainWindow
+            };
+            DialogService.PrepareWindowForTest?.Invoke(review);
+            return review.ShowDialog() == true;
+        });
 
     /// <summary>对照的应用回调：弹既有审阅窗确认后走 ApplyItemsWithReceiptAsync（含备份快照与逐项回执）。</summary>
     private Func<IReadOnlyList<string>, string?, CancellationToken, Task<ComparisonApplyOutcome>> MakeCompareApply(OptimizationApplyPlan plan) =>
         async (ids, gamePath, ct) =>
         {
-            var confirmed = false;
-            await Application.Current.Dispatcher.InvokeAsync(() =>
-            {
-                var review = new OptimizationReviewWindow(plan)
-                {
-                    Owner = Window.GetWindow(this) ?? Application.Current?.MainWindow
-                };
-                DialogService.PrepareWindowForTest?.Invoke(review);
-                confirmed = review.ShowDialog() == true;
-            });
-            if (!confirmed)
+            if (!await ReviewComparisonAsync(plan).ConfigureAwait(false))
                 return new ComparisonApplyOutcome(false, Str.T("Str.ComparisonReviewCancelled"), null, []);
             ct.ThrowIfCancellationRequested();
             var receipt = await NativeOptimizationEngine.ApplyItemsWithReceiptAsync(ids, gamePath).ConfigureAwait(false);
@@ -136,6 +160,7 @@ public partial class OptimizeView
     private void SetOperationBusy(bool busy)
     {
         _operationBusy = busy;
+        ReturnToItemsButton.IsEnabled = !busy;
         PresetControlsCard.IsEnabled = OptimizationItemsCard.IsEnabled = !busy;
         ApplyButton.IsEnabled = RestoreButton.IsEnabled = OneClickButton.IsEnabled = DriverSettingsButton.IsEnabled = !busy;
         if (!busy) ApplyButton.IsEnabled = Items.Any(i => i.IsChecked);

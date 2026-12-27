@@ -82,7 +82,7 @@ public partial class FilterView : UserControl
         };
         // 滤镜选择已统一到上面的滤镜列表，色彩面板不再重复一套筛选入口。
         ColorPanel.SetFilterPickerVisible(false);
-        ColorPanel.BusyChanged += busy => { _busy = busy; ++_refreshGen; SetDisplayInputEnabled(!busy); if (!busy) Refresh(); };
+        ColorPanel.BusyChanged += busy => { _busy = busy; ++_refreshGen; SetDisplayInputEnabled(!busy); if (!busy) { _vibStatus = _iccStatus = null; Refresh(); } };
         FilterCenter.ChoiceChanged += OnFilterChoiceChanged;
         ColorPanel.IccSelectionCleared += () => { ++_filterChoiceGeneration; FilterCenter.ClearSelection(); };
         var choices = Enum.GetValues<IccFilterPreset>().Select(preset =>
@@ -190,6 +190,7 @@ public partial class FilterView : UserControl
     {
         if (_displaySyncing || _busy || DisplayTargetCombo.SelectedItem is not DisplayChoice choice) return;
         _displayIdentity = choice.Identity;
+        ++_filterChoiceGeneration;
         ColorPanel.PauseForTargetChange();
         _vibStatus = _iccStatus = null;
         _refreshGen++;
@@ -197,7 +198,7 @@ public partial class FilterView : UserControl
     }
 
     /// <summary>一次状态刷新的后台读取结果：色彩面板与数字振动都只读当前目标显示器。</summary>
-    private sealed record ColorSnapshot(VibranceState? Vib, string? VibError, IccFilterService.IccState? Icc, string? IccError);
+    private sealed record ColorSnapshot(VibranceState? Vib, string? VibError, IccFilterService.IccState? Icc, string? IccError, ScreenColorState Screen);
 
     private static ColorSnapshot ComputeSnapshot(string displayIdentity)
     {
@@ -211,7 +212,7 @@ public partial class FilterView : UserControl
         try { icc = IccFilterService.GetState(displayIdentity); }
         catch (Exception ex) { iccError = PrivacyScrub.Sanitize(ex.Message); }
 
-        return new ColorSnapshot(vib, vibError, icc, iccError);
+        return new ColorSnapshot(vib, vibError, icc, iccError, ScreenColorService.GetState(displayIdentity));
     }
 
     private void Refresh()
@@ -251,7 +252,8 @@ public partial class FilterView : UserControl
         ApplyVibState(snap);
         ApplyIccState(snap);
         UpdateFullscreenStatus();
-        await ColorPanel.RefreshFor(identity);
+        ColorPanel.AcceptReadback(identity, snap.Screen,
+            snap.Icc ?? new(false, snap.IccError, null, null, false));
         if (gen != _refreshGen || _busy || _tuningPreview is not { } preview) return;
         _tuningPreview = null;
         if (IsVisible && ModeScreen.IsChecked == true &&
@@ -423,6 +425,7 @@ public partial class FilterView : UserControl
     {
         if (_vibSyncing) return;
         VibPercentText.Text = (int)VibSlider.Value + "%";
+        _vibStatus = null;
         ColorPanel?.SetVibrance((int)VibSlider.Value, VibRestoreButton?.IsEnabled == true, draft: true);
     }
 
@@ -470,6 +473,7 @@ public partial class FilterView : UserControl
         }
         finally
         {
+            ColorPanel.ClearVibranceDraft();
             _busy = false;
             Refresh();
         }
@@ -497,6 +501,7 @@ public partial class FilterView : UserControl
         }
         finally
         {
+            ColorPanel.ClearVibranceDraft();
             _busy = false;
             Refresh();
         }

@@ -27,7 +27,8 @@ public static partial class BackupService
             if (!File.Exists(path))
                 return true;
 
-            marker = JsonSerializer.Deserialize<RestoreInFlight>(RecoveryValueGuard.Check(File.ReadAllText(path)));
+            marker = JsonSerializer.Deserialize<RestoreInFlight>(RecoveryValueGuard.Check(File.ReadAllText(path)),
+                new JsonSerializerOptions { AllowDuplicateProperties = false, MaxDepth = 8 });
             if (marker is null
                 || !IsSafeBackupFileName(marker.BackupFile)
                 || !IsSafeRecordId(marker.RecordId)

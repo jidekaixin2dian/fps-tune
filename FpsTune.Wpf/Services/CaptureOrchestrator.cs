@@ -26,7 +26,7 @@ public sealed record CaptureRequest(
     internal bool KeepDisplayOnly { get; init; }
 }
 
-/// <summary>采样期显卡读数汇总（2 s 一次 nvidia-smi 的均值 + 降频原因并集）。</summary>
+/// <summary>采样期显卡读数汇总。整机计数器只有负载和专用显存用量。</summary>
 public sealed record CaptureGpuSummary(
     string? Name,
     double? UtilizationPercent,
@@ -35,7 +35,14 @@ public sealed record CaptureGpuSummary(
     double? PowerW,
     double? ClockSmMhz,
     IReadOnlyList<string> ThrottleReasons,
-    int Samples);
+    int Samples)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? MemoryUsedMb { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SystemWide { get; init; }
+}
 
 /// <summary>采样期整机后台负载（整机 CPU 均值）。对照期间用于标注外部负载波动。</summary>
 public sealed record CaptureBackgroundSummary(double? AvgCpuPercent, int Samples);
@@ -70,6 +77,8 @@ public sealed record CaptureRun(
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? TargetProcessId { get; init; }
+    // Used only to compare two windows in the same live process. Never persisted.
+    [JsonIgnore] internal long? TargetStartedUtcTicks { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? SampleStartedAt { get; init; }
@@ -107,7 +116,7 @@ public sealed record CaptureRun(
 }
 
 /// <summary>
-/// 定量采样的唯一编排入口（0.5.0）：帧时间（PresentMon）+ 显卡遥测（nvidia-smi 2 s）+ 整机后台负载
+/// 定量采样的唯一编排入口（0.5.0）：帧时间（PresentMon）+ 显卡遥测（2 s）+ 整机后台负载
 /// 共用同一起止窗口，产出 <see cref="CaptureRun"/> 并落盘（run.json + frames.csv）。
 /// 操作回执写入 OperationDiagnostics（operation=capture，阶段 prepare → sample → finalize）。
 /// 供前后对照（0.5.0 M2）、延迟预算（M5）与 CLI -Capture 使用；A/B 实验管线沿用既有入口。
@@ -128,6 +137,7 @@ public static class CaptureOrchestrator
     internal static Func<string?>? PresentMonOverride;
     internal static Func<string, int?, string, int, string, CancellationToken, Task<PresentMonSampler.CaptureOutcome>>? SamplerOverride;
     internal static Func<string, string?, int?, Process?>? FindProcessOverride;
+    internal static Func<int, (string Path, long Started, uint Session)?>? TargetInstanceOverride;
     internal static Func<string?>? FindFailureOverride;
     internal static Func<GpuTelemetrySnapshot>? GpuReadOverride;
     internal static Func<MetricsSampler>? MetricsFactoryOverride;
@@ -197,6 +207,22 @@ public static class CaptureOrchestrator
         using (target)
         {
             var targetPid = target.Id;
+            var readInstance = TargetInstanceOverride ?? ProcessIdentity.ReadInstance;
+            var identity = readInstance(targetPid);
+            bool StillSameTarget() => identity.HasValue && identity == readInstance(targetPid);
+            CaptureRun LostTarget() => CaptureRun.Fail(request, directory, id,
+                Str.T("Str.ComparisonProcessChanged"), "process-changed");
+            if (identity is null && (request.GamePath is { Length: > 0 } || request.RequireForeground || request.ProcessId.HasValue))
+                return LostTarget();
+            if (identity is { } actual && FindProcessOverride is null)
+            {
+                if (!string.IsNullOrWhiteSpace(request.GamePath) &&
+                    !actual.Path.Equals(Path.GetFullPath(request.GamePath), StringComparison.OrdinalIgnoreCase))
+                    return LostTarget();
+                if (!request.ProcessId.HasValue && string.IsNullOrWhiteSpace(request.GamePath) &&
+                    !Path.GetFileNameWithoutExtension(actual.Path).Equals(request.ProcessName, StringComparison.OrdinalIgnoreCase))
+                    return LostTarget();
+            }
             if (request.RequireForeground && !await WaitForForegroundAsync(targetPid, ct).ConfigureAwait(false))
             {
                 trace.Item("foreground", "failed", "target-not-foreground");
@@ -204,21 +230,25 @@ public static class CaptureOrchestrator
                     "target-not-foreground");
             }
 
+            var adapter = request.IncludeGpu && identity is not null &&
+                GpuReadOverride is null && GpuTelemetryService.ReadOverride is null
+                ? await Task.Run(() => GpuTelemetryService.FindGraphicsAdapter(targetPid), ct).ConfigureAwait(false)
+                : null;
+            if (identity is not null && !StillSameTarget()) return LostTarget();
+
             // ---- sample ----
             trace.Stage("sample");
             var seconds = Math.Clamp(request.DurationSec, 1, 600);
             var launchAt = DateTimeOffset.UtcNow;
             var sw = Stopwatch.StartNew();
             using var probes = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            var traceFinished = request.IncludeResourceTimeline
-                ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+            var traceFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var foreground = request.RequireForeground ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
             var foregroundTask = foreground is null ? null : TrackForegroundAsync(targetPid, foreground.Token);
-            int? gpuTarget = request.IncludeResourceTimeline && !string.IsNullOrWhiteSpace(request.GamePath) ? targetPid : null;
-            Task<GpuCapture>? telemetryTask = request.IncludeGpu
-                ? Task.Run(() => CollectGpuAsync(seconds, gpuTarget, traceFinished?.Task, probes.Token), probes.Token)
-                : null;
             using var background = StartBackground(request, target);
+            Task<GpuCapture>? telemetryTask = request.IncludeGpu
+                ? Task.Run(() => CollectGpuAsync(seconds, targetPid, adapter, background is not null, traceFinished.Task, probes.Token), probes.Token)
+                : null;
             try
             {
                 var traceStartMs = QpcMilliseconds;
@@ -237,7 +267,7 @@ public static class CaptureOrchestrator
                         .ConfigureAwait(false);
                 }
                 var traceEndMs = QpcMilliseconds;
-                traceFinished?.TrySetResult();
+                traceFinished.TrySetResult();
                 sw.Stop();
                 foreground?.Cancel();
                 bool? foregroundInterrupted = null;
@@ -258,6 +288,7 @@ public static class CaptureOrchestrator
                     trace.Item("frames", "failed", reason);
                     return CaptureRun.Fail(request, directory, id, error, reason);
                 }
+                if (identity is not null && !StillSameTarget()) return LostTarget();
                 trace.Item("frames", "succeeded", $"{sw.Elapsed.TotalSeconds:0}s");
 
                 // ---- finalize ----
@@ -310,12 +341,21 @@ public static class CaptureOrchestrator
                     && origin >= traceStartMs - 1000 && origin + span <= traceEndMs + 50)
                     window = new(sampleStarted, span, origin);
                 var gpuCapture = telemetryTask is null ? null : await telemetryTask.ConfigureAwait(false);
+                if (gpuCapture is { MatchesTarget: true } && !StillSameTarget()) return LostTarget();
                 var gpuReadings = gpuCapture?.Readings.Select(entry => (Offset: window.Offset(entry.Time), entry.Reading))
                     .Where(entry => entry.Offset.HasValue).Select(entry => (OffsetMs: entry.Offset!.Value, entry.Reading))
                     .ToArray() ?? [];
-                var gpu = SummarizeGpu(gpuReadings, seconds);
-                trace.Item("gpu", gpu is null ? "skipped" : "succeeded", gpu is null ? null : $"{gpu.Samples} 次读数");
                 var resources = background?.ReadWindow(window) ?? [];
+                // 归属不明或专用读数不足时只使用同窗整机样本，禁止混合两种来源求均值。
+                var gpu = SummarizeGpu(gpuReadings, seconds);
+                var gpuMatched = gpu is { SystemWide: false } && gpuCapture is { MatchesTarget: true };
+                if (request.IncludeGpu && !gpuMatched && GpuReadOverride is null && GpuTelemetryService.ReadOverride is null
+                    && background is not null)
+                {
+                    gpuReadings = SystemReadings(resources);
+                    gpu = SummarizeGpu(gpuReadings, seconds);
+                }
+                trace.Item("gpu", gpu is null ? "skipped" : "succeeded", gpu is null ? null : $"{gpu.Samples} 次读数");
                 var cpu = resources.Where(sample => sample.CpuPercent.HasValue)
                     .Select(sample => sample.CpuPercent!.Value).ToArray();
                 var backgroundSummary = background is null ? null : new CaptureBackgroundSummary(
@@ -330,12 +370,13 @@ public static class CaptureOrchestrator
                     GameKey = string.IsNullOrWhiteSpace(request.GamePath)
                         ? null : SessionConditionRules.CaptureGame(request.GamePath, null).GameKey,
                     TargetProcessId = targetPid,
+                    TargetStartedUtcTicks = identity?.Started,
                     Conditions = request.Conditions,
                     SampleStartedAt = sampleStarted,
                     SampleElapsedMs = sampleElapsed,
                     EventsLost = outcome.LostEvents > 0 ? outcome.LostEvents : null,
                     ForegroundInterrupted = foregroundInterrupted,
-                    GpuTelemetryMatchesTarget = gpuCapture is { MatchesTarget: true } && gpuReadings.Length > 0 ? true : null,
+                    GpuTelemetryMatchesTarget = gpuMatched ? true : null,
                     ResourceTimelineAligned = window.QpcOriginMs.HasValue && (resources.Length > 0 || gpuReadings.Length > 0)
                         ? true : null,
                     ResourceTimeline = request.IncludeResourceTimeline && resources.Length > 0 ? resources : null,
@@ -400,7 +441,7 @@ public static class CaptureOrchestrator
 
             var matching = candidates.Where(candidate =>
                 expected is null || ProcessIdentity.MatchesPath(candidate, expected)).ToArray();
-            var selected = matching.Length == 1 || expected is null && matching.Length > 0 ? matching[0] : null;
+            var selected = matching.Length == 1 ? matching[0] : null;
             foreach (var candidate in candidates)
                 if (!ReferenceEquals(candidate, selected)) candidate.Dispose();
             if (selected is not null) return (selected, "");
@@ -470,35 +511,47 @@ public static class CaptureOrchestrator
 
     internal static double? GpuDurationSecondsOverride { get; set; }
 
-    private static async Task<GpuCapture> CollectGpuAsync(int seconds, int? targetPid, Task? traceFinished, CancellationToken ct)
+    private static async Task<GpuCapture> CollectGpuAsync(int seconds, int targetPid, string? adapter,
+        bool haveCounters, Task traceFinished, CancellationToken ct)
     {
         var windowSeconds = GpuDurationSecondsOverride ?? seconds;
         var readings = new List<TimedGpuReading>();
         var sw = Stopwatch.StartNew();
-        var adapter = targetPid is { } pid && GpuReadOverride is null ? GpuTelemetryService.FindGraphicsAdapter(pid) : null;
+        var useCounters = adapter is null && GpuReadOverride is null && GpuTelemetryService.ReadOverride is null;
+        if (useCounters && haveCounters) return new([], false);
         do
         {
             ct.ThrowIfCancellationRequested();
             var startedAtMs = QpcMilliseconds;
-            var snapshot = GpuReadOverride?.Invoke() ?? GpuTelemetryService.Read(allowCache: false, adapter: adapter);
+            var snapshot = GpuReadOverride?.Invoke() ?? (useCounters
+                ? GpuTelemetryService.ReadCounters() : GpuTelemetryService.Read(allowCache: false, adapter: adapter));
             if (snapshot.Reading is { } reading)
                 readings.Add(new(ProbeTime.ReadCompleted(snapshot.At, startedAtMs), reading));
             var remaining = windowSeconds - sw.Elapsed.TotalSeconds;
-            if (traceFinished is null)
-            {
-                if (remaining <= 0) break;
-                await Task.Delay(TimeSpan.FromSeconds(Math.Min(2, remaining)), ct).ConfigureAwait(false);
-            }
-            else
-            {
-                if (traceFinished.IsCompleted) break;
-                await Task.WhenAny(Task.Delay(TimeSpan.FromSeconds(2), ct), traceFinished).ConfigureAwait(false);
-            }
-        } while (!(traceFinished?.IsCompleted ?? sw.Elapsed.TotalSeconds >= windowSeconds));
+            if (remaining <= 0 || traceFinished.IsCompleted) break;
+            await Task.WhenAny(Task.Delay(TimeSpan.FromSeconds(Math.Min(2, remaining)), ct), traceFinished)
+                .ConfigureAwait(false);
+        } while (!traceFinished.IsCompleted && sw.Elapsed.TotalSeconds < windowSeconds);
+
+        // The sampler may take longer than its requested window. The last probe belongs
+        // after the real end of the trace, including captures without a resource timeline.
+        if (adapter is null) return new(readings, false);
+        await traceFinished.WaitAsync(ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        var matches = adapter is not null && targetPid is { } verifiedPid &&
-            adapter.Equals(GpuTelemetryService.FindGraphicsAdapter(verifiedPid), StringComparison.Ordinal);
-        return new(readings, matches);
+        return adapter.Equals(GpuTelemetryService.FindGraphicsAdapter(targetPid), StringComparison.Ordinal)
+            ? new(readings, true) : new([], false);
+    }
+
+    internal static (double OffsetMs, GpuReading Reading)[] SystemReadings(IEnumerable<CaptureResourceSample> resources)
+    {
+        var result = new List<(double, GpuReading)>();
+        foreach (var sample in resources)
+        {
+            var snapshot = GpuTelemetryService.FromCounters(
+                new(default, null, null, sample.GpuPercent, sample.VramUsedBytes, null));
+            if (snapshot.Reading is { } reading) result.Add((sample.OffsetMs, reading));
+        }
+        return result.ToArray();
     }
 
     private static CaptureGpuSample ToGpuSample(double offsetMs, GpuReading reading) =>
@@ -519,7 +572,11 @@ public static class CaptureOrchestrator
             Avg(reading => reading.UtilizationPercent), Avg(reading => reading.MemoryPercent),
             Avg(reading => reading.TemperatureC), Avg(reading => reading.PowerW), Avg(reading => reading.ClockSmMhz),
             readings.SelectMany(entry => GpuTelemetryService.ThrottleReasons(entry.Reading)).Distinct().ToArray(),
-            readings.Count);
+            readings.Count)
+        {
+            MemoryUsedMb = Avg(reading => reading.MemoryUsedMb),
+            SystemWide = readings.All(entry => entry.Reading.SystemWide)
+        };
     }
 
     private sealed class BackgroundLoop : IDisposable

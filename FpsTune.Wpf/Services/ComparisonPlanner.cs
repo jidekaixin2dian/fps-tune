@@ -47,7 +47,11 @@ public sealed record ComparisonResult(
     IReadOnlyList<string> AppliedIds,
     bool RolledBack,
     string? RollbackError,
-    ComparisonStage? FailedStage = null);
+    ComparisonStage? FailedStage = null)
+{
+    public bool AcrossReboot { get; init; }
+    internal bool WaitingForRestart { get; init; }
+}
 
 /// <summary>
 /// 自动前后对照的状态机（0.5.0 M2）：改前采样 → 应用 → 冷却 → 改后采样 → 判定。
@@ -59,7 +63,7 @@ public sealed record ComparisonResult(
 /// - 写入由调用方提供的应用回调执行——GUI 侧弹既有审阅窗确认后才写系统，本流程绝不绕过审阅；
 /// - 判定只读两侧 frames.csv，不再写任何系统状态。
 /// </summary>
-public static class ComparisonPlanner
+public static partial class ComparisonPlanner
 {
     // 测试注入点：采样 / 应用 / 还原 / 冷却（沿用项目既有注入习惯）。
     internal static Func<CaptureRequest, CancellationToken, Task<CaptureRun>>? CaptureOverride;
@@ -70,15 +74,24 @@ public static class ComparisonPlanner
     public static async Task<ComparisonResult> RunAsync(
         ComparisonRequest request, CancellationToken ct, IProgress<ComparisonStage>? progress = null,
         Func<IReadOnlyList<string>, string?, CancellationToken, Task<ComparisonApplyOutcome>>? applyOverride = null,
-        Func<ComparisonStage, CancellationToken, Task<ComparisonSetup?>>? confirmSetup = null)
+        Func<ComparisonStage, CancellationToken, Task<ComparisonSetup?>>? confirmSetup = null,
+        Func<Task<bool>>? restartReview = null, string? resumeOperation = null)
     {
         var items = request.Items.Distinct(StringComparer.Ordinal).ToArray();
         if (items.Length == 0)
             return new(false, Str.T("Str.ComparisonNoItems"), "no-items",
                 null, null, null, null, [], false, null);
-        if (items.Any(id => OptimizationCatalog.Items.Any(item => item.Id == id && item.Reboot)))
-            return new(false, Str.T("Str.ComparisonNeedsSeparateSessions"), "restart-required",
-                null, null, null, null, [], false, null);
+        // The in-session apply delegate does not guarantee a pre-write receipt.
+        // Restart runs accept a review callback only and own the write themselves.
+        if (restartReview != null || resumeOperation != null ||
+            items.Any(id => OptimizationCatalog.Items.Any(item => item.Id == id && item.Reboot)))
+        {
+            if (confirmSetup is null || restartReview is null && resumeOperation is null || applyOverride is not null)
+                return new(false, Str.T("Str.ComparisonNeedsSeparateSessions"), "restart-required",
+                    null, null, null, null, [], false, null);
+            return await RunRebootAsync(request, ct, progress, confirmSetup, restartReview, resumeOperation)
+                .ConfigureAwait(false);
+        }
 
         using var trace = OperationDiagnostics.Begin("comparison",
             $"{items.Length} · {request.SampleSeconds}s × 2", null);
@@ -255,7 +268,8 @@ public static class ComparisonPlanner
     private static EvidenceProblem? PairIssue(CaptureRun before, CaptureRun after,
         FrameCaptureSeries beforeSeries, FrameCaptureSeries afterSeries)
     {
-        if (before.TargetProcessId is { } pid && after.TargetProcessId is { } afterPid && pid != afterPid)
+        if (before.TargetProcessId is { } pid && after.TargetProcessId is { } afterPid && pid != afterPid
+            || before.TargetStartedUtcTicks != after.TargetStartedUtcTicks)
             return new("Str.ComparisonProcessChanged", "process-changed");
         var beforeChain = ReadSwapChainAddress(beforeSeries.SwapChainAddress);
         var afterChain = ReadSwapChainAddress(afterSeries.SwapChainAddress);
@@ -270,11 +284,11 @@ public static class ComparisonPlanner
     /// <summary>结论卡上的一键回滚：按本流程自己的备份快照还原已改动项。</summary>
     public static ComparisonRollbackResult Rollback(string? backupFile, IReadOnlyList<string> changedIds)
     {
-        using var trace = OperationDiagnostics.Begin("comparison-rollback", $"{changedIds.Count} 项", null);
+        using var trace = OperationDiagnostics.Begin("comparison-rollback", Str.T("Str.RebootItemCount", changedIds.Count), null);
         var result = RollbackInternal(backupFile, changedIds, trace);
         trace.Settle(result?.Ok == true ? "succeeded" : "failed");
         if (result is null)
-            return new ComparisonRollbackResult(false, 0, "没有需要还原的改动。");
+            return new ComparisonRollbackResult(false, 0, Str.T("Str.NoRestorableBackups"));
         if (result.Ok)
             GainArchiveService.MarkRolledBack(backupFile, changedIds);
         return result;
@@ -284,13 +298,14 @@ public static class ComparisonPlanner
     internal static Func<ComparisonResult, GainArchiveEntry>? ArchiveEntryOverride;
 
     /// <summary>对照结论入册收益档案（M3）。档案是辅助记录，写入失败不阻塞对照。</summary>
-    private static void AppendArchive(
-        ComparisonRequest request, GainVerdictResult verdict, CaptureRun before, CaptureRun after, string backupFile)
+    private static bool AppendArchive(
+        ComparisonRequest request, GainVerdictResult verdict, CaptureRun before, CaptureRun after, string backupFile,
+        RebootConditions? restart = null)
     {
         try
         {
             var entry = ArchiveEntryOverride?.Invoke(new ComparisonResult(
-                true, null, null, verdict, before, after, backupFile, request.Items, false, null))
+                true, null, null, verdict, before, after, backupFile, request.Items, false, null) { AcrossReboot = restart != null })
                 ?? new GainArchiveEntry(
                     GameId: string.IsNullOrWhiteSpace(request.GamePath)
                         ? request.GamePath ?? "unknown"
@@ -315,19 +330,26 @@ public static class ComparisonPlanner
                     SampleSeconds: request.SampleSeconds,
                     BackupFile: backupFile,
                     RolledBack: false,
-                    MachineFingerprint: GainArchiveService.CurrentFingerprint())
+                    MachineFingerprint: restart?.Hardware ?? GainArchiveService.CurrentFingerprint())
                 {
                     GameKey = before.GameKey,
                     DetailVerdict = verdict.Analysis.Verdict,
-                    MachineKey = GainArchiveService.CurrentMachineKey(),
+                    MachineKey = restart?.Machine ?? GainArchiveService.CurrentMachineKey(),
+                    AcrossReboot = restart != null,
                     P1Base = verdict.FrameEvidence?.Before.P1Low,
+                    Environment = restart?.Versions ?? GainEnvironment.Read(request.GamePath),
+                    Setup = after.Conditions?.Setup,
+                    SettingsDigest = GainBaseline.Digest(after.Conditions),
                     P1Test = verdict.FrameEvidence?.After.P1Low
                 };
             GainArchiveService.Append(entry);
+            return restart is null || GainArchiveService.LoadReadOnly().Entries.Any(e => e.AcrossReboot
+                && e.BackupFile == backupFile && e.DedupeKey == entry.DedupeKey && !e.RolledBack);
         }
         catch
         {
             // 档案写入失败不阻塞对照；错误由 GainArchiveService 内部记录。
+            return false;
         }
     }
 
@@ -350,7 +372,7 @@ public static class ComparisonPlanner
         }
         catch (Exception ex) { outcome = new(false, 0, PrivacyScrub.Sanitize(ex.Message)); }
         trace.Item("rollback", outcome.Ok ? "succeeded" : "failed",
-            outcome.Ok ? $"{outcome.RestoredCount} 项" : outcome.Error);
+            outcome.Ok ? Str.T("Str.RebootItemCount", outcome.RestoredCount) : outcome.Error);
         return outcome;
     }
 

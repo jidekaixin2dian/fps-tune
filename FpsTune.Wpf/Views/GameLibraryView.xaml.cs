@@ -22,11 +22,12 @@ public partial class GameLibraryView : UserControl
     {
         InitializeComponent();
         Loaded += (_, _) => { GameContextService.GameSwitched += ContextChanged; RefreshLibrary(); };
-        Unloaded += (_, _) => { GameContextService.GameSwitched -= ContextChanged; _generation++; _loading = false; };
+        Unloaded += (_, _) => { CancelRetest(); GameContextService.GameSwitched -= ContextChanged; _generation++; _loading = false; };
     }
     private void ContextChanged() { if (!_loading) RefreshLibrary(); }
     private async void RefreshLibrary(string? selectedId = null, string? resultMessage = null)
     {
+        CancelRetest();
         var generation = ++_generation; _loading = true;
         var selected = selectedId ?? (GameList.SelectedItem as GameRow)?.Profile.Id;
         var currentPath = AppState.GamePath;
@@ -93,6 +94,7 @@ public partial class GameLibraryView : UserControl
     }
     private void ShowGame()
     {
+        CancelRetest();
         var row = GameList.SelectedItem as GameRow;
         DetailPanel.IsEnabled = row is not null && !_loading;
         if (EmptyStatePanel is not null && DetailScroll is not null)
@@ -123,6 +125,8 @@ public partial class GameLibraryView : UserControl
     /// <summary>收益档案卡（0.5.0 M3）：这个游戏的对照次数、最佳确认收益与增益趋势。</summary>
     private void RefreshGainArchive(GameRow? row)
     {
+        CancelRetest();
+        VersionPanel.Visibility = Visibility.Collapsed;
         GainHintText.Text = "";
         GainChart.Children.Clear();
         if (row is null) { GainSummaryText.Text = ""; return; }
@@ -139,16 +143,20 @@ public partial class GameLibraryView : UserControl
                 return;
             }
             var (best, latest, count) = GainArchiveService.Summary(archive, gameId);
-            GainSummaryText.Text = Str.T("Str.GainArchiveSummary", count,
-                best?.AvgDiffPct is { } diff ? "+" + diff.ToString("0.#") + "%" : "—",
+            GainSummaryText.Text = Str.T(entries.Any(e => e.AcrossReboot) ? "Str.GainArchiveMeasured" : "Str.GainArchiveSummary", count,
+                best?.AvgDiffPct is { } diff ? diff.ToString("+0.#;-0.#;0") + "%" : "—",
                 latest!.At.ToLocalTime().ToString("MM-dd HH:mm"));
+            if (latest.AcrossReboot) GainSummaryText.Text += " · " + Str.T("Str.RebootComparisonTitle");
             // 增益趋势：最近 20 次对照的平均帧率变化（%），正负都画。
             MiniChart.Draw(GainChart,
                 entries.Where(e => e.AvgDiffPct is { }).TakeLast(20).Select(e => e.AvgDiffPct!.Value).ToList(),
                 "AccentBrush", 20);
             // 指纹提示：该游戏的全部结论都来自别的机器/显卡环境时如实说明，只作参考。
             var fingerprint = GainArchiveService.CurrentFingerprint();
-            if (entries.All(e => !string.Equals(e.MachineFingerprint, fingerprint, StringComparison.Ordinal)))
+            var baseline = GainBaseline.Select(entries, GainArchiveService.CurrentMachineKey(),
+                ConsoleDashboardData.GameKey(row.Profile.ExePath), fingerprint);
+            if (baseline is not null) ShowVersions(baseline, row);
+            else if (entries.All(e => !string.Equals(e.MachineFingerprint, fingerprint, StringComparison.Ordinal)))
                 GainHintText.Text = Str.T("Str.GainArchiveForeign");
         }
         catch (Exception ex) { GainSummaryText.Text = PrivacyScrub.Sanitize(ex.Message); }
