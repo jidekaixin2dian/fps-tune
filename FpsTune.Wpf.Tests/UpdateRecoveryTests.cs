@@ -82,6 +82,80 @@ public sealed class UpdateRecoveryTests : IDisposable
         UpdateRecovery.SaveAttempt(attempt);
         return attempt;
     }
+    [Theory]
+    [InlineData("v0.7.0")]
+    [InlineData("v0.8.0")]
+    [InlineData("v2.0.0")]
+    public void Legacy_receipts_without_directory_fields_remain_readable(string tag)
+    {
+        var package = Package(Info(tag));
+        var attempt = Attempt(package) with { FromVersion = "0.8.0" };
+        var legacy = new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault };
+        var launch = JsonSerializer.Serialize(attempt, legacy);
+        var cache = JsonSerializer.Serialize(package, legacy);
+        Assert.DoesNotContain("LiteInstallerUrl", launch);
+        Assert.DoesNotContain("DirectoryInstaller", cache);
+        File.WriteAllText(UpdateRecovery.AttemptPath(attempt.Id, "launch.json"), launch);
+        File.WriteAllText(UpdateRecovery.OwnedPath("packages", package.Id, "package.json"), cache);
+        Assert.Equal(attempt.Target, UpdateRecovery.Recent()!.Target);
+        Assert.Equal(package, UpdateRecovery.LoadPackage(package.Id));
+        Assert.NotNull(UpdateRecovery.ProtectedCopy(attempt));
+        if (tag == "v2.0.0")
+        {
+            Assert.Throws<InvalidDataException>(() => UpdateRecovery.ValidateInfo(attempt.Target));
+            UpdateRecovery.SaveAttempt(attempt with { FromVersion = "0.9.4" });
+            Assert.Null(UpdateRecovery.Recent());
+        }
+    }
+
+    [Theory]
+    [InlineData("0.8.0", false)]
+    [InlineData("0.9.4", true)]
+    [InlineData("1.6.2", false)]
+    public async Task V2_upgrade_protects_legacy_data_and_verifies_startup(string source, bool directory)
+    {
+        // v1.6.2 had no installation journal. Model the transition at the new installer boundary.
+        UpdateRecovery.CurrentVersionOverride = source;
+        UpdateRecovery.ReleaseOverride = (tag, _) => Task.FromResult<UpdateInfo?>(Info(tag, directory));
+        var path = Path.Combine(UpdateRecovery.InstallDirectoryOverride!, "FpsTune.deps.json");
+        if (directory) File.WriteAllText(path, "{}");
+        Directory.CreateDirectory(Path.Combine(_root, "backup"));
+        Directory.CreateDirectory(Path.Combine(_root, "session"));
+        File.WriteAllText(Path.Combine(_root, "session", "background-pending.json"), "[]");
+        foreach (var relative in new[] { "session/refresh-pending.json", "game-filters/perapp-pending.json", "fullscreen-preset/pending.json" })
+        {
+            var marker = Path.Combine(_root, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(marker)!);
+            File.WriteAllText(marker, "{}");
+        }
+        File.WriteAllText(Path.Combine(_root, "reboot-comparison.json"), "{}");
+        File.WriteAllText(Path.Combine(_root, "reboot-rollback.json"), "{}");
+        const string receipt = "backup/csharp-backup-20260101-000000-000-00000001.json";
+        File.WriteAllText(Path.Combine(_root, receipt), """[{"Id":"game-mode","Restored":true}]""");
+        await UpdateInstaller.InstallAsync(Info("2.0.0", directoryInstaller: true), _ => { }, default);
+        var launch = Assert.IsType<UpdateAttempt>(UpdateRecovery.Recent());
+        Assert.Equal(source, launch.FromVersion);
+        Assert.Equal("v2.0.0", launch.Target.ReleaseTag);
+        Assert.True(UpdateRecovery.LoadPackage(launch.PackageId).DirectoryInstaller);
+        using (var archive = ZipFile.OpenRead(UpdateRecovery.ProtectedCopy(launch)!))
+        {
+            foreach (var relative in new[] { "settings.json", receipt, "display-quality/original.json",
+                "session/background-pending.json", "reboot-comparison.json", "reboot-rollback.json", "session/refresh-pending.json",
+                "game-filters/perapp-pending.json", "fullscreen-preset/pending.json" })
+            {
+                var entry = Assert.IsType<ZipArchiveEntry>(archive.GetEntry(relative));
+                using var saved = new StreamReader(entry.Open());
+                Assert.Equal(File.ReadAllText(Path.Combine(_root, relative)), saved.ReadToEnd());
+            }
+        }
+        File.WriteAllText(path, "{}");
+        UpdateRecovery.SaveOutcome(new(launch.Id, "awaiting-startup", "installer-exit", 0));
+        var outcome = UpdateRecovery.ResolveStartup("2.0.0", Path.Combine(launch.InstallDirectory, "FpsTune.exe"));
+        Assert.Equal("succeeded", outcome!.Status);
+        Assert.Equal(directory, UpdateRecovery.CanRollback(outcome));
+        Assert.Equal("original settings", File.ReadAllText(Path.Combine(_root, "settings.json")));
+    }
+
     [Fact]
     public void Snapshot_excludes_large_recordings_and_cache_but_preserves_every_recovery_module()
     {

@@ -265,6 +265,132 @@ public sealed class GameAutomationTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData("crash")]
+    [InlineData("readback-error")]
+    [InlineData("hotplug")]
+    [InlineData("drift")]
+    [InlineData("blocked-journal")]
+    [InlineData("new-boot")]
+    [InlineData("lost-while-active")]
+    [InlineData("corrupt-before")]
+    public void Refresh_boost_recovers_only_its_exact_mode_and_physical_display(string fault)
+    {
+        var settings = SettingsService.Current;
+        var previous = (settings.AutoPreparationEnabled, settings.AutoRefreshBoostEnabled);
+        var oldBoot = RebootComparison.BootOverride;
+        var boot = Guid.NewGuid();
+        RebootComparison.BootOverride = () => boot;
+        var original = Display() with { Identity = "panel-A" };
+        var display = original;
+        var api = new FakeModeApi(60) { FailReadAfterWrite = fault == "readback-error" };
+        var running = false;
+        GameSessionAutomationService Session() => new()
+        {
+            GamesProvider = () => [Game()],
+            ModeApi = api,
+            DisplaysProvider = () => [display],
+            Probe = _ => new(running ? new GameProcessRun(100, 1) : null)
+        };
+        try
+        {
+            settings.AutoPreparationEnabled = false;
+            settings.AutoRefreshBoostEnabled = true;
+            if (fault == "blocked-journal") File.WriteAllText(Path.Combine(_dir, "session"), "blocked");
+            // Deliberately drop this service without Dispose to model an unclean exit.
+            var first = Session();
+            first.Poll();
+            running = true;
+            first.Poll();
+            if (fault == "blocked-journal")
+            {
+                Assert.Empty(api.Applied);
+                return;
+            }
+            if (fault != "readback-error") Assert.Equal(165, api.CurrentHz);
+            if (fault == "hotplug") display = original with { Identity = "panel-B" };
+            if (fault == "drift") api.CurrentHz = 120;
+            if (fault == "new-boot") boot = Guid.NewGuid();
+            settings.AutoRefreshBoostEnabled = false;
+            var receipt = Path.Combine(_dir, "session", "refresh-pending.json");
+            if (fault == "lost-while-active")
+            {
+                File.Delete(receipt);
+                first.Poll();
+                Assert.Equal(60, api.CurrentHz);
+                Assert.False(first.NeedsRecovery);
+                Assert.False(File.Exists(receipt));
+                return;
+            }
+            if (fault == "corrupt-before")
+            {
+                var data = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(receipt))!;
+                data["Entries"]![0]!["Before"]!["Hz"] = 120;
+                File.WriteAllText(receipt, data.ToJsonString());
+                using var recovery = Session();
+                recovery.Poll();
+                Assert.Equal(165, api.CurrentHz);
+                Assert.True(recovery.NeedsRecovery);
+                Assert.True(File.Exists(receipt));
+                return;
+            }
+            if (fault is "hotplug" or "drift")
+            {
+                first.Poll();
+                Assert.Single(api.Applied);
+                display = original;
+            }
+            using var restarted = Session();
+            restarted.Poll();
+            restarted.Poll();
+            Assert.Equal(fault switch { "drift" => 120, "new-boot" => 165, _ => 60 }, api.CurrentHz);
+            Assert.Equal(fault is "drift" or "new-boot" ? 1 : 2, api.Applied.Count);
+            Assert.False(restarted.NeedsRecovery);
+        }
+        finally
+        {
+            RebootComparison.BootOverride = oldBoot;
+            (settings.AutoPreparationEnabled, settings.AutoRefreshBoostEnabled) = previous;
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Refresh_and_manual_resolution_must_not_capture_each_others_temporary_baseline(bool manualFirst)
+    {
+        using var display = new ResolutionTests.Fixture { Current = new(2560, 1440, 60) };
+        var settings = SettingsService.Current;
+        var original = (settings.AutoPreparationEnabled, settings.AutoRefreshBoostEnabled);
+        var running = false;
+        settings.AutoPreparationEnabled = false;
+        settings.AutoRefreshBoostEnabled = true;
+        try
+        {
+            using var service = new GameSessionAutomationService
+            {
+                ModeApi = display,
+                DisplaysProvider = () => [display.Display],
+                GamesProvider = () => [Game()],
+                Probe = _ => new(running ? new GameProcessRun(100, 1) : null)
+            };
+            service.Poll();
+            if (manualFirst) display.Begin(1280, 960, 144);
+            running = true;
+            service.Poll();
+            if (manualFirst)
+            {
+                Assert.Equal(144, display.Current.Hz);
+                Assert.False(service.RefreshEngaged);
+                return;
+            }
+            Assert.Equal(240, display.Current.Hz);
+            Assert.Throws<InvalidOperationException>(() => display.Begin(1280, 960, 144));
+            Assert.Equal(240, display.Current.Hz);
+        }
+        finally { (settings.AutoPreparationEnabled, settings.AutoRefreshBoostEnabled) = original; }
+    }
+
     [Fact]
     public void PickTarget_prefers_highest_hz_same_resolution_and_skips_when_already_max()
     {
@@ -741,7 +867,16 @@ public sealed class GameAutomationTests : IDisposable
         public int CurrentHz { get; set; } = currentHz;
         public List<(string Device, int Hz)> Applied { get; } = new();
 
-        public DisplayMode Read(IccDisplayInfo display) => new(2560, 1440, CurrentHz);
+        public bool FailReadAfterWrite { get; set; }
+        public DisplayMode Read(IccDisplayInfo display)
+        {
+            if (FailReadAfterWrite && Applied.Count > 0)
+            {
+                FailReadAfterWrite = false;
+                throw new IOException("simulated interrupted readback");
+            }
+            return new(2560, 1440, CurrentHz);
+        }
         public IReadOnlyList<DisplayMode> Modes(IccDisplayInfo display) =>
         [
             new(2560, 1440, 60), new(2560, 1440, 120), new(2560, 1440, 165),

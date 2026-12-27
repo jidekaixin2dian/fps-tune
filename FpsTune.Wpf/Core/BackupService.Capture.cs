@@ -413,6 +413,7 @@ public static partial class BackupService
                 foreach (var sub in interfaces.GetSubKeyNames())
                 {
                     var path = @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\" + sub;
+                    if (!Guid.TryParseExact(sub, "B", out _)) continue;
                     var record = CreateRegistryBackup(id, RegistryHive.LocalMachine, path, "TcpAckFrequency", RegistryValueKind.DWord);
                     FillSecondary(record, RegistryHive.LocalMachine, path, "TCPNoDelay");
                     records.Add(record);
@@ -487,9 +488,21 @@ public static partial class BackupService
         };
     }
 
+    private static string? NetworkInstance(object? id) =>
+        id is string text && Guid.TryParse(text, out var guid) && guid != Guid.Empty
+            ? Convert.ToHexString(SHA256.HashData(guid.ToByteArray())) : null;
+
+    internal static void VerifyNetworkTarget(BackupRecord record)
+    {
+        if (!RegistryHelper.KeyExists(RegistryHive.LocalMachine, record.Path) ||
+            record.Id == "nic-power-save-off" && record.DeviceFingerprint is { } expected &&
+            NetworkInstance(RegistryHelper.ReadValue(RegistryHive.LocalMachine, record.Path, "NetCfgInstanceId")) != expected)
+            throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+    }
+
     // nic-power-save-off 逐物理网卡备份：每块待改的网卡一条 registry 记录
     //（PnPCapabilities 已含 0x18 位的不改也不备份）；原值不存在时 Existed=false，
-    // 还原走删除路径。与 ApplyNicPowerSaveOff 的过滤口径（NCF_VIRTUAL/DriverDesc）保持一致。
+    // 还原走删除路径。写入只遍历这一份快照，不能在备份后再加入别的设备。
     private static IReadOnlyList<BackupRecord> CaptureNicPowerSaveBackups(string id)
     {
         const string classPath = @"SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}";
@@ -507,6 +520,9 @@ public static partial class BackupService
             if (key.GetValue("DriverDesc") is not string) continue;
             var current = key.GetValue("PnPCapabilities");
             if (current is int v && (v & 0x18) == 0x18) continue;
+            if (current is not (null or int) || !Regex.IsMatch(sub, "^[0-9]{4}$") ||
+                NetworkInstance(key.GetValue("NetCfgInstanceId")) is not { } identity)
+                throw new BackupCompatibilityException(Str.T("Str.NicBackupTargetInvalid"));
             records.Add(new BackupRecord
             {
                 Id = id,
@@ -514,6 +530,7 @@ public static partial class BackupService
                 Hive = RegistryHive.LocalMachine.ToString(),
                 Path = classPath + "\\" + sub,
                 Name = "PnPCapabilities",
+                DeviceFingerprint = identity,
                 OldValue = current,
                 ValueKind = RegistryValueKind.DWord.ToString(),
                 Existed = current is not null

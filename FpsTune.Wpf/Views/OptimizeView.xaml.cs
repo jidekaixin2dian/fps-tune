@@ -32,8 +32,19 @@ public partial class OptimizeView : UserControl
     {
         InitializeComponent();
         DataContext = this;
-        Loaded += (_, _) => { LangService.Changed += RefreshWorkspaceLabels; RefreshWorkspaceLabels(); };
-        Unloaded += (_, _) => LangService.Changed -= RefreshWorkspaceLabels;
+        Loaded += (_, _) =>
+        {
+            LangService.Changed += RefreshWorkspaceLabels;
+            GainArchiveService.ArchiveChanged += OnArchiveChanged;
+            RefreshWorkspaceLabels();
+            RefreshBadges();
+            ShowPendingComparison();
+        };
+        Unloaded += (_, _) =>
+        {
+            LangService.Changed -= RefreshWorkspaceLabels;
+            GainArchiveService.ArchiveChanged -= OnArchiveChanged;
+        };
         PresetFull.Checked += (_, _) => { if (!_suppressPresetAutoCheck) ShowPresetContents(); };
         PresetBalanced.Checked += (_, _) => { if (!_suppressPresetAutoCheck) ShowPresetContents(); };
         PresetSafeOnly.Checked += (_, _) => { if (!_suppressPresetAutoCheck) ShowPresetContents(); };
@@ -175,7 +186,21 @@ public partial class OptimizeView : UserControl
     private bool _suppressPresetAutoCheck;
 
     private List<OptimizationItem>? _sourceItems;
-    private IReadOnlyList<GainArchiveEntry> _archive = [];
+    private void OnArchiveChanged()
+        => Dispatcher.InvokeAsync(() => { if (IsLoaded) RefreshBadges(); });
+
+    private void RefreshBadges()
+    {
+        if (Items.Count == 0) return;
+        var entries = GainArchiveService.LoadReadOnly().Entries;
+        var currentGame = Path.GetFileNameWithoutExtension(AppState.GamePath ?? "");
+        var currentGameKey = ConsoleDashboardData.GameKey(AppState.GamePath);
+        var fingerprint = entries.Count == 0 ? null : GainArchiveService.CurrentFingerprint();
+        var machineKey = entries.Count == 0 ? null : GainArchiveService.CurrentMachineKey();
+        var environment = entries.Any(e => e.Environment is not null) ? GainEnvironment.Read(AppState.GamePath) : null;
+        foreach (var vm in Items)
+            vm.VerdictBadge = GainBadges.For(vm.Id, entries, currentGame, fingerprint, machineKey, currentGameKey, environment);
+    }
 
     public void ReloadFromState()
     {
@@ -185,13 +210,10 @@ public partial class OptimizeView : UserControl
 
     private void ReloadItemsFromState()
     {
-        _archive = GainArchiveService.Load().Entries;
-        var currentGame = System.IO.Path.GetFileNameWithoutExtension(AppState.GamePath ?? "");
         // 页面切换不重建列表，也不清空用户尚未应用的自定义选择。
         if (ReferenceEquals(_sourceItems, AppState.Items))
         {
-            foreach (var vm in Items)
-                vm.VerdictBadge = GainBadges.For(vm.Id, _archive, currentGame);
+            RefreshBadges();
             return;
         }
         var selected = Items.Where(i => i.IsChecked).Select(i => i.Id).ToHashSet();
@@ -205,11 +227,11 @@ public partial class OptimizeView : UserControl
             var vm = new OptimizationItemViewModel(item)
             {
                 IsChecked = selected.Contains(item.Id),
-                VerdictBadge = GainBadges.For(item.Id, _archive, currentGame),
             };
             vm.PropertyChanged += SelectionChanged;
             Items.Add(vm);
         }
+        RefreshBadges();
         UpdateFilterSummary();
         UpdateSelectionSummary();
         _sourceItems = AppState.Items;

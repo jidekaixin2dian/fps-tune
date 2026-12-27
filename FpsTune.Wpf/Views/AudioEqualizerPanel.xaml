@@ -29,6 +29,7 @@
   <TextBlock Text="{DynamicResource Str.EqIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,20"/>
   <Border Style="{StaticResource CardStyle}"><StackPanel>
    <TextBlock x:Name="EngineStatus" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap"/>
+   <TextBlock x:Name="AuditStatusText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,6,0,0"/>
    <WrapPanel Margin="0,16,0,0">
     <Button Content="{DynamicResource Str.EqInstall}" Style="{StaticResource SecondaryButtonStyle}" Click="Install_Click" Margin="0,0,8,8"/>
     <Button x:Name="DeviceSetupButton" Content="{DynamicResource Str.EqDeviceSetup}" Style="{StaticResource SecondaryButtonStyle}" Click="DeviceSetup_Click" Margin="0,0,8,8"/>
@@ -71,6 +72,18 @@
    </Border>
    <TextBlock x:Name="GameAudioSummaryText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,0"/>
    <TextBlock Text="{DynamicResource Str.GameAudioHint}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+   <Border Background="{DynamicResource SurfaceAltBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,12,0,0">
+    <StackPanel>
+     <TextBlock Text="{DynamicResource Str.AuditionTitle}" Style="{StaticResource SectionLabelStyle}"/>
+     <TextBlock Text="{DynamicResource Str.AuditionIntro}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,4,0,10"/>
+     <WrapPanel>
+      <Button x:Name="AuditionTunedButton" Content="{DynamicResource Str.AuditionPlayTuned}" Style="{StaticResource PrimaryButtonStyle}" Click="AuditionTuned_Click" Margin="0,0,8,6"/>
+      <Button x:Name="AuditionOriginalButton" Content="{DynamicResource Str.AuditionPlayOriginal}" Style="{StaticResource SecondaryButtonStyle}" Click="AuditionOriginal_Click" Margin="0,0,8,6"/>
+      <Button x:Name="AuditionStopButton" Content="{DynamicResource Str.AuditionStop}" Style="{StaticResource GhostButtonStyle}" Click="AuditionStop_Click" IsEnabled="False" Margin="0,0,0,6"/>
+     </WrapPanel>
+     <TextBlock x:Name="AuditionStatusText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
+    </StackPanel>
+   </Border>
    <WrapPanel Margin="0,14,0,0">
     <Button x:Name="GameAudioGenerateButton" Content="{DynamicResource Str.GameAudioGenerate}" Style="{StaticResource SecondaryButtonStyle}" Click="GameAudioGenerate_Click" Margin="0,0,8,0"/>
     <Button x:Name="GameAudioResetButton" Content="{DynamicResource Str.GameAudioReset}" Style="{StaticResource SecondaryButtonStyle}" Click="GameAudioReset_Click"/>

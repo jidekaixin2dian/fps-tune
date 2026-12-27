@@ -85,7 +85,7 @@ public partial class MaintenanceView
         var selected = before.ToHashSet(StringComparer.OrdinalIgnoreCase);
         if (row.Selected) selected.Add(row.Path); else selected.Remove(row.Path);
         settings.MemoryBackgroundApps = selected.ToList();
-        try { SettingsService.Save(settings); }
+        try { SettingsService.Save(settings); App.Guard?.RequestUpdate(); }
         catch (Exception ex)
         {
             settings.MemoryBackgroundApps = before;
@@ -129,7 +129,7 @@ public partial class MaintenanceView
         var selected = before.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var row in hits) selected.Add(row.Path);
         settings.MemoryBackgroundApps = selected.ToList();
-        try { SettingsService.Save(settings); }
+        try { SettingsService.Save(settings); App.Guard?.RequestUpdate(); }
         catch (Exception ex)
         {
             settings.MemoryBackgroundApps = before;
@@ -148,7 +148,7 @@ public partial class MaintenanceView
         var paths = before.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var row in rows) { if (selected) paths.Add(row.Path); else paths.Remove(row.Path); }
         settings.MemoryBackgroundApps = paths.ToList();
-        try { SettingsService.Save(settings); }
+        try { SettingsService.Save(settings); App.Guard?.RequestUpdate(); }
         catch (Exception ex) { settings.MemoryBackgroundApps = before; MemoryAppsStatus.Text = PrivacyScrub.Sanitize(ex.Message); return; }
         _appsSyncing = true;
         try { foreach (var row in rows) row.Selected = selected; MemoryApps.Items.Refresh(); }

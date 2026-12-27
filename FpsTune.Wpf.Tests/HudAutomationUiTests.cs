@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using FpsTune.Wpf.Services;
+using FpsTune.Wpf.Core;
 using FpsTune.Wpf.Views;
 using Xunit;
 
@@ -17,6 +18,81 @@ public sealed class HudAutomationUiTests
     private static void Wait(Task task) { DlssFeedbackTests.PumpUntil(() => task.IsCompleted); task.GetAwaiter().GetResult(); }
     private static PerformanceSessionService HardwareOnly() => new((interval, capacity) => new MetricsSampler(interval, capacity,
         () => new(DateTime.Now, 30, 50, 70, 2UL << 30, 8UL << 30)), () => new SessionFpsRecorder(findPresentMon: () => null));
+
+    [Fact]
+    public void Shared_game_cycle_saves_its_recording_before_restoring_and_pause_never_stops_manual_runs()
+    {
+        if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(HudAutomationUiTests)); return; }
+        ReadabilityAndFramesUiTests.RunUi((app, root) =>
+        {
+            var settings = SettingsService.Current;
+            var game = Path.Combine(root, "FixtureGame.exe");
+            settings.AutoRecordEnabled = settings.AutoEcoQosEnabled = true;
+            settings.AutoRecordGames = [game];
+            settings.MemoryBackgroundApps = [Path.Combine(root, "FixtureBackground.exe")];
+            using var session = HardwareOnly();
+            var run = new GameProcessObservation(null);
+            var probes = 0;
+            using var guard = new GameSessionOrchestrator(session, (snapshot, paused) => new SessionFrame(snapshot, paused,
+                () => [new("fixture", game, "Test", DateTime.UnixEpoch)], _ => { probes++; return run; }));
+            guard.Automation.ProcessStartedAtOverride = _ => DateTime.UnixEpoch;
+            guard.Automation.PidsByPathOverride = _ => [717];
+            var eco = new EcoPolicy(false, false);
+            var releasedAfterStop = false;
+            var notified = false;
+            TrayService.NotifyOverride = (title, _) => notified |= title == Str.T("Str.AutoRecordTitle");
+            NativeProcessScheduling.ReadOverride = _ => (15, 0x20);
+            NativeProcessScheduling.ReadEcoOverride = _ => eco;
+            NativeProcessScheduling.WriteEcoOverride = (_, value) =>
+            {
+                if (!value.Enabled) releasedAfterStop = !session.IsRunning && !session.IsStopping;
+                eco = value;
+                return true;
+            };
+            var ticks = 0;
+            guard.Changed += () => ticks++;
+            void Advance(Action action)
+            {
+                var old = ticks;
+                action();
+                DlssFeedbackTests.PumpUntil(() => ticks > old);
+            }
+            try
+            {
+                Advance(guard.Start);
+                Assert.False(session.IsRunning);
+                run = new(new(315, 22));
+                Advance(guard.RequestUpdate);
+                Assert.True(session.IsRunning);
+                Assert.True(notified);
+                Assert.Equal(1, guard.Status.Eco);
+                Assert.Equal(game, guard.Status.RecordingPath);
+                Assert.Equal(2, probes);
+                var saved = PerformanceSessionStore.LoadHistory().Count;
+                Advance(guard.TogglePause);
+                Assert.True(guard.Status.Paused);
+                Assert.False(guard.Status.Pending);
+                Assert.True(releasedAfterStop);
+                Assert.False(eco.Enabled);
+                Assert.Equal(saved + 1, PerformanceSessionStore.LoadHistory().Count);
+                Assert.True(session.Start("Manual"));
+                Advance(guard.TogglePause);
+                Assert.True(session.IsRunning);
+                Assert.Null(guard.Status.RecordingPath);
+                Advance(guard.TogglePause);
+                Assert.True(session.IsRunning);
+                session.Stop(save: false);
+            }
+            finally
+            {
+                guard.Dispose();
+                TrayService.NotifyOverride = null;
+                NativeProcessScheduling.ReadOverride = null;
+                NativeProcessScheduling.ReadEcoOverride = null;
+                NativeProcessScheduling.WriteEcoOverride = null;
+            }
+        });
+    }
 
     [Fact]
     public void Automatic_recording_respects_baselines_identity_uncertainty_manual_ownership_and_save_on_exit()

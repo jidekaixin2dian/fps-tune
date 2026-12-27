@@ -3,7 +3,6 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using FpsTune.Wpf.Core;
-using Microsoft.Win32.SafeHandles;
 
 namespace FpsTune.Wpf.Services;
 
@@ -33,13 +32,16 @@ internal sealed class ForegroundFilterWatcher : IDisposable
     internal static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
     private readonly IPerAppForegroundProbe _probe;
     private readonly PerAppFilterStateMachine _state = new();
-    private readonly Timer _timer;
+    internal Action? RequestUpdate { get; set; }
+    internal bool Busy => _applied || _recoverPending;
     private readonly object _pollGate = new();
     private readonly object _gate = new();
     private bool _applied;
     private FilterAppRule? _appliedRule;
     private string? _appliedDisplay;
     private int _appliedPid;
+    private ForegroundAppInfo? _appliedInstance;
+    private Guid _operation;
     private ForegroundAppInfo? _active;
     private string _detail = "";
     private string? _lastError;
@@ -65,7 +67,6 @@ internal sealed class ForegroundFilterWatcher : IDisposable
     internal ForegroundFilterWatcher(IPerAppForegroundProbe? probe = null)
     {
         _probe = probe ?? new Win32PerAppForegroundProbe();
-        _timer = new Timer(TimerTick, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     public void Start()
@@ -80,14 +81,14 @@ internal sealed class ForegroundFilterWatcher : IDisposable
                 _nextRetryAt = DateTime.UtcNow.Add(RetryBackoff);
                 SetError(ex.Message);
             }
-            _timer.Change(TimeSpan.Zero, PollInterval);
         }
     }
 
     internal void ApplySettings()
     {
         Volatile.Write(ref _settingsChanged, 1);
-        Poll();
+        if (RequestUpdate is { } request) request();
+        else Poll();
     }
 
     /// <summary>界面上的「停止」：立刻停下并还原，开关保持开着；再次开启跟随（或点「重新启动」）恢复。</summary>
@@ -110,7 +111,6 @@ internal sealed class ForegroundFilterWatcher : IDisposable
     }
 
     internal bool Paused => Volatile.Read(ref _paused);
-    private void TimerTick(object? state) => Poll();
 
     /// <summary>没有规则命中时，按「全自动」模板与范围判断要不要当场套上（「没收录也自动应用」）。</summary>
     private FilterAppRule? FallbackRule(ForegroundAppInfo app, AppSettings settings)
@@ -135,7 +135,9 @@ internal sealed class ForegroundFilterWatcher : IDisposable
         return _fullscreen;
     }
 
-    internal void Poll()
+    internal void Poll() => Poll(false);
+
+    internal void Poll(bool suspend)
     {
         if (Volatile.Read(ref _disposed) != 0 || !Monitor.TryEnter(_pollGate)) return;
         try
@@ -154,7 +156,7 @@ internal sealed class ForegroundFilterWatcher : IDisposable
             var settings = SettingsService.Current;
             var enabled = settings.FilterWatcherEnabled;
             var suppressed = FullscreenPresetWatcher.SuppressesForegroundRules;
-            if (_paused)
+            if (suspend || _paused)
             {
                 _state.Reset();
                 if (DateTime.UtcNow >= _nextRetryAt && Disengage(Str.T("Str.FilterWatcherReasonStopped")))
@@ -188,6 +190,13 @@ internal sealed class ForegroundFilterWatcher : IDisposable
                 return;
             }
             var app = ReadForeground();
+            if (_applied && _appliedPid > 0 && app?.ProcessId == _appliedPid &&
+                _appliedInstance is { } previous && !SameInstance(previous, app))
+            {
+                _state.Reset();
+                if (DateTime.UtcNow >= _nextRetryAt) Disengage(Str.T("Str.FilterWatcherReasonExit"));
+                return;
+            }
             var matched = IccAppRuleStore.Match(app);
             // 命中但什么都没设的规则＝「跟随桌面」：不套模板、也不写屏，就当它不存在但也不让全自动兜底接管。
             var rule = matched is { HasEffect: true } ? matched : null;
@@ -237,6 +246,7 @@ internal sealed class ForegroundFilterWatcher : IDisposable
 
     private void RecoverPending()
     {
+        if (FullscreenPendingStore.HasPending() && PerAppFilterExecution.HasPending) return;
         PerAppFilterExecution.RestoreOnStartup();
         _recoverPending = false;
         lock (_gate) _lastError = null;
@@ -254,6 +264,7 @@ internal sealed class ForegroundFilterWatcher : IDisposable
             _state.Reset();
             return;
         }
+        var operation = Guid.NewGuid();
         string outcome;
         if (ApplyOverride is { } hook)
         {
@@ -269,7 +280,7 @@ internal sealed class ForegroundFilterWatcher : IDisposable
                 _state.Reset();
                 return;
             }
-            try { outcome = PerAppFilterExecution.Apply(display, rule); }
+            try { outcome = PerAppFilterExecution.Apply(display, rule, operation); }
             catch
             {
                 _recoverPending = true;
@@ -279,6 +290,7 @@ internal sealed class ForegroundFilterWatcher : IDisposable
         lock (_gate)
         {
             _applied = true; _appliedRule = rule; _appliedDisplay = display; _appliedPid = app.ProcessId;
+            _operation = operation; _appliedInstance = app;
             _lastError = null; _restoreFailed = false;
             _detail = Str.T("Str.FilterWatcherActive", app.ProcessName, rule.PresetFileName);
         }
@@ -317,10 +329,11 @@ internal sealed class ForegroundFilterWatcher : IDisposable
         {
             bool restored;
             if (RestoreOverride is { } hook) restored = hook();
-            else restored = PerAppFilterExecution.Restore(identity!).Length > 0;
+            else restored = PerAppFilterExecution.Restore(identity!, _operation).Length > 0;
             lock (_gate)
             {
                 _applied = false; _appliedRule = null; _appliedDisplay = null; _appliedPid = 0;
+                _operation = Guid.Empty; _appliedInstance = null;
                 _lastError = null; _restoreFailed = false; _detail = Str.T("Str.FilterWatcherRestored", reason);
             }
             AutoProfileActivityStore.Append(new AutoProfileEvent(DateTime.Now, AutoProfileActivityStore.KindInfo,
@@ -356,16 +369,23 @@ internal sealed class ForegroundFilterWatcher : IDisposable
 
     private ForegroundAppInfo? ReadForeground()
         => ForegroundProcessOverride is { } hook ? hook() : _probe.Read();
-    private string? ReadDisplay() => DisplayOverride?.Invoke() ?? _probe.DisplayIdentity;
+    private string? ReadDisplay() => DisplayOverride is { } read ? read() : _probe.DisplayIdentity;
     private void SetDetail(string text) { lock (_gate) _detail = text; }
     private void SetError(string text) { lock (_gate) { _detail = text; _lastError = text; } }
-    private static bool IsProcessAlive(int pid)
+    private static bool SameInstance(ForegroundAppInfo previous, ForegroundAppInfo current)
+        => (previous.StartedUtcTicks is null || current.StartedUtcTicks is null || previous.StartedUtcTicks == current.StartedUtcTicks)
+            && StringComparer.OrdinalIgnoreCase.Equals(previous.ProcessName, current.ProcessName)
+            && (string.IsNullOrEmpty(previous.ExePath) || string.IsNullOrEmpty(current.ExePath)
+                || StringComparer.OrdinalIgnoreCase.Equals(previous.ExePath, current.ExePath));
+
+    private bool IsProcessAlive(int pid)
     {
         if (ProcessAliveOverride is { } hook) return hook(pid);
         try
         {
             using var process = Process.GetProcessById(pid);
-            return !process.HasExited;
+            return !process.HasExited && (_appliedInstance?.StartedUtcTicks is not { } started
+                || process.StartTime.ToUniversalTime().Ticks == started);
         }
         catch (ArgumentException) { return false; }
         catch { return true; } // 受保护进程读不到退出状态时保持现状，不误还原。
@@ -379,7 +399,6 @@ internal sealed class ForegroundFilterWatcher : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         lock (_pollGate)
         {
-            _timer.Dispose();
             _state.Reset();
             Disengage(Str.T("Str.FilterWatcherReasonExit"));
             if (_recoverPending)
@@ -393,8 +412,8 @@ internal sealed class ForegroundFilterWatcher : IDisposable
 
 internal sealed class Win32PerAppForegroundProbe : IPerAppForegroundProbe
 {
-    private const uint ProcessQueryLimitedInformation = 0x1000;
-    private const int ErrorInsufficientBuffer = 122;
+    private nint _window;
+    private uint _pid;
 
     public ForegroundAppInfo? Read()
     {
@@ -405,11 +424,14 @@ internal sealed class Win32PerAppForegroundProbe : IPerAppForegroundProbe
             _ = GetWindowThreadProcessId(window, out var rawPid);
             var pid = (int)rawPid;
             if (pid <= 0 || pid == Environment.ProcessId) return null;
+            _window = window;
+            _pid = rawPid;
             var title = new StringBuilder(512);
             _ = GetWindowText(window, title, title.Capacity);
 
-            if (ReadImagePath(pid) is { } imagePath)
-                return new(Path.GetFileName(imagePath), imagePath, title.ToString(), pid);
+            if (ProcessIdentity.ReadInstance(pid) is { } instance)
+                return new(Path.GetFileName(instance.Path), instance.Path, title.ToString(), pid)
+                    { StartedUtcTicks = instance.Started };
 
             using var process = Process.GetProcessById(pid);
             var path = "";
@@ -420,20 +442,7 @@ internal sealed class Win32PerAppForegroundProbe : IPerAppForegroundProbe
         catch { return null; }
     }
 
-    internal static string? ReadImagePath(int pid)
-    {
-        using var process = OpenProcess(ProcessQueryLimitedInformation, false, pid);
-        if (process.IsInvalid) return null;
-
-        var path = new StringBuilder(260);
-        var length = path.Capacity;
-        if (QueryFullProcessImageNameW(process, 0, path, ref length)) return path.ToString();
-        if (Marshal.GetLastWin32Error() != ErrorInsufficientBuffer) return null;
-
-        path = new StringBuilder(32768);
-        length = path.Capacity;
-        return QueryFullProcessImageNameW(process, 0, path, ref length) ? path.ToString() : null;
-    }
+    internal static string? ReadImagePath(int pid) => ProcessIdentity.ReadInstance(pid)?.Path;
 
     public string? DisplayIdentity
     {
@@ -441,28 +450,23 @@ internal sealed class Win32PerAppForegroundProbe : IPerAppForegroundProbe
         {
             try
             {
+                // A focus switch between the rule probe and the display probe must not
+                // redirect the old application's filter to the new foreground monitor.
                 var window = GetForegroundWindow();
-                var device = "";
-                if (window != nint.Zero)
-                {
-                    var monitor = MonitorFromWindow(window, 2);
-                    var info = new MonitorInfoEx { cbSize = Marshal.SizeOf<MonitorInfoEx>() };
-                    if (GetMonitorInfo(monitor, ref info)) device = info.szDevice;
-                }
-                var displays = DisplayTopology.GetDisplays().Where(d => d.Independent).ToArray();
-                var selected = displays.FirstOrDefault(d => d.GdiDeviceName.Equals(device, StringComparison.OrdinalIgnoreCase))
-                    ?? displays.FirstOrDefault(d => d.IsPrimary) ?? displays.FirstOrDefault();
+                if (window == nint.Zero || window != _window ||
+                    GetWindowThreadProcessId(window, out var pid) == 0 || pid != _pid) return null;
+                var monitor = MonitorFromWindow(window, 0);
+                var info = new MonitorInfoEx { cbSize = Marshal.SizeOf<MonitorInfoEx>() };
+                if (monitor == nint.Zero || !GetMonitorInfo(monitor, ref info)) return null;
+                var selected = DisplayTopology.GetDisplays().SingleOrDefault(d => d.Independent
+                    && d.GdiDeviceName.Equals(info.szDevice, StringComparison.OrdinalIgnoreCase));
+                if (window != GetForegroundWindow()) return null;
                 return selected is null ? null : DisplayTopology.Identity(selected);
             }
             catch { return null; }
         }
     }
 
-    [DllImport("kernel32.dll")]
-    private static extern SafeProcessHandle OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, int pid);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process, uint flags, StringBuilder path, ref int length);
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint handle, out uint processId);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint handle, StringBuilder text, int maxCount);

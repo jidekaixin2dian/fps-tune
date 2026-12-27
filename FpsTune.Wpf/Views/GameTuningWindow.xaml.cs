@@ -14,6 +14,7 @@ public partial class GameTuningView : UserControl
     private sealed record Source(string Path, string Label) { public override string ToString() => Label; }
     private readonly string _gamePath;
     private readonly CompetitiveGame _game;
+    private readonly GameTuningCapabilities _caps;
     private readonly IReadOnlyList<string>? _candidates;
     private GameVideoConfig? _config;
     private bool _closed;
@@ -34,6 +35,7 @@ public partial class GameTuningView : UserControl
     internal GameTuningView(string gamePath, IReadOnlyList<string>? candidates)
     {
         _gamePath = gamePath; _game = GameTuning.Identify(gamePath) ?? throw new ArgumentException(Str.T("Str.TuningUnsupported"));
+        _caps = GameTuning.CapabilitiesFor(gamePath, _game);
         _candidates = candidates; InitializeComponent();
         var delta = _game == CompetitiveGame.DeltaForce;
         var val = _game == CompetitiveGame.Valorant;
@@ -42,19 +44,22 @@ public partial class GameTuningView : UserControl
             name = Str.T("Str.TuneValName");
         GameTitle.Text = Str.T("Str.TuneGameHeader", name);
         GameTitle.ToolTip = gamePath;
-        GameGuide.Text = HasAdvice ? Str.T(delta ? "Str.TuneDeltaGuide" : "Str.TuneValGuide") : GameTuning.Guide(gamePath);
+        GameGuide.Text = delta ? Str.T("Str.TuneDeltaGuide")
+            : val ? Str.T("Str.TuneValGuide")
+            : GameTuning.Guide(gamePath);
         SceneText.Text = Str.T("Str.TuningSceneHint", GameTuning.Scene(gamePath));
         BenchIntro.Text = Str.T("Str.TuneBenchGuide", GameTuning.Scene(gamePath));
-        Cs2Tab.Visibility = GameTuning.SupportsConsoleCommands(_game) ? Visibility.Visible : Visibility.Collapsed;
-        DeltaDlssCard.Visibility = PreparationButton.Visibility = delta ? Visibility.Visible : Visibility.Collapsed;
-        FrameFixTab.Visibility = DeltaPreparation.IsGameExecutable(gamePath) ? Visibility.Visible : Visibility.Collapsed;
-        CpuTab.Visibility = val ? Visibility.Visible : Visibility.Collapsed;
+        Cs2Tab.Visibility = _caps.SupportsConsoleCommands ? Visibility.Visible : Visibility.Collapsed;
+        DeltaDlssCard.Visibility = PreparationButton.Visibility = _caps.SupportsDlssCard ? Visibility.Visible : Visibility.Collapsed;
+        FrameFixTab.Visibility = _caps.SupportsCacheRepair ? Visibility.Visible : Visibility.Collapsed;
+        CpuTab.Visibility = _caps.SupportsCpuChecks ? Visibility.Visible : Visibility.Collapsed;
         AdviceTab.Visibility = SystemTab.Visibility = ExtrasTab.Visibility = HasAdvice ? Visibility.Visible : Visibility.Collapsed;
-        SpecialButton.Content = Str.T(val ? "Str.TuneCpuTab" : FrameFixTab.Visibility == Visibility.Visible
-            ? "Str.TuneCacheTab" : "Str.TuningConfigTab");
-        FilterText.Text = Str.T(val ? "Str.TuneValVisual" : "Str.TuneDeltaVisual");
-        AudioText.Text = Str.T(val ? "Str.TuneValAudio" : "Str.TuneDeltaAudio");
-        BenchmarkCard.Visibility = HasAdvice ? Visibility.Visible : Visibility.Collapsed;
+        SpecialButton.Content = Str.T(_caps.SupportsCpuChecks ? "Str.TuneCpuTab"
+            : _caps.SupportsCacheRepair ? "Str.TuneCacheTab"
+            : _caps.SupportsConsoleCommands ? "Str.TuningCs2Tab" : "Str.TuningConfigTab");
+        FilterText.Text = Str.T(val ? "Str.TuneValVisual" : delta ? "Str.TuneDeltaVisual" : "Str.TuneGenericVisual");
+        AudioText.Text = Str.T(val ? "Str.TuneValAudio" : delta ? "Str.TuneDeltaAudio" : "Str.TuneGenericAudio");
+        BenchmarkCard.Visibility = _caps.SupportsBenchmark ? Visibility.Visible : Visibility.Collapsed;
         DriverSettings.BusyChanged += UpdateBusy;
         FrameFixPanel.BusyChanged += UpdateBusy;
         LatencyPanel.BusyChanged += UpdateBusy;
@@ -307,8 +312,9 @@ public partial class GameTuningView : UserControl
     }
     private void Special_Click(object sender, RoutedEventArgs e)
     {
-        if (_game == CompetitiveGame.Valorant) CpuTab.IsChecked = true;
-        else if (FrameFixTab.Visibility == Visibility.Visible) FrameFixTab.IsChecked = true;
+        if (_caps.SupportsCpuChecks) CpuTab.IsChecked = true;
+        else if (_caps.SupportsCacheRepair) FrameFixTab.IsChecked = true;
+        else if (_caps.SupportsConsoleCommands) Cs2Tab.IsChecked = true;
         else ConfigTab.IsChecked = true;
     }
     private void System_Click(object sender, RoutedEventArgs e) => SystemTab.IsChecked = true;

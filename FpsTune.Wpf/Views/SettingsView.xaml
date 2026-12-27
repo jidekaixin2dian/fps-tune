@@ -521,6 +521,12 @@
                               Margin="0,10,0,0"
                               Checked="AutoSessionSetting_Changed"
                               Unchecked="AutoSessionSetting_Changed"/>
+                    <CheckBox x:Name="AutoEcoQosCheck"
+                              Style="{StaticResource SettingsToggleStyle}"
+                              Content="{DynamicResource Str.AutoSessionEcoToggle}"
+                              Margin="0,10,0,0"
+                              Checked="AutoSessionSetting_Changed"
+                              Unchecked="AutoSessionSetting_Changed"/>
                     <TextBlock x:Name="AutoSessionStatus"
                                Style="{StaticResource MutedTextStyle}" FontSize="13" TextWrapping="Wrap" Margin="0,8,0,0"
                                Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>

@@ -10,6 +10,7 @@ namespace FpsTune.Wpf.Services;
 public static class ThemeManager
 {
     public static string CurrentMode { get; private set; } = "dark";
+    public static bool IsDarkResolved => (CurrentMode == "system" ? ResolveSystemTheme() : CurrentMode) != "light";
     internal static event Action? ThemeApplied;
 
     private static bool _hooked;

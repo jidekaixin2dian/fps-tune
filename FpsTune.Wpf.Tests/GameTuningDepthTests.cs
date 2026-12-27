@@ -154,4 +154,36 @@ public sealed class GameTuningDepthTests : IDisposable
         }) Assert.Null(GameBenchmark.Compare(a, b with { Run = changed }, out _));
         Assert.Null(GameBenchmark.Compare(a, b with { EvidenceNote = "invalid" }, out _));
     }
+
+    [Fact]
+    public void Workspace_capabilities_unlock_benchmark_for_cs2_and_ue_clients_but_block_launchers()
+    {
+        var cs2 = Put("cs2/cs2.exe", "fixture");
+        var naraka = Put("NarakaBladepoint/NarakaBladepoint.exe", "fixture");
+        var marvelClient = Put("MarvelRivals/Marvel-Win64-Shipping.exe", "fixture");
+        var marvelLauncher = Put("MarvelRivals/MarvelRivals_Launcher.exe", "fixture");
+
+        var cs2Caps = GameTuning.CapabilitiesFor(cs2, CompetitiveGame.Cs2);
+        Assert.True(cs2Caps.SupportsAdvice && cs2Caps.SupportsBenchmark && cs2Caps.SupportsConsoleCommands);
+        Assert.False(cs2Caps.SupportsCacheRepair || cs2Caps.SupportsCpuChecks);
+
+        var narakaCaps = GameTuning.CapabilitiesFor(naraka, CompetitiveGame.Ue);
+        Assert.True(narakaCaps.SupportsAdvice && narakaCaps.SupportsBenchmark && narakaCaps.SupportsConfig);
+
+        var marvelClientCaps = GameTuning.CapabilitiesFor(marvelClient, CompetitiveGame.Ue);
+        Assert.True(marvelClientCaps.SupportsAdvice && marvelClientCaps.SupportsBenchmark);
+
+        var marvelLauncherCaps = GameTuning.CapabilitiesFor(marvelLauncher, CompetitiveGame.Ue);
+        Assert.True(GameTuning.IsLauncherExecutable(marvelLauncher));
+        Assert.False(marvelLauncherCaps.SupportsAdvice || marvelLauncherCaps.SupportsBenchmark);
+        Assert.Throws<InvalidOperationException>(() =>
+            GameBenchmark.Request(marvelLauncher, CompetitiveGame.Ue, null, true, ComparisonFrameGeneration.Off));
+
+        var cs2Req = GameBenchmark.Request(cs2, CompetitiveGame.Cs2, null, true, ComparisonFrameGeneration.Off);
+        Assert.Equal(60, cs2Req.DurationSec);
+        Assert.True(cs2Req.RequireForeground && cs2Req.IncludeResourceTimeline);
+
+        var narakaReq = GameBenchmark.Request(naraka, CompetitiveGame.Ue, null, true, ComparisonFrameGeneration.Off);
+        Assert.Equal(60, narakaReq.DurationSec);
+    }
 }

@@ -10,16 +10,23 @@
   </Grid.RowDefinitions>
   <DockPanel Grid.Row="0" Margin="0,0,0,10">
    <Button x:Name="LoadImageButton" DockPanel.Dock="Right" Content="{DynamicResource Str.ColorPreviewLoad}" Click="LoadImage_Click" Style="{StaticResource SecondaryButtonStyle}"/>
-   <StackPanel VerticalAlignment="Center">
-    <controls:FileNameLabel x:Name="ImageNameText" Text="{DynamicResource Str.ColorPreviewSample}" Margin="0,0,10,0"/>
-   </StackPanel>
-  </DockPanel>
-  <ComboBox Grid.Row="1" x:Name="ScreenshotCombo" Style="{StaticResource SelectComboBoxStyle}" SelectionChanged="Screenshot_Changed" Margin="0,0,0,10" AutomationProperties.Name="{DynamicResource Str.ColorPreviewScene}">
+  <ComboBox x:Name="ScreenshotCombo" Style="{StaticResource SelectComboBoxStyle}" SelectionChanged="Screenshot_Changed" Margin="0,0,10,0" AutomationProperties.Name="{DynamicResource Str.ColorPreviewScene}">
    <ComboBoxItem Content="{DynamicResource Str.ColorPreviewDelta}"/>
    <ComboBoxItem Content="{DynamicResource Str.ColorPreviewValorant}"/>
    <ComboBoxItem x:Name="CustomSceneItem" Content="{DynamicResource Str.ColorPreviewCustom}" Visibility="Collapsed"/>
    <ComboBoxItem x:Name="RecentSceneItem" Content="{DynamicResource Str.ColorPreviewRecent}"/>
   </ComboBox>
+  </DockPanel>
+  <controls:FileNameLabel x:Name="ImageNameText" Grid.Row="1" Text="{DynamicResource Str.ColorPreviewSample}" Margin="0,0,0,8">
+   <controls:FileNameLabel.Style>
+    <Style TargetType="controls:FileNameLabel">
+     <Style.Triggers>
+      <DataTrigger Binding="{Binding SelectedIndex, ElementName=ScreenshotCombo}" Value="0"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+      <DataTrigger Binding="{Binding SelectedIndex, ElementName=ScreenshotCombo}" Value="1"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+     </Style.Triggers>
+    </Style>
+   </controls:FileNameLabel.Style>
+  </controls:FileNameLabel>
   <!-- 明确预览看的是哪一种效果：游戏能看到的（gamma + 数字振动）还是读 ICC 的程序看到的。 -->
   <!-- 通道选择 + 一句状态说明共用一行：底部不再压两行小字，画面能多占一块高度。 -->
   <Grid Grid.Row="2" Margin="0,0,0,10">

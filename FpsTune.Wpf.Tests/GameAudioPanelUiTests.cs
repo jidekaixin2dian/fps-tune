@@ -94,14 +94,30 @@ public sealed class GameAudioPanelUiTests
                     Assert.Equal(recommended.Gains[i], bands[i].Value, 6);
                 Assert.Equal(Str.T("Str.GameAudioResetDone"), panel.EqStatus.Text);
 
+                // 5b) 离线试听交互 + 只读 APO 体检文案（等初次 RefreshAsync 写回 AuditStatusText）。
+                DlssFeedbackTests.PumpUntil(() => !string.IsNullOrWhiteSpace(panel.AuditStatusText.Text));
+                Assert.DoesNotContain("!Str.", panel.AuditStatusText.Text);
+                var played = new List<int?>();
+                AudioPreviewPlayer.PlayOverride = bytes => played.Add(bytes?.Length);
+                panel.AuditionTunedButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                DlssFeedbackTests.PumpUntil(() => played.Count >= 1);
+                panel.AuditionOriginalButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                DlssFeedbackTests.PumpUntil(() => played.Count >= 2);
+                panel.AuditionStopButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.Equal(3, played.Count);
+                Assert.True(played[0] > 44 && played[1] == AudioPreviewDsp.ReferenceWav.Length && played[2] is null);
+                Assert.DoesNotContain("!Str.", panel.AuditionStatusText.Text);
+
                 // 6) 深浅主题各截一张，两图必须不同（否则说明主题没换上去）。
                 var light = Screenshot(panel, "game-audio-light", "light");
                 var dark = Screenshot(panel, "game-audio-dark", "dark");
                 Assert.NotEqual(light, dark);
-                Assert.DoesNotContain("!Str.", panel.GameAudioSummaryText.Text + panel.EqStatus.Text);
+                Assert.DoesNotContain("!Str.", panel.GameAudioSummaryText.Text + panel.EqStatus.Text + panel.AuditStatusText.Text);
             }
             finally
             {
+                AudioPreviewPlayer.PlayOverride = null;
+                AudioPreviewPlayer.Stop();
                 window?.Close();
                 AudioEqualizerService.EngineOverride = null;
                 AudioEqualizerService.OutputsOverride = null;

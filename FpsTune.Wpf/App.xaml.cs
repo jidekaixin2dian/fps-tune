@@ -10,18 +10,13 @@ namespace FpsTune.Wpf;
 
 public partial class App : Application
 {
-    private AutoProfileService? _autoProfileService;
-    private GameTimerResolutionService? _gameTimer;
-    private GameSessionAutomationService? _sessionAutomation;
-    private ForegroundFilterWatcher? _filterWatcher;
-    private FullscreenPresetWatcher? _fullscreenPreset;
-
+    internal static GameSessionOrchestrator? Guard { get; private set; }
     internal static MemoryAutoCleanupService? MemoryAutomation { get; private set; }
-    internal static AutoPerformanceSessionService? AutomaticRecording { get; private set; }
-    internal static GameTimerResolutionService? GameTimer => Current is App app ? app._gameTimer : null;
-    internal static GameSessionAutomationService? SessionAutomation => Current is App app ? app._sessionAutomation : null;
-    internal static ForegroundFilterWatcher? FilterWatcher => Current is App app ? app._filterWatcher : null;
-    internal static FullscreenPresetWatcher? FullscreenPreset => Current is App app ? app._fullscreenPreset : null;
+    internal static AutoPerformanceSessionService? AutomaticRecording => Guard?.Recording;
+    internal static GameTimerResolutionService? GameTimer => Guard?.Timer;
+    internal static GameSessionAutomationService? SessionAutomation => Guard?.Automation;
+    internal static ForegroundFilterWatcher? FilterWatcher => Guard?.Foreground;
+    internal static FullscreenPresetWatcher? FullscreenPreset => Guard?.Fullscreen;
     private static CrosshairOverlayWindow? _crosshair;
     internal static CrosshairOverlayWindow? CrosshairOverlay => _crosshair;
     private static PerformanceHudService? _hud;
@@ -167,6 +162,7 @@ public partial class App : Application
 
             splash.SetPhase(80, Str.T("Str.SplashPhaseBuild"));
             GameContextService.RestoreSavedSelection();
+            Guard = new GameSessionOrchestrator(SessionService);
             var mainWindow = new MainWindow();
             MainWindow = mainWindow;
             mainWindow.BeginStartupUpdateRecovery();
@@ -202,6 +198,8 @@ public partial class App : Application
                     {
                         try { PromptInstallRepair(); }
                         catch { /* 询问失败不影响启动 */ }
+                        if (mainWindow.IsVisible && RebootComparison.Pending)
+                            mainWindow.NavigateTo("opt");
                         if (mainWindow.IsVisible && !string.IsNullOrWhiteSpace(settingsWarning))
                         {
                             var body = SettingsService.SettingsFileCorrupt
@@ -223,25 +221,13 @@ public partial class App : Application
             };
             mainWindow.Show();
             splash.SetPhase(92, Str.T("Str.SplashPhaseData"));
-            _autoProfileService = new AutoProfileService();
-            _autoProfileService.Start();
-            _gameTimer = new GameTimerResolutionService();
-            _gameTimer.Start();
-            _sessionAutomation = new GameSessionAutomationService();
-            _sessionAutomation.Start();
-            _filterWatcher = new ForegroundFilterWatcher();
-            _filterWatcher.Start();
-            // 全屏方案守护：先做一次崩溃残留还原，再开始轮询。
-            _fullscreenPreset = new FullscreenPresetWatcher();
-            _fullscreenPreset.Start();
+            Guard.Start();
             // 开机还原自启动项随功能开关同步（该写写、该删删，幂等；失败不影响本程序）。
             try { FilterRestoreAutostart.Sync(); }
             catch { /* 同步失败不影响启动 */ }
             ApplyCrosshairSettings();
             MemoryAutomation = new MemoryAutoCleanupService();
             MemoryAutomation.Start();
-            AutomaticRecording = new AutoPerformanceSessionService(SessionService);
-            AutomaticRecording.ApplySettings();
 
         }));
     }
@@ -282,16 +268,12 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
-        AutomaticRecording?.Dispose();
-        _gameTimer?.Dispose();
-        _sessionAutomation?.Dispose();
-        _filterWatcher?.Dispose();
-        _fullscreenPreset?.Dispose();
+        Guard?.Dispose();
+        Guard = null;
         _crosshair?.Close();
         CloseHud();
         _liveMetrics?.Dispose();
         SessionService.Dispose();
-        _autoProfileService?.Dispose();
         MemoryAutomation?.Dispose();
         TrayService.Dispose();
         base.OnExit(e);

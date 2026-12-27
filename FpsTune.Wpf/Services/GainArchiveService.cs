@@ -26,6 +26,7 @@ public static class GainArchiveService
     internal static int CapacityOverride;
 
     private static int Capacity => CapacityOverride > 0 ? CapacityOverride : MaxEntries;
+    private static readonly object ArchiveLock = new();
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -48,11 +49,12 @@ public static class GainArchiveService
     {
         if (FingerprintOverride is { } injected) return injected();
         var hardware = HardwareInfoService.Get();
-        return GainArchiveEntry.Fingerprint(hardware.Gpu, hardware.Cpu, DriverVersion());
+        return GainArchiveEntry.Fingerprint(hardware.Gpu, hardware.Cpu, GainEnvironment.ReadDriverVersion() ?? "unavailable");
     }
 
     private static readonly Lazy<string?> MachineKey = new(ReadMachineKey);
-    internal static string? CurrentMachineKey() => MachineKey.Value;
+    internal static Func<string?>? MachineKeyOverride { get; set; }
+    internal static string? CurrentMachineKey() => MachineKeyOverride is { } read ? read() : MachineKey.Value;
 
     private static string? ReadMachineKey()
     {
@@ -78,23 +80,17 @@ public static class GainArchiveService
         }
     }
 
-    private static string DriverVersion()
-    {
-        try
-        {
-            var key = NativeSystem.GetMainGpuDriverKeyPath();
-            return key is null ? "unavailable" : RegistryHelper.ReadValue(
-                RegistryHive.LocalMachine, key, "DriverVersion")?.ToString() ?? "unavailable";
-        }
-        catch { return "unavailable"; }
-    }
-
     /// <summary>读取档案。损坏 / 未来 schema 时留档原文件并返回空档案；读取失败同样按空处理。</summary>
     public static GainArchive Load() => ReadArchive(preserveMalformed: true);
 
     internal static GainArchive LoadReadOnly() => ReadArchive(preserveMalformed: false);
 
     private static GainArchive ReadArchive(bool preserveMalformed)
+    {
+        lock (ArchiveLock) return ReadArchiveCore(preserveMalformed);
+    }
+
+    private static GainArchive ReadArchiveCore(bool preserveMalformed)
     {
         try
         {
@@ -134,21 +130,164 @@ public static class GainArchiveService
 
     /// <summary>追加一条对照记录：同键去重、容量截断、原子落盘。失败静默（档案是辅助记录，不阻塞对照）。</summary>
     public static void Append(GainArchiveEntry entry)
+        => Update(entries =>
+        {
+            if (entries.Any(e => e.DedupeKey == entry.DedupeKey)) return false;
+            entries.Add(entry);
+            return true;
+        });
+
+    // 复测只更新附属记录。采样期间若发生了还原、替换或并发复测，拒绝覆盖较新的状态。
+    internal static bool SaveRetest(GainArchiveEntry origin, GainRetest retest)
+    {
+        var changed = false;
+        SaveChanges(entries =>
+        {
+            var index = entries.FindIndex(e => e.At == origin.At && e.DedupeKey == origin.DedupeKey
+                && e.RolledBack == origin.RolledBack && e.LastRetest == origin.LastRetest && e.Setup == origin.Setup
+                && e.SettingsDigest == origin.SettingsDigest);
+            if (index < 0) return false;
+            entries[index] = entries[index] with { LastRetest = retest };
+            changed = true;
+            return true;
+        });
+        return changed;
+    }
+
+    public static void MarkRolledBack(string? backupFile, IReadOnlyList<string> items)
+    {
+        if (items.Count == 0 || FullPath(backupFile) is not { } target) return;
+        var ids = items.ToHashSet(StringComparer.Ordinal);
+        Update(entries =>
+        {
+            var index = -1;
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (entry is not { RolledBack: false, Items: not null } || !ids.SetEquals(entry.Items)
+                    || !target.Equals(FullPath(entry.BackupFile), StringComparison.OrdinalIgnoreCase)) continue;
+                if (index < 0 || entry.At >= entries[index].At) index = i;
+            }
+            if (index < 0) return false;
+            entries[index] = entries[index] with { RolledBack = true };
+            return true;
+        });
+
+        static string? FullPath(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            try { return Path.GetFullPath(path); }
+            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { return null; }
+        }
+    }
+
+    /// <summary>将备份页/全部还原/CLI 还原成功的 (备份文件, 优化项) 同步回写到收益档案，避免已还原项目残留过期徽标或把部分失败误记为已撤回。</summary>
+    internal static void MarkRestoredFromResults(IEnumerable<(string File, string Id)> restored, IReadOnlyList<string>? failures = null)
+    {
+        var failureLines = failures ?? [];
+        var byFile = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (file, id) in restored)
+        {
+            if (string.IsNullOrWhiteSpace(file) || string.IsNullOrWhiteSpace(id)) continue;
+            var norm = NormalizeBackupPath(file);
+            if (norm is null) continue;
+            var fileName = Path.GetFileName(norm);
+            if (failureLines.Any(line =>
+                line.Contains(id, StringComparison.OrdinalIgnoreCase)
+                && (line.Contains(fileName, StringComparison.OrdinalIgnoreCase) || !line.Contains(" / ", StringComparison.Ordinal))))
+            {
+                continue;
+            }
+            if (!byFile.TryGetValue(norm, out var set))
+            {
+                set = new HashSet<string>(StringComparer.Ordinal);
+                byFile[norm] = set;
+            }
+            set.Add(id);
+        }
+        if (byFile.Count == 0) return;
+
+        Update(entries =>
+        {
+            var changed = false;
+            var pendingCache = new Dictionary<string, HashSet<string>?>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (entry is not { RolledBack: false, Items.Count: > 0 }) continue;
+                var entryPath = NormalizeBackupPath(entry.BackupFile);
+                if (entryPath is null || !byFile.TryGetValue(entryPath, out var restoredIds)) continue;
+
+                // 满足以下之一即可认定已完全撤回：
+                // 1) 本次成功集合已涵盖该记录全部项目；
+                // 2) 分批还原后该备份中已无该记录的未还原项目（且本次确实还原了其中至少一项）。
+                var allInBatch = entry.Items.All(restoredIds.Contains);
+                if (!allInBatch && entry.Items.Any(restoredIds.Contains))
+                {
+                    if (!pendingCache.TryGetValue(entryPath, out var pending))
+                    {
+                        pending = ReadPendingIds(entryPath);
+                        pendingCache[entryPath] = pending;
+                    }
+                    allInBatch = pending is not null && entry.Items.All(id => !pending.Contains(id));
+                }
+                if (allInBatch)
+                {
+                    entries[i] = entry with { RolledBack = true };
+                    changed = true;
+                }
+            }
+            return changed;
+        });
+
+        static HashSet<string>? ReadPendingIds(string normalizedPath)
+        {
+            try
+            {
+                if (!File.Exists(normalizedPath))
+                    return File.Exists(normalizedPath + ".restored") ? new HashSet<string>(StringComparer.Ordinal) : null;
+                var records = BackupService.ReadRecords(normalizedPath, requireLocalOrigin: false);
+                return records.Select(r => r.Id).ToHashSet(StringComparer.Ordinal);
+            }
+            catch { return null; }
+        }
+
+        static string? NormalizeBackupPath(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return null;
+            try
+            {
+                var full = Path.GetFullPath(path);
+                if (full.EndsWith(".restored", StringComparison.OrdinalIgnoreCase))
+                    full = full[..^".restored".Length];
+                return full;
+            }
+            catch (Exception ex) when (ex is ArgumentException or IOException or NotSupportedException) { return null; }
+        }
+    }
+
+    private static void Update(Func<List<GainArchiveEntry>, bool> mutate)
     {
         try
         {
-            var archive = Load();
-            if (archive.Entries.Any(e => e.DedupeKey == entry.DedupeKey)) return;
-            var entries = archive.Entries.Append(entry).TakeLast(Capacity).ToList();
-            AtomicFile.WriteAllTextDurable(FilePath,
-                JsonSerializer.Serialize(new GainArchive(GainArchive.CurrentSchemaVersion, entries), JsonOpts),
-                new UTF8Encoding(false));
-            PublishArchiveChanged();
+            SaveChanges(mutate);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             ErrorLog.Write("gain-archive", ex);
         }
+    }
+
+    private static void SaveChanges(Func<List<GainArchiveEntry>, bool> mutate)
+    {
+        lock (ArchiveLock)
+        {
+            var entries = ReadArchiveCore(preserveMalformed: true).Entries.ToList();
+            if (!mutate(entries)) return;
+            var archive = new GainArchive(GainArchive.CurrentSchemaVersion, entries.TakeLast(Capacity).ToList());
+            AtomicFile.WriteAllTextDurable(FilePath, JsonSerializer.Serialize(archive, JsonOpts), new UTF8Encoding(false));
+        }
+        PublishArchiveChanged();
     }
 
     /// <summary>某游戏的最佳一次确认收益（值得保留里 diffPct 最高的）与最近对照时间。</summary>
@@ -189,22 +328,34 @@ public static class GainArchiveService
             return new GainArchiveImportPreview(false, "文件无法解析，或不是本程序导出的收益档案。", 0, 0, 0, 0);
         var preview = CountPreview(incoming);
         if (!preview.Ok) return preview;
-        if (preview.NewCount == 0)
-            return preview;
 
         try
         {
-            var archive = Load();
-            var existing = archive.Entries.Select(e => e.DedupeKey).ToHashSet(StringComparer.Ordinal);
-            var added = incoming.Entries
-                .Where(e => existing.Add(e.DedupeKey))
-                .OrderBy(e => e.At).ToList();
-            if (added.Count == 0) return preview;
-            var entries = archive.Entries.Concat(added).TakeLast(Capacity).ToList();
-            AtomicFile.WriteAllTextDurable(FilePath,
-                JsonSerializer.Serialize(new GainArchive(GainArchive.CurrentSchemaVersion, entries), JsonOpts),
-                new UTF8Encoding(false));
-            PublishArchiveChanged();
+            SaveChanges(entries =>
+            {
+                var indexByKey = new Dictionary<string, int>(StringComparer.Ordinal);
+                for (var i = 0; i < entries.Count; i++)
+                    indexByKey.TryAdd(entries[i].DedupeKey, i);
+                var addedCount = 0;
+                var updated = false;
+                foreach (var entry in incoming.Entries.OrderBy(e => e.At))
+                {
+                    if (indexByKey.TryGetValue(entry.DedupeKey, out var existingIdx))
+                    {
+                        if (!entries[existingIdx].RolledBack && entry.RolledBack)
+                        {
+                            entries[existingIdx] = entries[existingIdx] with { RolledBack = true };
+                            updated = true;
+                        }
+                        continue;
+                    }
+                    indexByKey[entry.DedupeKey] = entries.Count;
+                    entries.Add(entry);
+                    addedCount++;
+                }
+                preview = preview with { NewCount = addedCount, DuplicateCount = incoming.Entries.Count - addedCount };
+                return addedCount > 0 || updated;
+            });
             return preview;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
@@ -221,7 +372,7 @@ public static class GainArchiveService
             if (!File.Exists(path)) return null;
             var json = File.ReadAllText(path, Encoding.UTF8);
             // 导出文件两种形态都收：裸档案或带导出时间的包裹。
-            if (JsonSerializer.Deserialize<GainArchive>(json, JsonOpts) is { } bare && bare.Entries.Count > 0)
+            if (JsonSerializer.Deserialize<GainArchive>(json, JsonOpts) is { Entries.Count: > 0 } bare)
                 return bare.SchemaVersion > GainArchive.CurrentSchemaVersion ? null : bare;
             if (JsonSerializer.Deserialize<ExportPayload>(json, JsonOpts) is { } wrapped)
             {
@@ -242,9 +393,9 @@ public static class GainArchiveService
 
     private static GainArchiveImportPreview CountPreview(GainArchive incoming)
     {
-        var existing = Load().Entries.Select(e => e.DedupeKey).ToHashSet(StringComparer.Ordinal);
-        var duplicates = incoming.Entries.Count(e => existing.Contains(e.DedupeKey));
+        var seen = Load().Entries.Select(e => e.DedupeKey).ToHashSet(StringComparer.Ordinal);
+        var added = incoming.Entries.Count(e => seen.Add(e.DedupeKey));
         return new GainArchiveImportPreview(true, null, incoming.SchemaVersion,
-            incoming.Entries.Count, incoming.Entries.Count - duplicates, duplicates);
+            incoming.Entries.Count, added, incoming.Entries.Count - added);
     }
 }

@@ -27,7 +27,8 @@ public static partial class BackupService
             if (!File.Exists(path))
                 return true;
 
-            marker = JsonSerializer.Deserialize<RestoreInFlight>(RecoveryValueGuard.Check(File.ReadAllText(path)));
+            marker = JsonSerializer.Deserialize<RestoreInFlight>(RecoveryValueGuard.Check(File.ReadAllText(path)),
+                new JsonSerializerOptions { AllowDuplicateProperties = false, MaxDepth = 8 });
             if (marker is null
                 || !IsSafeBackupFileName(marker.BackupFile)
                 || !IsSafeRecordId(marker.RecordId)
@@ -161,7 +162,7 @@ public static partial class BackupService
             if (Directory.Exists(path))
                 throw new IOException("还原未决标记目标不是文件");
             if (File.Exists(path))
-                File.Replace(tmp, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
+                ReplaceRestoreProgress(tmp, path);
             else
                 File.Move(tmp, path);
         }
@@ -175,6 +176,27 @@ public static partial class BackupService
             catch
             {
                 // 本次写入异常优先；残留临时文件仍在受限的 BackupDir 内。
+            }
+        }
+    }
+
+    // Retry only the publish of the already flushed file. Never replay RestoreOne.
+    internal static void ReplaceRestoreProgress(string tmp, string path, Action<string, string>? replace = null)
+    {
+        const int unableToRemoveReplaced = 1175;
+        replace ??= static (source, target) =>
+            File.Replace(source, target, destinationBackupFileName: null, ignoreMetadataErrors: true);
+        for (var retry = 0; ; retry++)
+        {
+            try
+            {
+                replace(tmp, path);
+                return;
+            }
+            catch (IOException ex) when ((ex.HResult & 0xffff) == unableToRemoveReplaced && retry < 3
+                && File.Exists(tmp) && File.Exists(path))
+            {
+                Thread.Sleep(20 << retry);
             }
         }
     }

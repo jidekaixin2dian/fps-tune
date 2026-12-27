@@ -26,6 +26,18 @@ public sealed record AudioOutputChange(AudioOutput? Previous, AudioOutput? Curre
 /// <summary>跟随结果：<see cref="Written"/> 表示真的写了配置文件，<see cref="Key"/> 是展示文案的字符串键。</summary>
 public sealed record AudioFollowResult(bool Written, string Key, string Message);
 
+/// <summary>Equalizer APO 只读体检结果：绝不自动重写设备配置，所有端点挂接均提醒由用户在设备配置器中确认。</summary>
+public sealed record EqualizerAuditReport(
+    bool EngineInstalled,
+    bool ConfigExists,
+    bool IncludeAttached,
+    bool IncludeHashIntact,
+    bool TakeoverPaused,
+    AudioOutput? DefaultOutput,
+    AudioOutput? AppliedTarget,
+    bool OutputMismatch,
+    string Summary);
+
 /// <summary>Use Equalizer APO's documented config language. Own one include, never replace another equalizer's settings.</summary>
 public static class AudioEqualizerService
 {
@@ -74,13 +86,21 @@ public static class AudioEqualizerService
     }
     public static EqualizerEngine? FindEngine()
     {
+        var engine = FindEngineInstall();
+        return engine is not null && (EngineOverride is not null || EngineProbeOverride is not null || File.Exists(Path.Combine(engine.ConfigPath, "config.txt")))
+            ? engine
+            : null;
+    }
+
+    private static EqualizerEngine? FindEngineInstall()
+    {
         if (EngineProbeOverride is not null) return EngineProbeOverride();
         if (EngineOverride is not null) return EngineOverride;
         using var reg = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\EqualizerAPO");
         var root = Environment.ExpandEnvironmentVariables(reg?.GetValue("InstallPath") as string ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "EqualizerAPO"));
         var config = Environment.ExpandEnvironmentVariables(reg?.GetValue("ConfigPath") as string ?? Path.Combine(root, "config"));
         var tool = new[] { "DeviceSelector.exe", "Configurator.exe" }.Select(n => Path.Combine(root, n)).FirstOrDefault(File.Exists);
-        return tool is null || !File.Exists(Path.Combine(config, "config.txt")) ? null : new(root, config, tool);
+        return tool is null ? null : new(root, config, tool);
     }
     public static IReadOnlyList<AudioOutput> Outputs() => OutputsOverride?.Invoke() ?? ReadOutputs();
 
@@ -242,6 +262,85 @@ public static class AudioEqualizerService
     }
     private static void Save(Receipt r) => AtomicFile.WriteAllTextDurable(ReceiptPath, JsonSerializer.Serialize(r), new UTF8Encoding(false));
     public static EqualizerSettings? SavedSettings() => Load()?.Settings;
+
+    /// <summary>
+    /// 只读核对 Equalizer APO 安装、配置文件、接管哈希与当前默认输出是否一致。
+    /// 不写入任何文件，也如实提示“端点是否已挂接 APO 需在设备配置器确认”。
+    /// </summary>
+    public static EqualizerAuditReport AuditStatus()
+    {
+        var engine = FindEngineInstall();
+        var defaultOut = DefaultOutput();
+        if (engine is null)
+            return new(false, false, false, false, TakeoverPaused, defaultOut, null, false, Str.T("Str.EqAuditNoEngine"));
+
+        var mainPath = Path.Combine(engine.ConfigPath, "config.txt");
+        var ownPath = Path.Combine(engine.ConfigPath, IncludeName);
+        var configExists = File.Exists(mainPath);
+        var paused = TakeoverPaused;
+        Receipt? receipt = null;
+        var receiptCorrupt = false;
+        if (File.Exists(ReceiptPath))
+        {
+            try { receipt = Load(); }
+            catch { receiptCorrupt = true; }
+        }
+
+        var attached = false;
+        var hashOk = false;
+        var unregistered = false;
+        AudioOutput? target = null;
+        if (!receiptCorrupt && receipt is not null && configExists
+            && Path.GetFullPath(engine.ConfigPath).Equals(Path.GetFullPath(receipt.ConfigPath), StringComparison.OrdinalIgnoreCase))
+        {
+            target = Outputs().FirstOrDefault(d => SameDevice(d.Id, receipt.Settings.DeviceId))
+                ?? new AudioOutput(receipt.Settings.DeviceId, receipt.Settings.DeviceId);
+            try
+            {
+                var mainBytes = File.ReadAllBytes(mainPath);
+                attached = FindEntry(mainBytes, receipt) >= 0;
+                hashOk = File.Exists(ownPath) && receipt.ContentHash is not null && Hash(File.ReadAllBytes(ownPath)) == receipt.ContentHash;
+            }
+            catch { /* 只读体检不抛异常 */ }
+        }
+        else if (!receiptCorrupt && receipt is null && configExists)
+        {
+            try
+            {
+                var mainBytes = File.ReadAllBytes(mainPath);
+                var enc = EncodingFor(mainBytes);
+                var mainText = enc.GetString(mainBytes);
+                unregistered = File.Exists(ownPath)
+                    || mainText.Contains("FpsTune Equalizer", StringComparison.OrdinalIgnoreCase)
+                    || mainText.Contains(IncludeName, StringComparison.OrdinalIgnoreCase);
+            }
+            catch { /* 只读体检不抛异常 */ }
+        }
+
+        var mismatch = target is not null && defaultOut is not null && !SameDevice(target.Id, defaultOut.Id);
+        string summary;
+        if (!configExists)
+            summary = Str.T("Str.EqAuditConfigMissing");
+        else if (paused)
+            summary = Str.T("Str.EqAuditPaused");
+        else if (receiptCorrupt)
+            summary = Str.T("Str.EqAuditCorruptReceipt");
+        else if (unregistered)
+            summary = Str.T("Str.EqAuditUnregistered");
+        else if (receipt is null)
+            summary = Str.T("Str.EqAuditNotApplied");
+        else if (!attached || !hashOk)
+            summary = Str.T("Str.EqAuditDrifted");
+        else if (!receipt.Settings.Enabled)
+            summary = Str.T("Str.EqAuditBypassed", target?.Name ?? Str.T("Str.Unknown"));
+        else if (mismatch)
+            summary = Str.T("Str.EqAuditMismatch", target!.Name, defaultOut!.Name);
+        else
+            summary = Str.T("Str.EqAuditReady", target?.Name ?? Str.T("Str.Unknown"));
+
+        return new(true, configExists, attached, hashOk, paused, defaultOut, target, mismatch, summary);
+    }
+
     private static EqualizerSettings? VerifiedAppliedSettings()
     {
         var r = Load();
@@ -305,7 +404,10 @@ public static class AudioEqualizerService
             throw new InvalidOperationException(Str.T("Str.EqMoved"));
         if (r is null)
         {
-            if (File.Exists(ownPath) || encoding.GetString(bytes).Contains("FpsTune Equalizer", StringComparison.OrdinalIgnoreCase))
+            var mainText = encoding.GetString(bytes);
+            if (File.Exists(ownPath)
+                || mainText.Contains("FpsTune Equalizer", StringComparison.OrdinalIgnoreCase)
+                || mainText.Contains(IncludeName, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException(Str.T("Str.EqUnregistered"));
             r = new(engine.ConfigPath, bytes, encoding.GetBytes(IncludeBlock), null, settings);
         }

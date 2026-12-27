@@ -163,7 +163,7 @@ internal static class TuningAdvice
         Finding(TuningAdviceKind.Limit, setting.KnownGameFps ?? 0, setting.KnownDriverFps ?? 0);
 
     internal static TuningAdviceResult? FindLatestResult(string expectedGameKey, CancellationToken ct,
-        string? configKey = null, bool allowUnscoped = true, CaptureRun? before = null)
+        string? configKey = null, bool allowUnscoped = true, CaptureRun? before = null, bool ignoreConfigScope = false)
     {
         var root = CaptureOrchestrator.CapturesRoot;
         TuningAdviceResult? fallback = null;
@@ -185,7 +185,7 @@ internal static class TuningAdvice
                         { TargetProcessId: > 0, ForegroundInterrupted: false } run
                         && (run is { Error: null, Frames: > 0 } || run.IsDisplayOnly)
                         && run.GameKey == expectedGameKey
-                        && (run.Conditions?.ConfigKey is { } key ? key == configKey : allowUnscoped)
+                        && (ignoreConfigScope || (run.Conditions?.ConfigKey is { } key ? key == configKey : allowUnscoped))
                         && (before is null || run.StartedAt < before.StartedAt && run.Id != before.Id))
                     {
                         var local = run with { CsvPath = csv.FullName, JsonPath = json.FullName };

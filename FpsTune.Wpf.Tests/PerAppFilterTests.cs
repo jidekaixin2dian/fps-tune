@@ -186,6 +186,167 @@ public sealed class PerAppFilterTests : IDisposable
     }
 
     [Fact]
+    public void Holding_until_exit_cannot_transfer_a_filter_to_an_unrelated_process_reusing_the_pid()
+    {
+        var settings = SettingsService.Current;
+        var old = (settings.FilterWatcherEnabled, settings.FullscreenPresetEnabled, settings.FilterRestoreOnFocusLoss);
+        (settings.FilterWatcherEnabled, settings.FullscreenPresetEnabled, settings.FilterRestoreOnFocusLoss) = (true, false, false);
+        IccAppRuleStore.Save([Rule()]);
+        var current = new ForegroundAppInfo("game.exe", @"C:\Games\game.exe", "Game", 4321);
+        var restores = 0;
+        ForegroundFilterWatcher.ForegroundProcessOverride = () => current;
+        ForegroundFilterWatcher.DisplayOverride = () => "D1";
+        ForegroundFilterWatcher.ApplyOverride = _ => true;
+        ForegroundFilterWatcher.ProcessAliveOverride = _ => true;
+        ForegroundFilterWatcher.RestoreOverride = () => { restores++; return true; };
+        try
+        {
+            using var watcher = new ForegroundFilterWatcher();
+            watcher.Poll(); watcher.Poll();
+            Assert.NotNull(watcher.Status.ActivePreset);
+            current = new ForegroundAppInfo("other.exe", @"C:\Tasks\other.exe", "Other", 4321);
+            watcher.Poll();
+            Assert.Equal(1, restores);
+            Assert.Null(watcher.Status.ActivePreset);
+        }
+        finally { (settings.FilterWatcherEnabled, settings.FullscreenPresetEnabled, settings.FilterRestoreOnFocusLoss) = old; }
+    }
+
+    [Theory]
+    [InlineData("gamma")]
+    [InlineData("vibrance")]
+    [InlineData("icc")]
+    [InlineData("desktop-restore")]
+    [InlineData("delayed-reapply")]
+    public void Desktop_operations_cannot_claim_an_automatic_baseline_but_other_displays_are_free(string operation)
+    {
+        using var d = new MultiDisplayColorTests();
+        ScreenColorService.Apply(new(Brightness: 7), "A");
+        var desktop = d.Ramps["A"].ToArray();
+        PerAppFilterExecution.Apply("A", Rule());
+        DigitalVibranceService.SetPercent(80, "B");
+        Assert.Equal(80, d.Levels["B"]);
+        d.Writes.Clear();
+        Assert.Throws<InvalidOperationException>(() =>
+        {
+            switch (operation)
+            {
+                case "gamma": ScreenColorService.Apply(new(Brightness: 10), "A", startNewBaselineOnDrift: true); break;
+                case "vibrance": DigitalVibranceService.SetPercent(87, "A", true); break;
+                case "icc": IccFilterService.Apply(IccFilterPreset.Cool, "A", true); break;
+                case "desktop-restore": ColorWorkspaceService.Restore("A"); break;
+                case "delayed-reapply": ScreenColorService.EnsureRampSticks("A", 1, 0); break;
+            }
+        });
+        Assert.Empty(d.Writes);
+        PerAppFilterExecution.Restore("A");
+        Assert.Equal(desktop, d.Ramps["A"]);
+        Assert.Equal(30, d.Levels["A"]);
+        Assert.True(ScreenColorService.Restore("A"));
+        Assert.Equal(MultiDisplayColorTests.LinearRamp(), d.Ramps["A"]);
+    }
+
+    [Theory]
+    [InlineData("screen")]
+    [InlineData("vib")]
+    [InlineData("icc")]
+    public void Corrupt_scoped_backup_never_retires_the_automatic_owner_or_rebases_a_new_filter(string channel)
+    {
+        using var d = new MultiDisplayColorTests();
+        PerAppFilterExecution.Apply("A", Rule());
+        var path = Assert.Single(Directory.GetFiles(Path.Combine(d.Root, channel, "per-app"), "*.json"));
+        var valid = File.ReadAllText(path);
+        File.WriteAllText(path, "{broken");
+        Assert.Throws<InvalidOperationException>(() => PerAppFilterExecution.RestoreOnStartup());
+        Assert.True(PerAppFilterExecution.HasPending);
+        Assert.Equal("{broken", File.ReadAllText(path));
+        d.Writes.Clear();
+        Assert.Throws<InvalidOperationException>(() => PerAppFilterExecution.Apply("A", Rule(preset: "generated:Cool")));
+        Assert.Empty(d.Writes);
+        File.WriteAllText(path, valid);
+        Assert.True(PerAppFilterExecution.RestoreOnStartup());
+        Assert.Equal(30, d.Levels["A"]);
+        Assert.Equal(MultiDisplayColorTests.LinearRamp(), d.Ramps["A"]);
+        Assert.Equal(["a.icm"], d.Profiles["A"]);
+    }
+
+    [Theory]
+    [InlineData("screen")]
+    [InlineData("icc")]
+    [InlineData("vib")]
+    public void Missing_scoped_receipt_cannot_look_like_a_successful_restore(string channel)
+    {
+        using var d = new MultiDisplayColorTests();
+        PerAppFilterExecution.Apply("A", Rule());
+        var path = Assert.Single(Directory.GetFiles(Path.Combine(d.Root, channel, "per-app"), "*.json"));
+        var snapshot = File.ReadAllBytes(path);
+        File.Delete(path);
+        Assert.Throws<InvalidOperationException>(() => PerAppFilterExecution.RestoreOnStartup());
+        Assert.True(PerAppFilterExecution.HasPending);
+        File.WriteAllBytes(path, snapshot);
+        Assert.True(PerAppFilterExecution.RestoreOnStartup());
+        Assert.False(PerAppFilterExecution.HasPending);
+        Assert.Equal(30, d.Levels["A"]);
+        Assert.Equal(MultiDisplayColorTests.LinearRamp(), d.Ramps["A"]);
+        Assert.Equal(["a.icm"], d.Profiles["A"]);
+    }
+
+    [Fact]
+    public void Restoring_another_display_preserves_profiles_still_in_use_by_the_game()
+    {
+        using var d = new MultiDisplayColorTests();
+        PerAppFilterExecution.Apply("A", Rule());
+        var gameProfile = Path.Combine(d.Root, "colors", d.Profiles["A"].Last());
+        IccFilterService.Apply(IccFilterPreset.Cool, "B");
+        Assert.True(IccFilterService.Restore("B"));
+        Assert.True(File.Exists(gameProfile));
+        PerAppFilterExecution.Restore("A");
+        Assert.Equal(["a.icm"], d.Profiles["A"]);
+    }
+
+    [Fact]
+    public void Duplicate_owner_key_in_a_pending_receipt_does_not_authorize_recovery()
+    {
+        using var d = new MultiDisplayColorTests();
+        PerAppFilterExecution.Apply("A", Rule());
+        var file = Path.Combine(_root, "game-filters", "perapp-pending.json");
+        var original = File.ReadAllText(file);
+        File.WriteAllText(file, original.Insert(1, "\"Identity\":\"B\","));
+        d.Writes.Clear();
+        Assert.Throws<InvalidDataException>(() => PerAppFilterExecution.RestoreOnStartup());
+        Assert.True(PerAppFilterExecution.HasPending);
+        Assert.Empty(d.Writes);
+    }
+
+    [Fact]
+    public void A_stale_watcher_cannot_delete_a_successor_receipt_for_the_same_display()
+    {
+        using var d = new MultiDisplayColorTests();
+        var settings = SettingsService.Current;
+        var old = (settings.FilterWatcherEnabled, settings.FullscreenPresetEnabled);
+        (settings.FilterWatcherEnabled, settings.FullscreenPresetEnabled) = (true, false);
+        IccAppRuleStore.Save([Rule()]);
+        ForegroundFilterWatcher.ForegroundProcessOverride = () => new("game.exe");
+        ForegroundFilterWatcher.DisplayOverride = () => "A";
+        try
+        {
+            var watcher = new ForegroundFilterWatcher();
+            watcher.Poll(); watcher.Poll();
+            Assert.NotNull(watcher.Status.ActivePreset);
+            Assert.True(PerAppFilterExecution.RestoreOnStartup());
+            PerAppFilterExecution.Apply("A", Rule(preset: "generated:Cool", vibrance: 84));
+            d.Writes.Clear();
+            watcher.Dispose();
+            Assert.Empty(d.Writes);
+            Assert.True(PerAppFilterExecution.HasPending);
+            Assert.Equal(84, d.Levels["A"]);
+            PerAppFilterExecution.Restore("A");
+            Assert.Equal(30, d.Levels["A"]);
+        }
+        finally { (settings.FilterWatcherEnabled, settings.FullscreenPresetEnabled) = old; }
+    }
+
+    [Fact]
     public void Fullscreen_switch_suppresses_per_app_rules_without_reporting_a_fake_match()
     {
         var oldFull = SettingsService.Current.FullscreenPresetEnabled;

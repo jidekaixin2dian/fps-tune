@@ -31,7 +31,7 @@ internal static class ConsoleDashboardData
             var hardware = HardwareInfoService.Get();
             var physicalCores = HardwareInfoService.GetPhysicalCoreCount();
             var memoryTopology = HardwareInfoService.GetMemoryTopology();
-            var bottleneckChecks = BottleneckDiagnostics.BuildChecks();
+            var bottleneckChecks = BottleneckDiagnostics.BuildChecks(gamePath);
             var bottleneckIssues = bottleneckChecks
                 .Where(c => string.Equals(c.Status, "attention", StringComparison.OrdinalIgnoreCase))
                 .ToArray();
@@ -43,7 +43,7 @@ internal static class ConsoleDashboardData
             var gameKey = GameKey(gamePath);
             var recent = gameKey is null ? null : SelectRecent(GainArchiveService.LoadReadOnly(), gameKey,
                 Path.GetFileNameWithoutExtension(gamePath)!, GainArchiveService.CurrentMachineKey(),
-                GainArchiveService.CurrentFingerprint(), ReadLegacyGameKey, cancellationToken);
+                GainArchiveService.CurrentFingerprint(), ReadLegacyGameKey, cancellationToken, GainEnvironment.Read(gamePath));
             return new ConsoleDashboardSnapshot(
                 HardwareName(hardware.Cpu, "Str.CpuUnknown"), HardwareName(hardware.Gpu, "Str.GpuUnknown"),
                 Positive(hardware.RamGB), mode is { Width: > 0 } ? mode.Width : null,
@@ -110,12 +110,13 @@ internal static class ConsoleDashboardData
 
     internal static ConsoleDashboardComparison? SelectRecent(GainArchive archive, string gameKey, string gameId,
         string? machineKey, string fingerprint, Func<GainArchiveEntry, string?> legacyGameKey,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, GainEnvironment? environment = null)
     {
         foreach (var entry in archive.Entries.Where(entry => entry is not null).OrderByDescending(entry => entry.At))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (entry.At == default || !(entry.Verdict is "keep" or "rollback")
+                || environment?.ChangedFrom(entry.Environment) == true
                 || !string.Equals(entry.MachineFingerprint, fingerprint, StringComparison.Ordinal)
                 || Positive(entry.AvgBase) is not { } before || Positive(entry.AvgTest) is not { } after)
                 continue;

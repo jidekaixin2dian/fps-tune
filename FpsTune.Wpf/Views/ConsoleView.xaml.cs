@@ -39,7 +39,8 @@ public partial class ConsoleView : UserControl
         {
             var tuned = AppState.Items.Where(i => OptimizationCatalog.Items.FirstOrDefault(d => d.Id == i.Id)?.Available != false).ToArray();
             var tunedCount = tuned.Count(i => i.Optimized);
-            TunedText.Text = tuned.Length > 0 ? $"{tunedCount}/{tuned.Length}" : "—";
+            TunedText.Text = tuned.Length > 0 ? tunedCount.ToString() : "—";
+            TunedText.ToolTip = TunedLabelText.ToolTip = Str.T("Str.GuardTunedDetail", tunedCount, tuned.Length);
         }
         var count = DeltaPreparation.PendingItems(AppState.Items, GameReady).Count;
         var firstRun = !StateStore.HasSeenOnboarding;
@@ -49,14 +50,8 @@ public partial class ConsoleView : UserControl
                 ? Str.T("Str.FirstRunAdviceIntro", count)
                 : Str.T("Str.ConsoleReadyCount", count))
             : Str.T("Str.BasicsOk");
-        GameReadyText.Text = _preparing ? Str.T("Str.PrepareRunning")
-            : _locating || _refreshing ? Str.T("Str.LocatingAndDetecting")
-            : Str.T(GameLocated ? "Str.ConsoleGameFound" : "Str.ConsoleChooseGame");
-        GameStatusLed.SetResourceReference(System.Windows.Shapes.Shape.FillProperty,
-            GameLocated || _preparing ? "ConsoleAccentBrush" : "ConsolePanelBrush");
-        GameStatusLed.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,
-            GameLocated || _preparing ? "ConsoleAccentBrush" : "ConsoleMutedBrush");
-        GameReadyText.ToolTip = readiness;
+        _readiness = readiness;
+        UpdateGuard();
         LocateDeltaButton.Content = GameLocated && !GameReady ? Str.T("Str.RefreshDetect") : Str.T("Str.ConsoleLocateGame");
         PrepareDeltaButton.IsEnabled = GameLocated && !_refreshing && !_locating && !_preparing;
         PrepareDeltaButton.Content = count > 0
@@ -142,6 +137,12 @@ public partial class ConsoleView : UserControl
         if (Window.GetWindow(this) is MainWindow main) main.NavigateTo("backup");
     }
 
+    private void TriageCard_Click(object sender, RoutedEventArgs e)
+    {
+        var window = new TriageCardWindow { Owner = Window.GetWindow(this) };
+        window.ShowDialog();
+    }
+
     public ConsoleView() : this(new GamePreparationService()) { }
     internal ConsoleView(GamePreparationService preparation, MemoryCleanupService? quickMemory = null,
         BackgroundMemoryService? quickBackground = null)
@@ -153,6 +154,7 @@ public partial class ConsoleView : UserControl
         Loaded += OnLoaded;
         Unloaded += (_, _) =>
         {
+            if (App.Guard is { } guard) guard.Changed -= UpdateGuard;
             GameContextService.GameSwitched -= OnGameContextSwitched;
             ConsoleDashboardData.ComparisonCompleted -= OnComparisonCompleted;
             _dashboardLoad?.Cancel();
@@ -165,6 +167,7 @@ public partial class ConsoleView : UserControl
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (App.Guard is { } guard) guard.Changed += UpdateGuard;
         GameContextService.GameSwitched += OnGameContextSwitched;
         ConsoleDashboardData.ComparisonCompleted += OnComparisonCompleted;
         RefreshGameSwitcher();

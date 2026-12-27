@@ -9,6 +9,35 @@ namespace FpsTune.Wpf.Tests;
 [Collection("BackupService serial")]
 public sealed class OperationReceiptTests : IDisposable
 {
+    [Theory]
+    [InlineData("0.8.0", "20260101", true, 1)]
+    [InlineData("0.9.4", "20260102", false, 0)]
+    [InlineData("1.6.2", "20260103", true, 1)]
+    public void Pre_journal_registry_receipt_is_consumed_once(string source, string date, bool existed, int original)
+    {
+        // Fixed legacy JSON, deliberately independent of the current BackupRecord serializer.
+        var path = Path.Combine(_dir, $"csharp-backup-{date}-000000-000-00000001.json");
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(path, $$"""
+            [{"Id":"transparency-off","Kind":"registry","Hive":"CurrentUser",
+              "Path":"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+              "Name":"EnableTransparency","ValueKind":"DWord","Existed":{{(existed ? "true" : "false")}},
+              "OldValue":{{(existed ? "1" : "null")}},"Restored":false}]
+            """);
+        object? current = 0;
+        int writes = 0;
+        RegistryHelper.SnapshotOverride = (_, _, _) => new(current != null, current, RegistryValueKind.DWord);
+        RegistryHelper.SetOverride = (_, _, name, value, _) => { Assert.Equal("EnableTransparency", name); writes++; current = value; };
+        RegistryHelper.DeleteOverride = (_, _, name) => { Assert.Equal("EnableTransparency", name); writes++; current = null; };
+        var first = BackupService.RestoreSystemBackups(["transparency-off"], path);
+        Assert.True(first.Failures.Count == 0, source + " " + string.Join(", ", first.Failures));
+        Assert.Single(first.Restored);
+        Assert.Equal(existed ? (object)original : null, current);
+        Assert.Empty(BackupService.RestoreSystemBackups(["transparency-off"]).Restored);
+        Assert.Equal(1, writes);
+        Assert.True(File.Exists(path + ".restored"));
+    }
+
     [Fact]
     public void Partially_enabled_game_mode_repairs_both_switches_and_restores_the_original_pair()
     {
@@ -124,6 +153,13 @@ public sealed class OperationReceiptTests : IDisposable
     [Fact]
     public void Unknown_legacy_power_target_does_not_block_known_registry_record()
     {
+        RegistryHelper.SnapshotOverride = (hive, path, name) =>
+        {
+            Assert.Equal(RegistryHive.CurrentUser, hive);
+            Assert.Equal(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", path);
+            Assert.Equal("EnableTransparency", name);
+            return new(true, 0, RegistryValueKind.DWord);
+        };
         Directory.CreateDirectory(_dir);
         var file = Path.Combine(_dir, "csharp-backup-mixed.json");
         File.WriteAllText(file, System.Text.Json.JsonSerializer.Serialize(new[]

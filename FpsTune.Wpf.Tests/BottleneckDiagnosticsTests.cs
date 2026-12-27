@@ -1,10 +1,116 @@
 using FpsTune.Wpf.Core;
+using FpsTune.Wpf.Services;
 using Xunit;
 
 namespace FpsTune.Wpf.Tests;
 
-public sealed class BottleneckDiagnosticsTests
+[Collection("BackupService serial")]
+public sealed class BottleneckDiagnosticsTests : IDisposable
 {
+    private readonly bool _headless = Str.HeadlessChinese;
+
+    public void Dispose()
+    {
+        Str.HeadlessChinese = _headless;
+        BottleneckDiagnostics.DisplayOverride = null;
+        BottleneckDiagnostics.FreePercentOverride = null;
+        BottleneckDiagnostics.MediaTypeOverride = null;
+    }
+
+    [Theory]
+    [InlineData(60, "attention")]
+    [InlineData(240, "ok")]
+    public void Refresh_uses_only_compatible_modes_at_the_current_resolution(int hz, string status)
+    {
+        Str.HeadlessChinese = true;
+        BottleneckDiagnostics.DisplayOverride = () => (new(2560, 1440, hz),
+            [new(2560, 1440, 60), new(1920, 1080, 360), new(2560, 1440, 240),
+             new(2560, 1440, 300, Flags: 2), new(2560, 1440, 480, Bits: 16)]);
+        var check = BottleneckDiagnostics.RefreshCheck();
+        Assert.Equal(status, check.Status);
+        Assert.Contains($"{hz} Hz", check.Message);
+        Assert.Contains("240 Hz", check.Message);
+        Assert.DoesNotContain("360 Hz", check.Message);
+    }
+
+    [Theory]
+    [InlineData(0, 240)]
+    [InlineData(120, 60)]
+    [InlineData(60, 0)]
+    [InlineData(60, -1)]
+    public void Unreliable_modes_are_not_reported_as_maximum(int hz, int maximum)
+    {
+        BottleneckDiagnostics.DisplayOverride = () => maximum < 0
+            ? throw new InvalidOperationException()
+            : (new(2560, 1440, hz), [new(1920, 1080, 360), new(2560, 1440, maximum)]);
+        var check = BottleneckDiagnostics.RefreshCheck();
+        Assert.Equal("attention", check.Status);
+        Assert.Equal(Str.T("Str.DiagRefreshUnknown"), check.Message);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData(@"Games\game.exe")]
+    [InlineData(@"D:game.exe")]
+    public void Missing_or_relative_game_does_not_measure_the_working_drive(string? gamePath)
+        => Assert.Empty(BottleneckDiagnostics.GameDiskChecks(gamePath));
+
+    [Theory]
+    [InlineData(0d, 3, "attention", "Str.DiagGameSpaceLow", "Str.DiagGameHdd")]
+    [InlineData(9.99, 4, "attention", "Str.DiagGameSpaceLow", "Str.DiagGameSsd")]
+    [InlineData(10d, 4, "ok", "Str.DiagGameSpaceOk", "Str.DiagGameSsd")]
+    [InlineData(100d, 0, "ok", "Str.DiagGameSpaceOk", "Str.DiagGameMediaUnknown")]
+    [InlineData(null, null, "attention", "Str.DiagGameSpaceUnknown", "Str.DiagGameMediaUnknown")]
+    [InlineData(-1d, 5, "attention", "Str.DiagGameSpaceUnknown", "Str.DiagGameMediaUnknown")]
+    public void Game_volume_checks_are_independent(double? percent, int? media, string status, string spaceKey, string mediaKey)
+    {
+        string? spaceRoot = null, mediaRoot = null;
+        BottleneckDiagnostics.FreePercentOverride = root => { spaceRoot = root; return percent; };
+        BottleneckDiagnostics.MediaTypeOverride = root => { mediaRoot = root; return media; };
+        var checks = BottleneckDiagnostics.GameDiskChecks(@"Z:\Games\demo.exe");
+        Assert.Equal(@"Z:\", spaceRoot);
+        Assert.Equal(spaceRoot, mediaRoot);
+        Assert.Equal(status, checks[0].Status);
+        Assert.Equal(Str.T(spaceKey, percent), checks[0].Message);
+        Assert.Equal(media == 4 ? "ok" : "attention", checks[1].Status);
+        Assert.Equal(Str.T(mediaKey), checks[1].Message);
+    }
+
+    [Fact]
+    public void Only_a_unique_matching_physical_disk_can_provide_the_medium()
+    {
+        Assert.Equal(4, BottleneckDiagnostics.ResolveMediaType("disk", [("other", 3), ("DISK", 4)]));
+        Assert.Null(BottleneckDiagnostics.ResolveMediaType("disk", [("other", 3)]));
+        Assert.Null(BottleneckDiagnostics.ResolveMediaType("", [("", 4)]));
+        Assert.Null(BottleneckDiagnostics.ResolveMediaType("disk", [("disk", null), ("disk", 4)]));
+        Assert.Null(BottleneckDiagnostics.ResolveMediaType("disk", [("disk", 3), ("disk", 4)]));
+    }
+
+    [Fact]
+    public void Low_space_does_not_round_up_to_the_threshold_and_missing_space_does_not_hide_hdd()
+    {
+        Str.HeadlessChinese = true;
+        BottleneckDiagnostics.FreePercentOverride = _ => 9.999;
+        BottleneckDiagnostics.MediaTypeOverride = _ => 3;
+        var low = BottleneckDiagnostics.GameDiskChecks(@"Z:\game.exe");
+        Assert.Equal(Str.T("Str.DiagGameSpaceLow", 9.99), low[0].Message);
+        BottleneckDiagnostics.FreePercentOverride = _ => throw new IOException();
+        var missing = BottleneckDiagnostics.GameDiskChecks(@"Z:\game.exe");
+        Assert.Equal(Str.T("Str.DiagGameSpaceUnknown"), missing[0].Message);
+        Assert.Contains("HDD", missing[1].Message);
+    }
+
+    [Fact]
+    public void Missing_management_assembly_preserves_the_low_space_warning()
+    {
+        BottleneckDiagnostics.FreePercentOverride = _ => 5;
+        BottleneckDiagnostics.MediaTypeOverride = _ => throw new FileNotFoundException();
+        var checks = BottleneckDiagnostics.GameDiskChecks(@"Z:\game.exe");
+        Assert.Equal(Str.T("Str.DiagGameSpaceLow", 5), checks[0].Message);
+        Assert.Equal(Str.T("Str.DiagGameMediaUnknown"), checks[1].Message);
+    }
+
     private static BottleneckSnapshot HealthySnapshot() => new(
         MaxFreqCapMHz: 0,
         HypervisorPresent: false,

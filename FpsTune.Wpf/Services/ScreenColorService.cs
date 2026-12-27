@@ -79,7 +79,11 @@ internal interface IScreenGammaApi
     void Write(IccDisplayInfo display, ushort[] ramp);
 }
 
-public sealed record ScreenColorState(bool Supported, string Detail, ScreenColorSettings Settings, bool Restorable);
+public sealed record ScreenColorState(bool Supported, string Detail, ScreenColorSettings Settings, bool Restorable)
+{
+    // A recovery receipt can outlive the curve actually loaded by Windows.
+    internal bool MatchesReceipt { get; init; }
+}
 
 /// <summary>SDR scan-out calibration. Keep the physical monitor identity and original ramp, never infer effect from an ICC association.</summary>
 public static class ScreenColorService
@@ -100,7 +104,7 @@ public static class ScreenColorService
 
     private static Receipt ParseReceipt(string json)
     {
-        var r = JsonSerializer.Deserialize<Receipt>(json);
+        var r = JsonSerializer.Deserialize<Receipt>(json, FilterWriteGuard.ReceiptJson);
         if (r is null || string.IsNullOrWhiteSpace(r.Identity) || r.Identity.Length > 4096 || r.Original?.Length != 768 || r.Expected?.Length != 768
             || r.Previous is not null && r.Previous.Length != 768 || r.Settings is null)
             throw new InvalidDataException(Str.T("Str.ColorBackupInvalid"));
@@ -111,7 +115,7 @@ public static class ScreenColorService
     private static Receipt? Load(string id)
     {
         var path = ReceiptPath(id);
-        if (!File.Exists(path)) return null;
+        if (!FilterWriteGuard.Exists(path)) return null;
         try
         {
             if (new FileInfo(path).Length > 100000) throw new InvalidDataException(Str.T("Str.ColorBackupLarge"));
@@ -122,6 +126,7 @@ public static class ScreenColorService
         }
         catch (Exception ex) when (ex is InvalidDataException or System.Text.Json.JsonException or IOException)
         {
+            if (FilterWriteGuard.IsAutomatic || ex is IOException) throw new InvalidDataException(Str.T("Str.ColorBackupInvalid"), ex);
             // 损坏的凭证留档后清掉，按无备份处理：否则这块屏的 Apply/Restore 永久卡死。
             try { AtomicFile.PreserveCorrupt(path); } catch { }
             try { File.Delete(path); } catch { }
@@ -149,7 +154,7 @@ public static class ScreenColorService
             var r = Load(id);
             return new(true, r is not null && !Owned(r, ramp) ? Str.T("Str.ColorNewBaselineHint") : r is null ? Str.T("Str.ColorChoose") : !Matches(ramp, r.Expected)
                 ? Str.T("Str.ColorOverwritten") : Str.T("Str.ColorVerified"),
-                r?.Settings ?? new(), r is not null);
+                r?.Settings ?? new(), r is not null) { MatchesReceipt = r != null && Matches(ramp, r.Expected) };
         }
         catch (Exception ex) { return new(false, ex.Message, new(), File.Exists(ReceiptPath(id))); }
     }
@@ -229,6 +234,7 @@ public static class ScreenColorService
     {
         settings.Validate();
         using var gate = SystemMutationGate.Acquire();
+        FilterWriteGuard.RequireDesktop(id);
         var display = Require(id);
         // Retire our old managed ICC preset before applying a scan-out effect. Preserve custom/vendor profiles.
         if (!preserveIcc && IccFilterService.HasManagedPreset(id) && IccFilterService.HasRestorableBackup(id))
@@ -248,6 +254,7 @@ public static class ScreenColorService
         r = r with { Expected = ramp, Settings = settings, Previous = current };
         Save(r);
         DisplayTopology.ValidateConnection(display);
+        FilterWriteGuard.Claim(FilterChannel.Gamma);
         Api.Write(display, ramp);
         if (!Matches(Api.Read(display), ramp)) throw new InvalidOperationException(Str.T("Str.ColorRefused"));
         Save(r with { Previous = null });
@@ -265,6 +272,7 @@ public static class ScreenColorService
         {
             Thread.Sleep(delayMs);
             using var gate = SystemMutationGate.Acquire();
+            FilterWriteGuard.RequireDesktop(id);
             var r = Load(id);
             if (r is null) return false;
             var display = Require(id);
@@ -281,12 +289,14 @@ public static class ScreenColorService
     public static bool Restore(string id)
     {
         using var gate = SystemMutationGate.Acquire();
+        FilterWriteGuard.RequireDesktop(id);
         var r = Load(id);
         if (r is null) return false;
         var display = Require(id);
         if (!Owned(r, Api.Read(display))) throw new InvalidOperationException(Str.T("Str.ColorRestoreDrift"));
         Api.Write(display, r.Original);
         if (!Matches(Api.Read(display), r.Original)) throw new InvalidOperationException(Str.T("Str.ColorRestoreFailed"));
+        FilterWriteGuard.Release(FilterChannel.Gamma);
         File.Delete(ReceiptPath(id));
         return true;
     }

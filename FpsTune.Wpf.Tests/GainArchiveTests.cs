@@ -40,6 +40,194 @@ public sealed class GainArchiveTests : IDisposable
             6, 6, 60, "backup.json", false, fingerprint);
 
     [Fact]
+    public void Schema_one_legacy_json_omits_detail_and_dedupes_after_read()
+    {
+        GainArchiveService.Append(Entry());
+        Assert.DoesNotContain("detailVerdict", File.ReadAllText(GainArchiveService.FilePath));
+        var archive = GainArchiveService.Load();
+        Assert.Equal(1, archive.SchemaVersion);
+        var entry = Assert.Single(archive.Entries);
+        Assert.Null(entry.DetailVerdict);
+        GainArchiveService.Append(entry with { At = entry.At.AddMinutes(1) });
+        Assert.Single(GainArchiveService.Load().Entries);
+        var detailed = entry with { DetailVerdict = VerdictCodes.VerdictConfirmed };
+        GainArchiveService.Append(detailed);
+        GainArchiveService.Append(detailed);
+        GainArchiveService.Append(detailed with { BackupFile = "other.json" });
+        var entries = GainArchiveService.Load().Entries;
+        Assert.Equal(3, entries.Count);
+        Assert.Equal(VerdictCodes.VerdictConfirmed, entries[1].DetailVerdict);
+    }
+
+    [Fact]
+    public void Rollback_marks_only_latest_matching_path_and_item_set_then_notifies()
+    {
+        var path = Path.Combine(_root, "snapshot.json");
+        var latest = Entry(verdict: "rollback") with
+        {
+            BackupFile = path, Items = ["sysmain", "wer-off"], DetailVerdict = VerdictCodes.VerdictHarmful
+        };
+        GainArchiveService.Append(latest);
+        GainArchiveService.Append(latest with { At = latest.At.AddDays(-1), AvgDiffPct = -2 });
+        GainArchiveService.Append(latest with { At = latest.At.AddDays(1), Items = ["sysmain"] });
+        GainArchiveService.Append(latest with { At = latest.At.AddDays(2), BackupFile = "other.json" });
+        GainArchiveService.Append(latest with { At = latest.At.AddDays(3), AvgDiffPct = -3, RolledBack = true });
+        var events = new List<GainArchive>();
+        void Changed() => events.Add(GainArchiveService.Load());
+        GainArchiveService.ArchiveChanged += Changed;
+        try
+        {
+            GainArchiveService.MarkRolledBack(null, latest.Items);
+            GainArchiveService.MarkRolledBack("bad\0path", latest.Items);
+            GainArchiveService.MarkRolledBack(path, []);
+            GainArchiveService.MarkRolledBack(path, ["wer-off"]);
+            Assert.Empty(events);
+            GainArchiveService.MarkRolledBack(Path.Combine(_root, ".", "SNAPSHOT.JSON"), ["wer-off", "sysmain"]);
+            var saved = Assert.Single(events);
+            Assert.Equal([true, false, false, false, true], saved.Entries.Select(e => e.RolledBack));
+            Assert.Equal(latest.DetailVerdict, saved.Entries[0].DetailVerdict);
+        }
+        finally { GainArchiveService.ArchiveChanged -= Changed; }
+    }
+
+    [Fact]
+    public void Concurrent_appends_and_rollback_do_not_lose_archived_results()
+    {
+        GainArchiveService.Append(Entry());
+        Parallel.Invoke(
+            () => GainArchiveService.MarkRolledBack("backup.json", ["sysmain"]),
+            () => GainArchiveService.Append(Entry(items: "other")),
+            () => GainArchiveService.Append(Entry(items: "third")));
+        var entries = GainArchiveService.Load().Entries;
+        Assert.Equal(3, entries.Count);
+        Assert.True(entries[0].RolledBack);
+    }
+
+    [Theory]
+    [InlineData("keep", null, false, "Str.VerdictBadge")]
+    [InlineData("keep", "confirmed", false, "Str.VerdictBadge")]
+    [InlineData("keep", "negligible", false, "Str.VerdictBadge")]
+    [InlineData("rollback", "confirmed", false, "Str.VerdictBadge")]
+    [InlineData("rollback", "negligible", false, "Str.VerdictBadgeNegligible")]
+    [InlineData("rollback", "negligible", true, "Str.VerdictBadgeNegligible")]
+    [InlineData("rollback", "harmful", false, "Str.VerdictBadgeRollback")]
+    [InlineData("rollback", "harmful", true, "Str.VerdictBadgeHarmfulRolledBack")]
+    [InlineData("rollback", "tradeoff", true, "Str.VerdictBadgeHarmfulRolledBack")]
+    [InlineData("rollback", "tradeoff", false, "Str.VerdictBadgeRollback")]
+    [InlineData("rollback", null, false, "Str.VerdictBadgeRollback")]
+    [InlineData("rollback", null, true, "Str.VerdictBadgeHarmfulRolledBack")]
+    [InlineData("insufficient", "uncertain", false, "Str.VerdictBadgeUncertain")]
+    [InlineData("insufficient", "insufficient", false, "Str.VerdictBadgeUncertain")]
+    [InlineData("insufficient", null, false, "Str.VerdictBadgeUncertain")]
+    public void GainBadges_distinguish_detailed_and_legacy_outcomes(string verdict, string? detail, bool rolledBack, string key)
+    {
+        var machineKey = GainArchiveService.CurrentMachineKey();
+        var entry = Entry(verdict: verdict) with { DetailVerdict = detail, RolledBack = rolledBack, MachineKey = machineKey };
+        Assert.Equal(Str.T(key, 5.0), GainBadges.For("sysmain", [entry], "GAME.EXE", currentMachineKey: machineKey));
+    }
+
+    [Fact]
+    public void GainBadges_ignore_combined_tests_other_games_installs_machines_and_old_drivers_before_selecting_latest()
+    {
+        var thisGameKey = ConsoleDashboardData.GameKey(@"C:\Games\A\game.exe")!;
+        var otherInstallKey = ConsoleDashboardData.GameKey(@"D:\Other\game.exe")!;
+        var local = Entry(verdict: "rollback") with { MachineKey = "this-pc", GameKey = thisGameKey };
+        var newer = Entry(offsetMinutes: 10) with { MachineKey = "this-pc", GameKey = thisGameKey };
+        GainArchiveEntry[] excluded =
+        [
+            newer with { Items = ["sysmain", "other"] },
+            newer with { MachineKey = "other-pc" },
+            newer with { MachineKey = null },
+            newer with { GameId = "other.exe" },
+            newer with { GameKey = otherInstallKey },
+            newer with { GameKey = null },
+            newer with { MachineFingerprint = "test-gpu|previous-driver|test-cpu|16" }
+        ];
+        string? Badge(IReadOnlyList<GainArchiveEntry> entries)
+            => GainBadges.For("sysmain", entries, "game.exe", local.MachineFingerprint, "this-pc", thisGameKey);
+        Assert.Null(Badge(excluded));
+        Assert.Equal(Str.T("Str.VerdictBadgeRollback"), Badge([.. excluded, local, Entry(offsetMinutes: -1) with { MachineKey = "this-pc", GameKey = thisGameKey }]));
+        Assert.Equal(Str.T("Str.VerdictBadge", 5.0), Badge([newer]));
+        Assert.Null(Badge([newer with { AvgDiffPct = null }]));
+        Assert.Null(Badge([newer with { AvgDiffPct = double.NaN, DetailVerdict = VerdictCodes.VerdictConfirmed }]));
+    }
+
+    [Fact]
+    public void Reimporting_pre_rollback_export_after_rollback_does_not_duplicate_entry()
+    {
+        var path = Path.Combine(_root, "snapshot.json");
+        GainArchiveService.Append(Entry(verdict: "rollback") with
+        {
+            BackupFile = path, DetailVerdict = VerdictCodes.VerdictHarmful
+        });
+        var exportPath = Path.Combine(_root, "before-rollback.json");
+        Assert.Equal(1, GainArchiveService.Export(exportPath));
+
+        GainArchiveService.MarkRolledBack(path, ["sysmain"]);
+        Assert.True(Assert.Single(GainArchiveService.Load().Entries).RolledBack);
+
+        var imported = GainArchiveService.Import(exportPath);
+        Assert.True(imported.Ok);
+        Assert.Equal(0, imported.NewCount);
+        Assert.Equal(1, imported.DuplicateCount);
+        var entry = Assert.Single(GainArchiveService.Load().Entries);
+        Assert.True(entry.RolledBack);
+    }
+
+    [Fact]
+    public void MarkRestoredFromResults_updates_archive_even_with_restored_suffix()
+    {
+        var path = Path.Combine(_root, "v2-backup-test.json");
+        GainArchiveService.Append(Entry(verdict: "rollback") with
+        {
+            BackupFile = path, DetailVerdict = VerdictCodes.VerdictHarmful
+        });
+        // 部分失败时不能误标已撤回
+        GainArchiveService.MarkRestoredFromResults([(path, "sysmain")], ["v2-backup-test.json / sysmain: denied"]);
+        Assert.False(Assert.Single(GainArchiveService.Load().Entries).RolledBack);
+
+        // 无失败且已落 .restored 后正确回写
+        GainArchiveService.MarkRestoredFromResults([(path + ".restored", "sysmain")], []);
+        Assert.True(Assert.Single(GainArchiveService.Load().Entries).RolledBack);
+    }
+
+    [Fact]
+    public void Import_merges_rolled_back_state_and_handles_internal_duplicates_without_crash()
+    {
+        var opts = new System.Text.Json.JsonSerializerOptions { PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase };
+        var path = Path.Combine(_root, "dup-import.json");
+        var first = Entry(verdict: "rollback") with { BackupFile = "b.json", DetailVerdict = VerdictCodes.VerdictHarmful, RolledBack = false };
+        var rolled = first with { At = first.At.AddMinutes(1), RolledBack = true };
+        File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new GainArchive(1, [first, rolled]), opts));
+
+        var preview = GainArchiveService.PreviewImport(path);
+        Assert.Equal(1, preview.NewCount);
+        Assert.Equal(1, preview.DuplicateCount);
+
+        var imported = GainArchiveService.Import(path);
+        Assert.True(imported.Ok);
+        Assert.Equal(1, imported.NewCount);
+        Assert.True(Assert.Single(GainArchiveService.Load().Entries).RolledBack);
+
+        // 本机已有未撤回，再导入仅含已撤回版本（NewCount==0）仍应升级 RolledBack
+        File.Delete(GainArchiveService.FilePath);
+        GainArchiveService.Append(first);
+        var onlyRolledPath = Path.Combine(_root, "only-rolled.json");
+        File.WriteAllText(onlyRolledPath, System.Text.Json.JsonSerializer.Serialize(new GainArchive(1, [rolled]), opts));
+        var mergeResult = GainArchiveService.Import(onlyRolledPath);
+        Assert.True(mergeResult.Ok);
+        Assert.Equal(0, mergeResult.NewCount);
+        Assert.True(Assert.Single(GainArchiveService.Load().Entries).RolledBack);
+    }
+
+    [Fact]
+    public void GainBadges_returns_null_when_no_game_is_selected()
+    {
+        var entry = Entry() with { MachineKey = "this-pc", GameKey = ConsoleDashboardData.GameKey(@"C:\Games\A\game.exe") };
+        Assert.Null(GainBadges.For("sysmain", [entry], "", entry.MachineFingerprint, "this-pc", null));
+    }
+
+    [Fact]
     public void Append_then_load_roundtrips_entry()
     {
         var entry = Entry(offsetMinutes: 0);

@@ -29,6 +29,19 @@ public sealed class GpuCounterMathTests
     }
 
     [Fact]
+    public void Independent_same_type_engines_and_total_instances_are_not_double_counted()
+    {
+        Assert.Equal(70, GpuCounterMath.AggregateGpuUtilization([
+            ("pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 55),
+            ("pid_2_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 15),
+            ("pid_2_luid_0x0_0x1_phys_0_eng_1_engtype_3D", 65)
+        ]));
+        Assert.Equal(100, GpuCounterMath.AggregateAdapterDedicatedBytes([
+            ("luid_0x0_0x1_phys_0", 100), ("_Total", 100)
+        ]));
+    }
+
+    [Fact]
     public void Bulk_snapshot_preserves_gpu_aggregation_semantics()
     {
         const string name = "pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_3D";

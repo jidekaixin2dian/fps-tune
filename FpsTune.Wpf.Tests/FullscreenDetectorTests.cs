@@ -479,6 +479,53 @@ public sealed class FullscreenDetectorTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Orchestrator_restores_the_old_screen_owner_before_the_other_channel_can_take_over()
+    {
+        var settings = SettingsService.Current;
+        settings.FilterWatcherEnabled = true;
+        settings.FullscreenPresetEnabled = false;
+        settings.FullscreenPresetOnlyForGames = false;
+        settings.FullscreenPresetChannel = "gamma";
+        settings.FullscreenPresetName = nameof(IccFilterPreset.Vivid);
+        DisplayTopology.Override = () => DisplayTopology.MarkIndependent([
+            new IccDisplayInfo(@"\\.\DISPLAY1", 123, 0, 0, "0001", true, DisplayId, "Screen A", true),
+        ]);
+        var gamma = new FakeGamma { Ramp = LinearRamp() };
+        TransientGamma.ApiOverride = gamma;
+        ScreenColorService.ApiOverride = gamma;
+        FullscreenPresetWatcher.ProbeFactory = () => new FakeProbe();
+        ForegroundFilterWatcher.ForegroundProcessOverride = () => new("cs2.exe");
+        ForegroundFilterWatcher.DisplayOverride = () => DisplayId;
+        IccAppRuleStore.Invalidate();
+        IccAppRuleStore.Save([new("cs2.exe", "", IncludeScreen: true, Screen: new(Brightness: 4))]);
+        try
+        {
+            using var session = new PerformanceSessionService();
+            using var guard = new GameSessionOrchestrator(session);
+            guard.PollScreen(false);
+            guard.PollScreen(false);
+            Assert.True(PerAppFilterExecution.HasPending);
+            settings.FullscreenPresetEnabled = true;
+            for (var i = 0; i < 4; i++) guard.PollScreen(false);
+            Assert.False(PerAppFilterExecution.HasPending);
+            Assert.True(FullscreenPendingStore.HasPending());
+            Assert.Equal(LinearRamp(), FullscreenPendingStore.Load()!.Original);
+            guard.PollScreen(true);
+            Assert.Equal(LinearRamp(), gamma.Ramp);
+            Assert.False(FullscreenPendingStore.HasPending());
+        }
+        finally
+        {
+            settings.FilterWatcherEnabled = settings.FullscreenPresetEnabled = false;
+            ScreenColorService.ApiOverride = null;
+            FullscreenPresetWatcher.ProbeFactory = null;
+            ForegroundFilterWatcher.ForegroundProcessOverride = null;
+            ForegroundFilterWatcher.DisplayOverride = null;
+            IccAppRuleStore.Invalidate();
+        }
+    }
+
     private static ushort[] LinearRamp() => Enumerable.Range(0, 768).Select(i => (ushort)((i % 256) * 257)).ToArray();
 
     /// <summary>驱动读回永远不一致（拒收曲线）：用来验证「拒收后回滚」的两条分支。</summary>
@@ -614,6 +661,58 @@ public sealed class FullscreenDetectorTests : IDisposable
         Assert.Equal(desktop, display.Profiles["A"]);
         Assert.True(IccFilterService.Restore("A"));
         Assert.Equal(new[] { "a.icm" }, display.Profiles["A"]);
+    }
+
+    [Fact]
+    public void Missing_fullscreen_icc_backup_preserves_the_marker_for_recovery()
+    {
+        using var display = new MultiDisplayColorTests();
+        FullscreenDetector.DisplayIdentityOverride = _ => "A";
+        EnableFullscreen(onlyForGames: false, channel: FullscreenPresetWatcher.ChannelIcc);
+        var watcher = new FullscreenPresetWatcher(new FakeProbe(), new FullscreenDebouncer(cooldown: TimeSpan.Zero));
+        for (var i = 0; i < 4; i++) watcher.Poll();
+        var path = Assert.Single(Directory.GetFiles(Path.Combine(display.Root, "icc", "fullscreen"), "backup-*.json"));
+        var saved = File.ReadAllBytes(path);
+        File.Delete(path);
+        watcher.Dispose();
+        Assert.True(FullscreenPendingStore.HasPending());
+        Assert.False(FullscreenPresetWatcher.RestoreOnStartup());
+        File.WriteAllBytes(path, saved);
+        Assert.True(FullscreenPresetWatcher.RestoreOnStartup());
+        Assert.Equal(["a.icm"], display.Profiles["A"]);
+    }
+
+    [Fact]
+    public void Fullscreen_disposal_cannot_restore_or_delete_a_replacement_receipt()
+    {
+        using var display = new MultiDisplayColorTests();
+        FullscreenDetector.DisplayIdentityOverride = _ => "A";
+        EnableFullscreen(onlyForGames: false, channel: FullscreenPresetWatcher.ChannelIcc);
+        var watcher = new FullscreenPresetWatcher(new FakeProbe(), new FullscreenDebouncer(cooldown: TimeSpan.Zero));
+        for (var i = 0; i < 4; i++) watcher.Poll();
+        var current = Assert.IsType<FullscreenPending>(FullscreenPendingStore.Load());
+        var newer = current with { AppliedAt = current.AppliedAt.AddSeconds(10) };
+        FullscreenPendingStore.Save(newer);
+        display.Writes.Clear();
+        watcher.Dispose();
+        Assert.Equal(newer, FullscreenPendingStore.Load());
+        Assert.Empty(display.Writes);
+    }
+
+    [Fact]
+    public void Fullscreen_receipt_blocks_program_and_manual_baseline_capture()
+    {
+        using var display = new MultiDisplayColorTests();
+        FullscreenDetector.DisplayIdentityOverride = _ => "A";
+        EnableFullscreen(onlyForGames: false, channel: FullscreenPresetWatcher.ChannelIcc);
+        using var watcher = new FullscreenPresetWatcher(new FakeProbe(), new FullscreenDebouncer(cooldown: TimeSpan.Zero));
+        for (var i = 0; i < 4; i++) watcher.Poll();
+        Assert.True(FullscreenPendingStore.HasPending());
+        display.Writes.Clear();
+        Assert.Throws<InvalidOperationException>(() => PerAppFilterExecution.Apply("A", new("game.exe", "generated:Warm")));
+        Assert.Throws<InvalidOperationException>(() => IccFilterService.Apply(IccFilterPreset.Cool, "A"));
+        Assert.Empty(display.Writes);
+        Assert.False(PerAppFilterExecution.HasPending);
     }
 
     [Fact]
@@ -761,6 +860,50 @@ public sealed class FullscreenDetectorTests : IDisposable
         Assert.False(FullscreenPresetWatcher.RestoreOnStartup());
         Assert.Equal(foreign, gamma.Ramp);
         Assert.True(File.Exists(FullscreenPendingStore.FilePath));
+    }
+
+    [Fact]
+    public void Simultaneous_program_and_fullscreen_claims_on_the_same_output_block_both_recovery_paths()
+    {
+        DisplayTopology.Override = () => DisplayTopology.MarkIndependent([
+            new IccDisplayInfo(@"\\.\DISPLAY1", 123, 0, 0, "0001", true, DisplayId, "Screen A", true),
+        ]);
+        var gamma = new FakeGamma { Ramp = LinearRamp() };
+        TransientGamma.ApiOverride = gamma;
+        var pending = TransientGamma.Apply(DisplayId, IccFilterPreset.Vivid);
+        var path = Path.Combine(_root, "game-filters", "perapp-pending.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, JsonSerializer.Serialize(new
+        {
+            SchemaVersion = 2, Identity = DisplayId, ProcessName = "fixture.exe", Preset = "test", CreatedAt = DateTime.Now
+        }));
+        Assert.Throws<InvalidOperationException>(() => PerAppFilterExecution.RestoreOnStartup());
+        Assert.False(FullscreenPresetWatcher.RestoreOnStartup());
+        Assert.Equal(1, gamma.Writes);
+        Assert.True(FullscreenPendingStore.HasPending());
+        Assert.True(File.Exists(path));
+        File.Delete(path);
+        Assert.True(FullscreenPresetWatcher.RestoreOnStartup());
+        Assert.Equal(pending.Original, gamma.Ramp);
+    }
+
+    [Fact]
+    public void Unknown_foreground_does_not_bypass_game_only_fullscreen_grace()
+    {
+        EnableFullscreen(onlyForGames: true);
+        DisplayTopology.Override = () => DisplayTopology.MarkIndependent([
+            new IccDisplayInfo(@"\\.\DISPLAY1", 123, 0, 0, "0001", true, DisplayId, "Screen A", true),
+        ]);
+        var gamma = new FakeGamma { Ramp = LinearRamp() };
+        TransientGamma.ApiOverride = gamma;
+        var probe = new FakeProbe();
+        using var watcher = new FullscreenPresetWatcher(probe, new FullscreenDebouncer(cooldown: TimeSpan.Zero));
+        for (var i = 0; i < 4; i++) watcher.Poll();
+        Assert.True(watcher.Applied);
+        probe.Window = 0;
+        for (var i = 0; i < 4; i++) watcher.Poll();
+        Assert.True(watcher.Applied);
+        Assert.Equal(1, gamma.Writes);
     }
 
     private static void EnableFullscreen(bool onlyForGames, bool enabled = true,

@@ -54,14 +54,18 @@ internal static partial class UpdateRecovery
     }
     private static void ValidatePackage(CachedUpdatePackage package)
     {
+        // The old writer never saved a directory marker, even for newer targets.
+        // Its default false cannot match a directory download in FindPackage.
         ValidId(package.Id);
         if (!UpdateService.TryNormalizeVersion(package.Version, out var number) || number != package.Version
-            || (UpdateService.RequiresDirectoryRelease(number) && !package.DirectoryInstaller)
             || !UpdateService.TryNormalizeVersion(package.Tag, out var tagNumber)
             || tagNumber != number || package.Hash is null || package.Hash.Length != 64 || !package.Hash.All(char.IsAsciiHexDigit))
             throw new InvalidDataException("Invalid cached update package.");
     }
     internal static void ValidateInfo(UpdateInfo info)
+        => ValidateInfo(info, legacyReceipt: false);
+
+    private static void ValidateInfo(UpdateInfo info, bool legacyReceipt)
     {
         if (!UpdateService.TryNormalizeVersion(info.Version, out var version) || version != info.Version
             || info.ReleaseTag is null
@@ -70,7 +74,8 @@ internal static partial class UpdateRecovery
         if (info.Url != UpdateService.ReleaseUrlPrefix + "tag/" + info.ReleaseTag
             || info.InstallerUrl != UpdateService.ReleaseAssetUrl(info.ReleaseTag, UpdateService.InstallerAssetName(version))
             || info.ChecksumUrl != UpdateService.ReleaseAssetUrl(info.ReleaseTag, UpdateService.ChecksumAssetName(version))
-            || ((info.LiteInstallerUrl is not null || UpdateService.RequiresDirectoryRelease(version)) && !UpdateService.HasDirectoryInstaller(info)))
+            || ((info.LiteInstallerUrl is not null || (!legacyReceipt && UpdateService.RequiresDirectoryRelease(version)))
+                && !UpdateService.HasDirectoryInstaller(info)))
             throw new InvalidDataException(Str.T("Str.UpdateUrlInvalid"));
     }
 
@@ -170,7 +175,9 @@ internal static partial class UpdateRecovery
                     if (Directory.Exists(directory) && !IsReparsePoint(directory)) queue.Enqueue(directory);
                 }
                 foreach (var name in new[] { "settings.json", "profiles.json", "games.json", "game-path.txt", "lang.txt", "onboarding.done",
-                    "experiment/state.json", "experiment/state-v2.json", "experiment/in-flight-v2.json", "experiment/wizard.json" })
+                    "experiment/state.json", "experiment/state-v2.json", "experiment/in-flight-v2.json", "experiment/wizard.json",
+                    "session/background-pending.json", "session/refresh-pending.json", "reboot-comparison.json", "reboot-rollback.json",
+                    "game-filters/perapp-pending.json", "fullscreen-preset/pending.json" })
                 {
                     var file = Path.Combine(source, name);
                     if (File.Exists(file) && !HasLinkedSegmentInsideRoot(source, file)) Copy(file);
@@ -265,9 +272,9 @@ internal static partial class UpdateRecovery
             if (new FileInfo(path).Length > 64 * 1024) return null;
             var attempt = JsonSerializer.Deserialize<UpdateAttempt>(File.ReadAllText(path));
             if (attempt is null || attempt.Id != id || attempt.Target is null || attempt.Mode is not ("upgrade" or "rollback")
-                || !UpdateService.TryNormalizeVersion(attempt.FromVersion, out _) || attempt.Status != "prepared"
+                || !UpdateService.TryNormalizeVersion(attempt.FromVersion, out var from) || attempt.Status != "prepared"
                 || attempt.Stage != "prepare" || attempt.Error is not null || attempt.ExitCode is not null) return null;
-            ValidateInfo(attempt.Target);
+            ValidateInfo(attempt.Target, legacyReceipt: Version.Parse(from) <= new Version(0, 8, 0));
             ValidId(attempt.PackageId);
             if (attempt.PreviousPackageId is not null) ValidId(attempt.PreviousPackageId);
             if (!Path.IsPathFullyQualified(attempt.InstallDirectory) || !ValidHash(attempt.SnapshotHash)

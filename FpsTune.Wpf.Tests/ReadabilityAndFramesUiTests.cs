@@ -506,6 +506,9 @@ public sealed class ReadabilityAndFramesUiTests
                 DlssFeedbackTests.PumpUntil(() => apply.IsEnabled && failureShown);
                 Assert.Equal(30, screens.Levels["A"]); Assert.Equal(original, File.ReadAllText(receipt));
                 Assert.Contains(Str.T("Str.DisplayWriteUnconfirmed"), state.Text);
+                Assert.Equal(30, slider.Value);
+                Assert.Null(page.ColorPanel.TargetVibranceDraft);
+                Assert.Equal(ScreenColorPanel.ColorPhase.Readback, page.ColorPanel.Phase);
             }
             finally { timer.Stop(); window.Close(); }
         });
@@ -605,7 +608,11 @@ public sealed class ReadabilityAndFramesUiTests
             var combo = (ComboBox)page.FindName("GameSwitcher");
             Assert.Single(((WrapPanel)page.FindName("RecentPagesPanel")).Children.OfType<Button>());
             var availableCount = OptimizationCatalog.Items.Count(d => d.Available);
-            Assert.Equal("0/" + availableCount, ((TextBlock)page.FindName("TunedText")).Text);
+            var tuned = (TextBlock)page.FindName("TunedText");
+            Assert.Equal("0", tuned.Text);
+            Assert.Equal(Str.T("Str.GuardTunedDetail", 0, availableCount), tuned.ToolTip);
+            Assert.Equal(Str.T("Str.GuardTitle", Str.T("Str.GuardOff")), ((TextBlock)page.FindName("GameReadyText")).Text);
+            Assert.Equal(Str.T("Str.NavSettings"), ((Button)page.FindName("GuardAction")).Content);
             Assert.Equal(Str.T("Str.Unavailable"), new OptimizationItemViewModel(unavailableItem).StatusText);
             var report = new List<object>(); var oldBusy = GameContextService.IsBusyProvider;
             try
@@ -618,7 +625,7 @@ public sealed class ReadabilityAndFramesUiTests
                     SettingsService.Current.ThemeMode = theme; ThemeManager.SetMode(theme); window.UpdateLayout();
                     var primary = ((WrapPanel)page.FindName("PreparationActions")).Children.OfType<Button>().Where(b => b.IsVisible).ToArray();
                     Assert.Equal(2, primary.Length); Assert.All(primary, b => Assert.Equal(44, b.ActualHeight));
-                    var actions = new[] { "StartPreparationButton", "ConfigurePreparationButton", "ComparisonButton", "UtilitiesButton" }
+                    var actions = new[] { "StartPreparationButton", "ConfigurePreparationButton", "ComparisonButton", "UtilitiesButton", "GuardAction" }
                         .Select(name => (Button)page.FindName(name)).ToArray();
                     var dockButtons = new[] { "DockHome", "DockGames", "DockSystem", "DockVisual", "DockSession", "DockMaintain" }
                         .Select(name => (RadioButton)window.FindName(name)).ToArray();

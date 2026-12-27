@@ -32,7 +32,7 @@ internal static class FilterSchemeApplier
     /// 记下「当前生效的滤镜方案」。只做记账：写盘失败不该让已经套好的桌面变失败，
     /// 下次套方案会再写一遍。
     /// </summary>
-    internal static void Remember(string schemeId)
+    internal static void Remember(string? schemeId)
     {
         try
         {

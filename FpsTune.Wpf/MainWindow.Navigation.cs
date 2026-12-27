@@ -276,6 +276,7 @@ public partial class MainWindow
     private void HookGameContextService()
     {
         GameContextService.IsBusyProvider = () => PageHost.Content is GameTuningWorkspace { IsBusy: true }
+            || PageHost.Content is GameLibraryView { Retesting: true }
             || _pageCache.TryGetValue("detect", out var page)
             && page is DetectView d && d.DetectionInFlight;
         GameContextService.GameSwitched += () =>

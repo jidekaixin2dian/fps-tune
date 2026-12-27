@@ -24,7 +24,47 @@ public partial class ComparisonCard : UserControl
     public ComparisonCard()
     {
         InitializeComponent();
-        Unloaded += (_, _) => _cancellation?.Cancel();
+        Loaded += (_, _) =>
+        {
+            GainArchiveService.ArchiveChanged += OnArchiveChanged;
+            SyncRollbackFromArchive();
+        };
+        Unloaded += (_, _) =>
+        {
+            GainArchiveService.ArchiveChanged -= OnArchiveChanged;
+            _cancellation?.Cancel();
+        };
+    }
+
+    private void OnArchiveChanged()
+        => Dispatcher.InvokeAsync(() => { if (IsLoaded) SyncRollbackFromArchive(); });
+
+    private void SyncRollbackFromArchive()
+    {
+        var result = _result;
+        if (_running || result is null || result.RolledBack || string.IsNullOrWhiteSpace(result.BackupFile) || result.AppliedIds.Count == 0)
+            return;
+        string? normalized;
+        try { normalized = Path.GetFullPath(result.BackupFile); }
+        catch { return; }
+        var ids = result.AppliedIds.ToHashSet(StringComparer.Ordinal);
+        var entries = GainArchiveService.LoadReadOnly().Entries;
+        var matched = entries.Any(e => e is { RolledBack: true, Items.Count: > 0 }
+            && ids.SetEquals(e.Items)
+            && !string.IsNullOrWhiteSpace(e.BackupFile)
+            && string.Equals(SafeFullPath(e.BackupFile), normalized, StringComparison.OrdinalIgnoreCase));
+        if (!matched) return;
+        _result = result with { RolledBack = true, RollbackError = null };
+        RollbackButton.Content = Str.T("Str.ComparisonRolledBack");
+        RollbackButton.IsEnabled = false;
+        if (result.Verdict is not null)
+            SetVerdictBadge(GainDecision.Rollback, "Str.ComparisonActionRolledBack");
+
+        static string? SafeFullPath(string path)
+        {
+            try { return Path.GetFullPath(path); }
+            catch { return null; }
+        }
     }
 
     /// <summary>对照流程是否在跑（宿主页面据此拒绝重复启动）。</summary>
@@ -36,28 +76,43 @@ public partial class ComparisonCard : UserControl
 
     /// <summary>开始一次对照。运行中重复调用被拒绝；完成后结果留在卡上直到下一次开始。</summary>
     internal async void Start(ComparisonRequest request,
-        Func<IReadOnlyList<string>, string?, CancellationToken, Task<ComparisonApplyOutcome>> apply,
-        Action? onFinished = null)
+        Func<IReadOnlyList<string>, string?, CancellationToken, Task<ComparisonApplyOutcome>>? apply,
+        Action? onFinished = null, Func<Task<bool>>? restartReview = null,
+        RebootComparison? resume = null)
     {
         if (_running) return;
         _running = true;
         _result = null;
         _gamePath = request.GamePath;
-        _lastSetup = null;
+        _lastSetup = resume?.Before?.Conditions?.Setup;
+        var restart = restartReview != null || resume != null;
+        ShowHeading(restart);
+        RestartPanel.Visibility = Visibility.Collapsed;
         using var cancellation = new CancellationTokenSource();
         _cancellation = cancellation;
         CancelComparisonButton.Visibility = Visibility.Visible;
         CancelComparisonButton.IsEnabled = true;
         RollbackButton.Visibility = Visibility.Collapsed;
         RollbackButton.Content = null;
+        ExportProofButton.Visibility = Visibility.Collapsed;
+        ExportProofButton.IsEnabled = false;
         ResultPanel.Visibility = Visibility.Collapsed;
         ResetStages();
         try
         {
-            var result = await ComparisonPlanner.RunAsync(request, cancellation.Token,
-                new StageProgress(this, Dispatcher), apply,
-                string.IsNullOrWhiteSpace(request.GamePath) ? null : ConfirmSetupAsync).ConfigureAwait(true);
-            if (result.Ok && result.Verdict is not null) ShowVerdict(result);
+            var progress = new StageProgress(this, Dispatcher);
+            var result = restart
+                ? await Task.Run(() => ComparisonPlanner.RunAsync(request, cancellation.Token,
+                    progress, null, ConfirmSetupAsync, restartReview, resume?.OperationId)).ConfigureAwait(true)
+                : await ComparisonPlanner.RunAsync(request, cancellation.Token, progress, apply,
+                    string.IsNullOrWhiteSpace(request.GamePath) ? null : ConfirmSetupAsync).ConfigureAwait(true);
+            if (result.WaitingForRestart) LoadPending();
+            else if (!result.Ok && restart && RebootComparison.Pending)
+            {
+                LoadPending();
+                StatusText.Text = PrivacyScrub.Sanitize(result.Error ?? "");
+            }
+            else if (result.Ok && result.Verdict is not null) ShowVerdict(result);
             else ShowFailure(result);
         }
         catch (OperationCanceledException)
@@ -66,6 +121,7 @@ public partial class ComparisonCard : UserControl
         }
         catch (Exception ex)
         {
+            if (restart && RebootComparison.Pending) LoadPending();
             StatusText.Text = Str.T("Str.ComparisonFailed", PrivacyScrub.Sanitize(ex.Message));
         }
         finally
@@ -86,17 +142,24 @@ public partial class ComparisonCard : UserControl
         {
             ct.ThrowIfCancellationRequested();
             _pendingSetup = prompt;
-            SetupPromptText.Text = Str.T(stage == ComparisonStage.Before
-                ? "Str.ComparisonSetupBefore" : "Str.ComparisonSetupAfter");
-            SetupScene.Text = _lastSetup?.Scene ?? (GameTuning.Identify(_gamePath) == CompetitiveGame.DeltaForce
-                ? Str.T("Str.ComparisonDefaultScene") : "");
-            SetupQuality.Text = _lastSetup?.Quality ?? "";
-            SetupFrameGeneration.SelectedIndex = (int)(_lastSetup?.FrameGeneration ?? ComparisonFrameGeneration.Unknown);
-            SetupValidation.Text = "";
-            SetupPanel.Visibility = Visibility.Visible;
-            SetupQuality.Focus();
+            PresentSetup(stage, _lastSetup);
         });
         return await prompt.Task.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    internal void PresentSetup(ComparisonStage stage, ComparisonSetup? previous)
+    {
+        RestartPanel.Visibility = Visibility.Collapsed;
+        CancelComparisonButton.Visibility = Visibility.Visible;
+        SetupPromptText.Text = Str.T(stage == ComparisonStage.Before
+            ? "Str.ComparisonSetupBefore" : "Str.ComparisonSetupAfter");
+        SetupScene.Text = previous?.Scene ?? (GameTuning.Identify(_gamePath) == CompetitiveGame.DeltaForce
+            ? Str.T("Str.ComparisonDefaultScene") : "");
+        SetupQuality.Text = previous?.Quality ?? "";
+        SetupFrameGeneration.SelectedIndex = (int)(previous?.FrameGeneration ?? ComparisonFrameGeneration.Unknown);
+        SetupValidation.Text = "";
+        SetupPanel.Visibility = Visibility.Visible;
+        SetupScene.Focus();
     }
 
     private void ConfirmSetup_Click(object sender, RoutedEventArgs e)
@@ -129,8 +192,10 @@ public partial class ComparisonCard : UserControl
     private async void Rollback_Click(object sender, RoutedEventArgs e)
     {
         var result = _result;
-        if (result is null || _running) return;
+        if (result is null || result.RolledBack || _running) return;
+        _running = true;
         RollbackButton.IsEnabled = false;
+        ExportProofButton.IsEnabled = false;
         StatusText.Text = Str.T("Str.ComparisonRollingBack");
         try
         {
@@ -138,20 +203,81 @@ public partial class ComparisonCard : UserControl
                 .ConfigureAwait(true);
             if (rollback.Ok)
             {
+                _result = result with { RolledBack = true, RollbackError = null };
                 RollbackButton.Content = Str.T("Str.ComparisonRolledBack");
-                StatusText.Text = Str.T("Str.ComparisonRollbackDone", rollback.RestoredCount);
+                StatusText.Text = result.AcrossReboot ? Str.T("Str.RebootRestored")
+                    : Str.T("Str.ComparisonRollbackDone", rollback.RestoredCount);
                 SetVerdictBadge(GainDecision.Rollback, "Str.ComparisonActionRolledBack");
             }
             else
             {
+                _result = result with { RollbackError = rollback.Error };
                 RollbackButton.IsEnabled = true;
                 StatusText.Text = Str.T("Str.ComparisonRollbackFailed", PrivacyScrub.Sanitize(rollback.Error ?? ""));
             }
         }
         catch (Exception ex)
         {
+            _result = result with { RollbackError = ex.Message };
             RollbackButton.IsEnabled = true;
             StatusText.Text = Str.T("Str.ComparisonRollbackFailed", PrivacyScrub.Sanitize(ex.Message));
+        }
+        finally
+        {
+            _running = false;
+            ExportProofButton.IsEnabled = _result?.Verdict is not null;
+        }
+    }
+
+    private async void ExportProof_Click(object sender, RoutedEventArgs e)
+    {
+        SyncRollbackFromArchive();
+        if (_running || _result?.Verdict is null) return;
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = Str.T("Str.ProofExportDialogTitle"),
+            Filter = Str.T("Str.ProofExportFilter"),
+            FilterIndex = 1,
+            FileName = Str.T("Str.ProofExportFileName", DateTime.Now),
+        };
+        if (dlg.ShowDialog(Window.GetWindow(this)) != true) return;
+        SyncRollbackFromArchive();
+        var result = _result;
+        if (_running || result?.Verdict is null) return;
+
+        var includeJson = dlg.FilterIndex == 1;
+        if (includeJson)
+        {
+            var jsonPath = ComparisonProofCard.JsonPathFor(dlg.FileName);
+            if (File.Exists(jsonPath) && !DialogService.Confirm(
+                Str.T("Str.ProofExportOverwriteJsonTitle"),
+                Str.T("Str.ProofExportOverwriteJsonBody", Path.GetFileName(jsonPath))))
+            {
+                includeJson = false;
+            }
+        }
+
+        _running = true;
+        var rollbackWasEnabled = RollbackButton.IsEnabled;
+        RollbackButton.IsEnabled = false;
+        ExportProofButton.IsEnabled = false;
+        try
+        {
+            var gamePath = _gamePath ?? AppState.GamePath;
+            var setup = _lastSetup;
+            var data = await Task.Run(() => ComparisonProofCard.FromComparison(result, gamePath, setup)).ConfigureAwait(true);
+            ComparisonProofCard.Export(data, dlg.FileName, includeJson: includeJson, darkTheme: ThemeManager.IsDarkResolved);
+            StatusText.Text = Str.T(includeJson ? "Str.ProofExportDone" : "Str.ProofExportDonePngOnly", Path.GetFileName(dlg.FileName));
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = PrivacyScrub.Sanitize(ex.Message);
+        }
+        finally
+        {
+            _running = false;
+            RollbackButton.IsEnabled = rollbackWasEnabled && _result is { RolledBack: false };
+            ExportProofButton.IsEnabled = _result?.Verdict is not null;
         }
     }
 
@@ -160,6 +286,11 @@ public partial class ComparisonCard : UserControl
     /// <summary>渲染一次完成的对照结论（宿主与测试共用）。</summary>
     internal void ShowVerdict(ComparisonResult result)
     {
+        RestartPanel.Visibility = Visibility.Collapsed;
+        SetupPanel.Visibility = CancelComparisonButton.Visibility = Visibility.Collapsed;
+        ShowHeading(result.AcrossReboot);
+        if (result.AcrossReboot)
+            ComparisonDescription.Text = Str.T("Str.RebootBoundary");
         _result = result;
         HighlightStage(ComparisonStage.Verdict);
         RenderVerdict(result);
@@ -236,6 +367,7 @@ public partial class ComparisonCard : UserControl
         if (result.FailedStage is { } stage)
             StageDot(stage).Background = (Brush)FindResource("DangerBrush");
         ResultPanel.Visibility = Visibility.Collapsed;
+        ExportProofButton.Visibility = Visibility.Collapsed;
         StatusText.Text = Str.T("Str.ComparisonFailed", PrivacyScrub.Sanitize(result.Error ?? ""));
         AppendRawCapture(result.Before, "Str.ComparisonStageBefore");
         AppendRawCapture(result.After, "Str.ComparisonStageAfter");
@@ -261,21 +393,24 @@ public partial class ComparisonCard : UserControl
             : "—";
         P1LowText.Text = FormatPercentDiff(verdict.Analysis.P1DiffPct);
         P99Text.Text = FormatPercentDiff(verdict.Analysis.P99DiffPct);
-        SampleNoteText.Text = Str.T("Str.ComparisonSampleNote",
+        SampleNoteText.Text = Str.T(result.AcrossReboot ? "Str.RebootSample" : "Str.ComparisonSampleNote",
             verdict.SegmentsBefore, verdict.SegmentsAfter,
             verdict.Analysis.RoundsBase + verdict.Analysis.RoundsTest);
         RenderFrameEvidence(result, verdict);
-        AdviceText.Text = Str.T(verdict.Decision switch
+        AdviceText.Visibility = result.AcrossReboot ? Visibility.Collapsed : Visibility.Visible;
+        AdviceText.Text = result.AcrossReboot ? "" : Str.T(verdict.Decision switch
         {
             GainDecision.Keep => "Str.ComparisonAdviceKeep",
             GainDecision.Rollback => "Str.ComparisonAdviceRollback",
             _ => "Str.ComparisonAdviceInsufficient",
         });
 
-        RollbackButton.Visibility = verdict.Decision == GainDecision.Keep || result.RolledBack
+        RollbackButton.Visibility = verdict.Decision == GainDecision.Keep && !result.AcrossReboot || result.RolledBack
             ? Visibility.Collapsed : Visibility.Visible;
         RollbackButton.Content = Str.T("Str.ComparisonRollbackNow");
         RollbackButton.IsEnabled = true;
+        ExportProofButton.Visibility = Visibility.Visible;
+        ExportProofButton.IsEnabled = true;
         StatusText.Text = result.Error is { } report
             ? PrivacyScrub.Sanitize(report) : Str.T("Str.ComparisonDone");
     }
@@ -326,7 +461,9 @@ public partial class ComparisonCard : UserControl
 
     private void SetVerdictBadge(GainDecision decision, string reasonKey)
     {
-        VerdictText.Text = Str.T(reasonKey);
+        VerdictText.Text = _result is { AcrossReboot: true, RolledBack: false, Verdict: { } verdict }
+            ? Str.T(RebootComparison.Label(verdict.Decision == GainDecision.Keep ? "keep" : verdict.Analysis.Verdict))
+            : Str.T(reasonKey);
         // 配色只用既有主题键：保留=强调色，回滚=危险色，证据不足=次级文字。
         var (fill, stroke) = decision switch
         {

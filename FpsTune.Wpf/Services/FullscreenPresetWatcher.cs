@@ -13,7 +13,7 @@ public sealed record FullscreenPresetStatus(bool Enabled, string? ProcessName, s
 /// 退出全屏即还原。与 <see cref="ForegroundFilterWatcher"/> 互斥——两个都开时本守护生效，
 /// 进程规则暂停（见 <see cref="SuppressesForegroundRules"/>）。
 ///
-/// 线程：单个 500 ms Timer + Interlocked 防重入；系统写入全部在 Timer 线程，
+/// 线程：由会话编排器驱动，Interlocked 防重入；系统写入全部在工作线程，
 /// UI 通知由调用方自行切 Dispatcher。所有写入复用 IccFilterService / TransientGamma
 /// 的备份、读回验证与 SystemMutationGate 跨进程互斥。
 /// </summary>
@@ -35,7 +35,9 @@ internal sealed class FullscreenPresetWatcher : IDisposable
 
     private readonly FullscreenDetector _detector;
     private readonly FullscreenDebouncer _debouncer;
-    private readonly System.Threading.Timer _timer;
+    internal Action? RequestUpdate { get; set; }
+    private int _reset;
+    internal bool Applied { get { lock (_gate) return _applied; } }
     private readonly object _gate = new();
 
     private bool _applied;
@@ -53,32 +55,17 @@ internal sealed class FullscreenPresetWatcher : IDisposable
     {
         _detector = new FullscreenDetector(probe ?? ProbeFactory?.Invoke() ?? new Win32ForegroundProbe());
         _debouncer = debouncer ?? new FullscreenDebouncer();
-        _timer = new System.Threading.Timer(TimerTick, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
 
     /// <summary>两个守护都开时以全屏方案为准，进程规则暂停（拍板结论，不做优先级链）。</summary>
     internal static bool SuppressesForegroundRules => SettingsService.Current.FullscreenPresetEnabled;
 
-    public void Start()
-    {
-        lock (_gate)
-        {
-            if (_disposed != 0) return;
-        }
-        // 上次异常退出可能把某一屏留在方案状态：先还原，再开始轮询。
-        RestoreOnStartup();
-        _timer.Change(TimeSpan.Zero, PollInterval);
-    }
-
-    /// <summary>设置或方案变化后立即重估，并清掉旧样本。</summary>
     internal void ApplySettings()
     {
-        _nextEngageAt = DateTime.MinValue; // 用户明确改设置：立即重试，不等退避
-        _debouncer.Reset();
-        Poll();
+        Interlocked.Exchange(ref _reset, 1);
+        if (RequestUpdate is { } request) request();
+        else Poll();
     }
-
-    private void TimerTick(object? state) => Poll();
 
     internal FullscreenPresetStatus Status
     {
@@ -97,14 +84,20 @@ internal sealed class FullscreenPresetWatcher : IDisposable
         }
     }
 
-    internal void Poll()
+    internal void Poll(bool suspend = false)
     {
         if (Volatile.Read(ref _disposed) != 0) return;
         if (Interlocked.Exchange(ref _polling, 1) != 0) return;
         try
         {
+            if (Interlocked.Exchange(ref _reset, 0) != 0)
+            {
+                _nextEngageAt = DateTime.MinValue;
+                _debouncer.Reset();
+                Disengage(Str.T("Str.FullscreenReasonRetarget"));
+            }
             var settings = SettingsService.Current;
-            if (!settings.FullscreenPresetEnabled)
+            if (suspend || !settings.FullscreenPresetEnabled)
             {
                 _debouncer.Reset();
                 Disengage(Str.T("Str.FullscreenReasonOff"));
@@ -128,7 +121,7 @@ internal sealed class FullscreenPresetWatcher : IDisposable
 
             // 只对已知游戏生效：非游戏全屏（视频、浏览器）按「不是全屏」处理，
             // 这样已生效的方案会被还原，符合用户预期。
-            if (settings.FullscreenPresetOnlyForGames
+            if (state != ForegroundScreenState.Unknown && settings.FullscreenPresetOnlyForGames
                 && !GamePathService.IsKnownGameExecutable(processName ?? string.Empty))
                 state = ForegroundScreenState.NotFullscreen;
 
@@ -136,7 +129,7 @@ internal sealed class FullscreenPresetWatcher : IDisposable
             {
                 // Engage 只在翻转 tick 被调用的旧写法，失败一次（去抖已提交但没套上）就再也不会重试。
                 // 已判定全屏但尚未生效时按退避重试；Engage 对同目标幂等，成功后这里不再触发。
-                if (_debouncer.Committed && !_applied && DateTime.UtcNow >= _nextEngageAt)
+                if (_debouncer.Committed && state is (ForegroundScreenState.FullscreenBorderless or ForegroundScreenState.FullscreenExclusive) && DateTime.UtcNow >= _nextEngageAt)
                     Engage(settings, preset, identity);
                 return;
             }
@@ -171,12 +164,13 @@ internal sealed class FullscreenPresetWatcher : IDisposable
         using var gate = SystemMutationGate.Acquire();
         if (!SettingsService.Current.FullscreenPresetEnabled || Volatile.Read(ref _disposed) != 0) return;
         // 换屏 / 换方案 / 换通道：先把上一次的改动还原干净再重来。
-        Disengage(Str.T("Str.FullscreenReasonRetarget"));
+        if (!Disengage(Str.T("Str.FullscreenReasonRetarget"))) return;
 
         // 还原失败留下的孤儿凭证（_applied 已清但 pending 还在）必须先消化掉：
         // 否则下面的 Apply 会把含真正原始 ramp 的凭证覆盖掉，用户桌面回不去。
         if (!_applied && FullscreenPendingStore.Load() is { } orphan)
         {
+            if (orphan.Owner?.OtherInstanceAlive == true) throw new InvalidOperationException(Str.T("Str.GuardOtherOwner"));
             RestoreChannel(orphan);
             FullscreenPendingStore.Delete();
             Record(AutoProfileActivityStore.KindInfo, Str.T("Str.FullscreenRestored", Str.T("Str.FullscreenReasonRetarget")));
@@ -195,6 +189,7 @@ internal sealed class FullscreenPresetWatcher : IDisposable
                 DateTime.Now, Owner: FilterRecoveryOwner.Current);
             FullscreenPendingStore.Save(pending);
             WithIccBackup(pending, () => IccFilterService.Apply(preset, target));
+            pending = pending with { IccReceipt = true };
         }
 
         lock (_gate)
@@ -213,16 +208,16 @@ internal sealed class FullscreenPresetWatcher : IDisposable
             Disengage(Str.T("Str.FullscreenReasonExit"));
     }
 
-    private void Disengage(string reason)
+    private bool Disengage(string reason)
     {
-        lock (_gate) { if (!_applied) return; }
+        lock (_gate) { if (!_applied) return true; }
         try
         {
             using var gate = SystemMutationGate.Acquire();
             FullscreenPending? pending;
             lock (_gate)
             {
-                if (!_applied) return;
+                if (!_applied) return true;
                 pending = _pending;
                 _applied = false;
                 _pending = null;
@@ -230,21 +225,29 @@ internal sealed class FullscreenPresetWatcher : IDisposable
                 _appliedPreset = null;
                 _appliedChannel = null;
             }
-            if (pending is null) return;
+            if (pending is null) return true;
+            var saved = FullscreenPendingStore.Load();
+            if (saved is null || saved.Owner?.OtherInstanceAlive == true
+                || (saved with { Original = pending.Original, Expected = pending.Expected }) != pending
+                || !saved.Original.AsSpan().SequenceEqual(pending.Original)
+                || !saved.Expected.AsSpan().SequenceEqual(pending.Expected))
+                throw new InvalidOperationException(Str.T("Str.GuardOtherOwner"));
 
-            var restored = RestoreChannel(pending);
+            var restored = RestoreChannel(saved);
             // 调用没抛异常 = 已还原或本来就没有可还原的改动，凭证可以清掉；
             // 抛异常（漂移/显示器变化/HDR）时保留凭证，交给下次启动或用户手动处理。
             FullscreenPendingStore.Delete();
             Record(AutoProfileActivityStore.KindInfo, restored
                 ? Str.T("Str.FullscreenRestored", reason)
                 : Str.T("Str.FullscreenRestoreNothing", reason));
+            return true;
         }
         catch (Exception ex)
         {
             _nextEngageAt = DateTime.UtcNow.Add(RetryBackoff);
             Record(AutoProfileActivityStore.KindFailed,
                 Str.T("Str.FullscreenRestoreFailed", reason + " " + PrivacyScrub.Sanitize(ex.Message)));
+            return false;
         }
     }
 
@@ -257,7 +260,7 @@ internal sealed class FullscreenPresetWatcher : IDisposable
             using var gate = SystemMutationGate.Acquire();
             var pending = FullscreenPendingStore.Load();
             if (pending is null) return false;
-            if (skipLiveOwner && pending.Owner?.IsAlive() == true) return false;
+            if (pending.Owner?.OtherInstanceAlive == true || skipLiveOwner && pending.Owner?.IsAlive() == true) return false;
             RestoreChannel(pending);
             FullscreenPendingStore.Delete();
             Record(AutoProfileActivityStore.KindInfo, Str.T("Str.FullscreenStartupRestored"));
@@ -288,13 +291,28 @@ internal sealed class FullscreenPresetWatcher : IDisposable
     {
         var previous = _useFullscreenIccBackups;
         _useFullscreenIccBackups = pending.Version == FullscreenPendingStore.CurrentVersion;
-        try { return action(); }
+        try
+        {
+            return FilterWriteGuard.Automatic(action, (channel, owned) =>
+            {
+                if (channel != FilterChannel.Icc || FullscreenPendingStore.Load() != pending)
+                    throw new InvalidOperationException(Str.T("Str.GuardOtherOwner"));
+                pending = pending with { IccReceipt = owned };
+                FullscreenPendingStore.Save(pending);
+            });
+        }
         finally { _useFullscreenIccBackups = previous; }
     }
 
     private static bool RestoreChannel(FullscreenPending pending)
-        => pending.Channel == ChannelGamma ? TransientGamma.Restore(pending)
-            : WithIccBackup(pending, () => IccFilterService.Restore(pending.Identity));
+    {
+        if (PerAppFilterExecution.Owns(pending.Identity))
+            throw new InvalidOperationException(Str.T("Str.GuardFilterOwned"));
+        if (pending.Channel == ChannelGamma) return TransientGamma.Restore(pending);
+        var restored = WithIccBackup(pending, () => IccFilterService.Restore(pending.Identity));
+        if (!restored && pending.IccReceipt) throw new InvalidOperationException(Str.T("Str.ColorBackupInvalid"));
+        return restored;
+    }
 
     private static string DisplayLabel(string identity)
     {
@@ -320,8 +338,6 @@ internal sealed class FullscreenPresetWatcher : IDisposable
         {
             if (Volatile.Read(ref _disposed) != 0) return;
             Volatile.Write(ref _disposed, 1);
-            _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
-            _timer.Dispose();
         }
         Disengage(Str.T("Str.FullscreenReasonExit"));
     }
