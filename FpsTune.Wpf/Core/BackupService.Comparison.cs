@@ -74,7 +74,7 @@ public static partial class BackupService
             throw new InvalidDataException(Str.T("Str.BackupTargetChanged"));
     }
 
-    internal static ComparisonRollbackResult RestoreComparison(RebootComparison job, bool explicitRetry)
+    internal static ComparisonRollbackResult RestoreComparison(RebootComparison job, bool explicitRetry, bool confirmedNoWrite = false)
     {
         using var gate = SystemMutationGate.Acquire();
         var file = ComparisonFile(job.BackupName);
@@ -84,6 +84,11 @@ public static partial class BackupService
         if (journal is not null && (journal.BackupFile != job.BackupName || journal.RecordId != job.ItemId ||
             journal.RecordIndex >= records.Count || RecordFingerprint(records[journal.RecordIndex]) != journal.RecordFingerprint))
             throw new InvalidDataException(Str.T("Str.BackupTargetChanged"));
+        // Only a live, matching apply result can attest that no write was attempted.
+        // A progress flag found after a crash is not sufficient evidence.
+        if (confirmedNoWrite && job.Step == RebootStep.Applying && journal is null &&
+            records.All(r => r is { Restored: true, MutationState: "unchanged" }))
+            return new(true, 0, null);
         var updated = false;
         foreach (var row in records)
         {
@@ -103,7 +108,11 @@ public static partial class BackupService
                 {
                     if (row.MutationState == "pending")
                     {
-                        SetComparisonTargets(row, job);
+                        // Older pending receipts have no per-field intent. New ones narrow
+                        // recovery to commands that were about to run before interruption.
+                        if (row is not ({ Kind: "power-tuning", PostBoostValue: not null } or
+                            { Kind: "power-aspm", PostAspmValue: not null }))
+                            SetComparisonTargets(row, job);
                         row.MutationState = "uncertain";
                         updated = true;
                     }

@@ -55,6 +55,8 @@ public sealed class BackupRecord
     public int? PostUsbValue { get; set; }
     public int? PostBoostValue { get; set; }
     public int? PostAspmValue { get; set; }
+    // In-memory callback on a freshly captured row only. Never deserialized from a backup.
+    internal Action<int, int>? SavePowerIntent { get; set; }
     public string? OldState { get; set; }
     public string? PostState { get; set; }
     public int? PostStartValue { get; set; }

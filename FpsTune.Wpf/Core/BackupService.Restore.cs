@@ -564,16 +564,28 @@ public static partial class BackupService
     private static void RestorePowerTuning(BackupRecord r)
     {
         RequirePowerTarget(r);
-        SetAcValue(r.TargetPlanGuid!, "2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226", r.OldUsbValue!.Value);
-        SetAcValue(r.TargetPlanGuid!, "54533251-82be-4824-96c1-47b60b740d00", "be337238-0d82-4146-a960-4f3749d470c7", r.OldBoostValue!.Value);
+        RestoreAcValue(r, "2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226", r.OldUsbValue!.Value, r.PostUsbValue);
+        RestoreAcValue(r, "54533251-82be-4824-96c1-47b60b740d00", "be337238-0d82-4146-a960-4f3749d470c7", r.OldBoostValue!.Value, r.PostBoostValue);
+        VerifyRestorableState(r, RequiredState.Original);
         ReapplyIfActive(r.TargetPlanGuid!);
     }
 
     private static void RestorePowerAspm(BackupRecord r)
     {
         RequirePowerTarget(r);
-        SetAcValue(r.TargetPlanGuid!, "501a4d13-42af-4429-9fd1-a8218c268e20", "ee12f906-d277-404b-b6da-e5fa1a576df5", r.OldAspmValue!.Value);
+        RestoreAcValue(r, "501a4d13-42af-4429-9fd1-a8218c268e20", "ee12f906-d277-404b-b6da-e5fa1a576df5", r.OldAspmValue!.Value, r.PostAspmValue);
+        VerifyRestorableState(r, RequiredState.Original);
         ReapplyIfActive(r.TargetPlanGuid!);
+    }
+
+    private static void RestoreAcValue(BackupRecord row, string group, string setting, int original, int? target)
+    {
+        var plan = row.TargetPlanGuid!;
+        var current = NativePowerSettings.ReadAc(plan, group, setting);
+        if (current == original) return;
+        if (row.MutationState != "legacy" && current != target)
+            throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+        SetAcValue(plan, group, setting, original);
     }
 
     private static void ReapplyIfActive(string plan)

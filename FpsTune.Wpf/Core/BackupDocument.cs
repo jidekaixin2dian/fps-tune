@@ -118,9 +118,33 @@ public static partial class BackupService
     {
         var records = ReadRecords(file, requireLocalOrigin: true);
         var captured = CreateBackupRecords(id, gamePath);
-        foreach (var record in captured) record.MutationState = "pending";
+        string? published = null;
+        foreach (var record in captured)
+        {
+            record.MutationState = "pending";
+            // Start with no authority to restore any field. Persist each intent separately
+            // so an interruption after USB cannot claim an unrelated boost change.
+            if (record.Kind is "power-tuning" or "power-aspm")
+            {
+                record.PostUsbValue = record.OldUsbValue;
+                record.PostBoostValue = record.OldBoostValue;
+                record.PostAspmValue = record.OldAspmValue;
+                record.SavePowerIntent = (index, value) =>
+                {
+                    if (File.ReadAllText(file) != published)
+                        throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+                    if (record.Kind == "power-aspm") record.PostAspmValue = value;
+                    else if (index == 0) record.PostUsbValue = value;
+                    else record.PostBoostValue = value;
+                    var next = SerializeRecords(file, records);
+                    AtomicFile.WriteAllTextDurable(file, next, new UTF8Encoding(false));
+                    published = next;
+                };
+            }
+        }
         records.AddRange(captured);
-        AtomicFile.WriteAllTextDurable(file, SerializeRecords(file, records), new UTF8Encoding(false));
+        published = SerializeRecords(file, records);
+        AtomicFile.WriteAllTextDurable(file, published, new UTF8Encoding(false));
         return captured;
     }
 
@@ -154,7 +178,8 @@ public static partial class BackupService
                 continue;
             }
             record.MutationState = result.Ok ? "applied" : "uncertain";
-            CapturePostState(record);
+            // Keep the exact authorized power values, never an external readback on failure.
+            if (record.Kind is not ("power-tuning" or "power-aspm")) CapturePostState(record);
             if (record.Kind == "power-plan" && result.Ok && result.Changed && record.CreatedPlanGuid is not null)
                 record.CreatedPlanFingerprint = NativePowerSettings.Fingerprint(record.CreatedPlanGuid);
         }

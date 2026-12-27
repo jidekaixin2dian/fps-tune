@@ -533,69 +533,86 @@ public static partial class NativeOptimizationEngine
         const string subProcessor = "54533251-82be-4824-96c1-47b60b740d00";
         const string perfBoostMode = "be337238-0d82-4146-a960-4f3749d470c7";
 
-        var applied = new List<string>();
-        var skipped = new List<string>();
-        var failures = new List<string>();
-        TrySetPowerIndex(plan, subUsb, usbSelectiveSuspend, "0", "USB3 链路省电", applied, skipped, failures);
-        TrySetPowerIndex(plan, subProcessor, perfBoostMode, "2", "处理器性能提升", applied, skipped, failures);
-
-        if (failures.Count > 0)
-            return (false, applied.Count > 0, false, "调整电源隐藏项失败：" + string.Join("；", failures));
-
-        if (applied.Count == 0)
-            return (true, false, true, $"平台不支持，已跳过：{string.Join("、", skipped)}");
-
-        var apply = NativeSystem.Run("powercfg.exe", "-setactive", plan);
-        if (!apply.Success)
-            return (false, applied.Count > 0, false, $"应用电源隐藏项失败：{NativeDetail(apply)}");
-
-        var message = $"已调整：{string.Join("、", applied)}";
-        if (skipped.Count > 0)
-            message += $"；平台不支持已跳过：{string.Join("、", skipped)}";
-        return (true, true, false, message);
+        if (backup.OldUsbValue is not int usb || backup.OldBoostValue is not int boost)
+            throw new BeforeWriteConflict();
+        return ApplyPowerIndices(plan, backup, [
+            new(subUsb, usbSelectiveSuspend, usb, 0, "USB3 链路省电"),
+            new(subProcessor, perfBoostMode, boost, 2, "处理器性能提升")
+        ]);
     }
 
     private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyPcieAspmOff(BackupRecord? backup)
     {
-        var plan = backup?.TargetPlanGuid ?? throw new InvalidOperationException("A durable target plan is required.");
-        // SUB_PCIEXPRESS\ASPM = 0（None）。GUID 来自 Microsoft Learn《Link state power management》。
-        const string subPciExpress = "501a4d13-42af-4429-9fd1-a8218c268e20";
-        const string aspm = "ee12f906-d277-404b-b6da-e5fa1a576df5";
+        if (backup?.TargetPlanGuid is not { } plan || backup.OldAspmValue is not int aspm)
+            throw new BeforeWriteConflict();
+        return ApplyPowerIndices(plan, backup, [
+            new("501a4d13-42af-4429-9fd1-a8218c268e20", "ee12f906-d277-404b-b6da-e5fa1a576df5", aspm, 0, "PCIe")
+        ]);
+    }
 
+    private sealed record PowerIndex(string Group, string Setting, int Original, int Target, string Label);
+
+    private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyPowerIndices(
+        string plan, BackupRecord backup, PowerIndex[] settings)
+    {
+        var saveIntent = backup.SavePowerIntent ?? throw new BeforeWriteConflict();
+        var expected = settings.Select(s => s.Original).ToArray();
         var applied = new List<string>();
         var skipped = new List<string>();
-        var failures = new List<string>();
-        TrySetPowerIndex(plan, subPciExpress, aspm, "0", "PCIe", applied, skipped, failures);
+        void CheckSnapshot()
+        {
+            // Before the first command, an unreadable or changed snapshot is a zero-write
+            // conflict. Later failures must keep the partial operation recoverable.
+            try
+            {
+                for (var i = 0; i < settings.Length; i++)
+                    if (NativePowerSettings.ReadAc(plan, settings[i].Group, settings[i].Setting) != expected[i])
+                        throw new ReadbackFailure();
+                if (!string.Equals(NativeSystem.GetActivePowerSchemeGuid(), plan, StringComparison.OrdinalIgnoreCase))
+                    throw new ReadbackFailure();
+            }
+            catch (Exception) when (applied.Count == 0) { throw new BeforeWriteConflict(); }
+        }
 
-        if (failures.Count > 0)
-            return (false, applied.Count > 0, false, Str.T("Str.PcieAspmFail", string.Join("; ", failures)));
-        if (applied.Count == 0)
-            return (true, false, true, Str.T("Str.PowerSkippedUnsupported", string.Join("; ", skipped)));
-
-        var apply = NativeSystem.Run("powercfg.exe", "-setactive", plan);
-        if (!apply.Success)
-            return (false, applied.Count > 0, false, Str.T("Str.PowerApplyFail", NativeDetail(apply)));
-        return (true, true, false, Str.T("Str.PcieAspmOffDone"));
-    }
-
-    // 只有 powercfg 明确报告“设置不存在/不支持”时才跳过；访问拒绝等不能伪装成兼容性问题。
-    private static void TrySetPowerIndex(
-        string plan, string subgroup, string setting, string value, string label,
-        List<string> applied, List<string> skipped, List<string> failures)
-    {
-        var r = NativeSystem.Run("powercfg.exe", "-setacvalueindex", plan, subgroup, setting, value);
-        if (r.Success)
-            applied.Add(label);
-        else
-            AddPowerSettingFailure(label, r, skipped, failures);
-    }
-
-    private static void AddPowerSettingFailure(string label, NativeResult result, List<string> skipped, List<string> failures)
-    {
-        if (IsPowerSettingUnsupported(result))
-            skipped.Add(label);
-        else
-            failures.Add($"{label}（{NativeDetail(result)}）");
+        CheckSnapshot();
+        for (var i = 0; i < settings.Length; i++)
+        {
+            var setting = settings[i];
+            if (setting.Original == setting.Target) continue;
+            if (i > 0) CheckSnapshot();
+            saveIntent(i, setting.Target);
+            try { CheckSnapshot(); }
+            catch
+            {
+                // No command was dispatched. Drop this field even if the new external
+                // value happens to equal the planned target.
+                saveIntent(i, setting.Original);
+                throw;
+            }
+            var result = NativeSystem.Run("powercfg.exe", "-setacvalueindex", plan, setting.Group,
+                setting.Setting, setting.Target.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (!result.Success)
+            {
+                var unsupported = IsPowerSettingUnsupported(result);
+                if (!result.Started || unsupported) saveIntent(i, setting.Original);
+                if (!unsupported) throw new NativeExecutionException(result, previousWrite: applied.Count != 0);
+                skipped.Add(setting.Label);
+                CheckSnapshot();
+                continue;
+            }
+            applied.Add(setting.Label);
+            expected[i] = setting.Target;
+            CheckSnapshot();
+        }
+        var skippedMessage = Str.T("Str.PowerSkippedUnsupported", string.Join("、", skipped));
+        if (applied.Count == 0) return skipped.Count == 0
+            ? (true, false, false, AlreadyDoneMessage) : (true, false, true, skippedMessage);
+        CheckSnapshot();
+        var activate = NativeSystem.Run("powercfg.exe", "-setactive", plan);
+        if (!activate.Success) throw new NativeExecutionException(activate, previousWrite: true);
+        CheckSnapshot();
+        var message = backup.Kind == "power-aspm" ? Str.T("Str.PcieAspmOffDone") : $"已调整：{string.Join("、", applied)}";
+        return (true, true, false, skipped.Count == 0 ? message : message + " · " + skippedMessage);
     }
 
     internal static bool IsPowerSettingUnsupported(NativeResult result)

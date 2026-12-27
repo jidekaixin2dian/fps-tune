@@ -6,7 +6,7 @@ using Xunit;
 namespace FpsTune.Wpf.Tests;
 
 // Local, deterministic PresentMon-shaped traces. The real durable backup and comparison
-// logic run against a single fake DWORD. No process, reboot, driver or service is involved.
+// logic run against fake registry and power settings. No real system settings are changed.
 [Collection("BackupService serial")]
 public sealed class RebootComparisonReplayTests : IDisposable
 {
@@ -691,6 +691,202 @@ public sealed class RebootComparisonReplayTests : IDisposable
         Assert.False(RebootComparison.Pending);
     }
 
+    [Fact]
+    public async Task Zero_write_conflict_releases_the_comparison_without_reverting_an_external_change()
+    {
+        var reads = 0;
+        RegistryHelper.SnapshotOverride = (_, _, name) =>
+        {
+            if (name == "HwSchMode" && ++reads == 2) _current = 2;
+            return new(true, _current, RegistryValueKind.DWord);
+        };
+        var result = await Run();
+        Assert.Equal("apply-failed", result.ReasonCode);
+        Assert.Empty(result.AppliedIds);
+        Assert.False(result.RolledBack);
+        Assert.Equal(0, _writes);
+        Assert.Equal(2, _current);
+        Assert.False(RebootComparison.Pending);
+        Assert.Equal("review-cancelled", (await Run(reviewed: false)).ReasonCode);
+    }
+
+    private sealed class PowerFixture
+    {
+        internal const string Plan = "381b4222-f694-41f0-9685-ff5bb260df2e";
+        internal const string Other = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+        internal string Active = Plan;
+        internal int Aspm = 2, Usb = 1, Boost = 1;
+        internal readonly List<string> Writes = [];
+        internal Action? AfterFirstRead, AfterFirstWrite;
+        internal Action<string>? AfterRead;
+        internal bool UsbUnsupported;
+
+        internal PowerFixture()
+        {
+            NativePowerSettings.ReadOverride = (plan, _, key) =>
+            {
+                Assert.Equal(Plan, plan);
+                var value = key[..4] switch { "ee12" => Aspm, "48e6" => Usb, "be33" => Boost, _ => throw new InvalidDataException() };
+                var callback = AfterFirstRead;
+                AfterFirstRead = null;
+                callback?.Invoke();
+                AfterRead?.Invoke(key[..4]);
+                return value;
+            };
+            NativeSystem.RunOverride = (exe, args) =>
+            {
+                Assert.Equal("powercfg.exe", exe);
+                if (args[0] == "-getactivescheme") return new(0, Active, "");
+                Assert.Equal(Plan, args[1]);
+                if (args[0] == "-setactive") { Writes.Add("activate"); Active = args[1]; }
+                else
+                {
+                    Assert.Equal("-setacvalueindex", args[0]);
+                    var key = args[3][..4];
+                    if (UsbUnsupported && key == "48e6") return new(1, "", "not supported");
+                    Writes.Add(key + "=" + args[4]);
+                    var value = int.Parse(args[4]);
+                    switch (key)
+                    {
+                        case "ee12": Aspm = value; break;
+                        case "48e6": Usb = value; break;
+                        case "be33": Boost = value; break;
+                        default: throw new InvalidDataException();
+                    }
+                    if (Writes.Count == 1) AfterFirstWrite?.Invoke();
+                }
+                return new(0, "", "");
+            };
+        }
+    }
+
+    [Theory]
+    [InlineData("pcie-aspm-off")]
+    [InlineData("power-tuning")]
+    public async Task Power_replay_skips_already_effective_settings(string id)
+    {
+        var power = new PowerFixture { Aspm = 0, Usb = 0, Boost = 2 };
+        var result = await Run(request: _request with { Items = [id] });
+        Assert.Equal("no-changes", result.ReasonCode);
+        Assert.Empty(power.Writes);
+        Assert.Empty(result.AppliedIds);
+        Assert.False(result.RolledBack);
+        Assert.False(result.WaitingForRestart);
+        Assert.False(RebootComparison.Pending);
+    }
+
+    [Theory]
+    [InlineData("pcie-aspm-off", true)]
+    [InlineData("pcie-aspm-off", false)]
+    [InlineData("power-tuning", true)]
+    [InlineData("power-tuning", false)]
+    public async Task Power_replay_rechecks_plan_and_snapshot_before_writing(string id, bool switchPlan)
+    {
+        var power = new PowerFixture();
+        power.AfterFirstRead = () =>
+        {
+            if (switchPlan) power.Active = PowerFixture.Other;
+            else if (id == "pcie-aspm-off") power.Aspm = 1;
+            else power.Usb = 0;
+        };
+        var result = await Run(request: _request with { Items = [id] });
+        Assert.Empty(power.Writes);
+        Assert.Equal("apply-failed", result.ReasonCode);
+        Assert.False(RebootComparison.Pending);
+    }
+
+    [Theory]
+    [InlineData("pcie-aspm-off")]
+    [InlineData("power-tuning")]
+    public async Task Power_replay_never_reactivates_a_plan_switched_after_the_first_write(string id)
+    {
+        var power = new PowerFixture();
+        power.AfterFirstWrite = () => power.Active = PowerFixture.Other;
+        var result = await Run(request: _request with { Items = [id] });
+        Assert.Equal("apply-failed", result.ReasonCode);
+        Assert.True(result.RolledBack, result.Error);
+        Assert.Equal(PowerFixture.Other, power.Active);
+        Assert.DoesNotContain("activate", power.Writes);
+        Assert.DoesNotContain("be33=2", power.Writes);
+        Assert.Equal((2, 1, 1), (power.Aspm, power.Usb, power.Boost));
+        Assert.False(RebootComparison.Pending);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task Power_replay_does_not_claim_external_boost_after_a_partial_write(int external)
+    {
+        var power = new PowerFixture();
+        power.AfterFirstWrite = () => power.Boost = external;
+        var result = await Run(request: _request with { Items = ["power-tuning"] });
+        Assert.False(result.Ok);
+        Assert.Equal(["48e6=0"], power.Writes);
+        Assert.Equal(external, power.Boost);
+        var job = RebootComparison.Load();
+        Assert.False(ComparisonPlanner.RollbackPending(job.OperationId).Ok);
+        Assert.Equal(["48e6=0"], power.Writes);
+        power.Boost = 1;
+        Assert.True(ComparisonPlanner.RollbackPending(job.OperationId).Ok);
+        Assert.Equal(1, power.Usb);
+        Assert.False(RebootComparison.Pending);
+    }
+
+    [Fact]
+    public async Task Power_replay_does_not_claim_boost_changed_between_verification_and_dispatch()
+    {
+        var power = new PowerFixture();
+        power.AfterRead = key =>
+        {
+            if (key != "be33" || power.Writes.Count != 1) return;
+            power.AfterRead = null;
+            power.Boost = 2;
+        };
+        var result = await Run(request: _request with { Items = ["power-tuning"] });
+        Assert.False(result.Ok);
+        Assert.Equal(["48e6=0"], power.Writes);
+        Assert.Equal(2, power.Boost);
+        var job = RebootComparison.Load();
+        var file = BackupService.ComparisonFile(job.BackupName);
+        var json = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(file))!;
+        var row = json["Records"]![0]!;
+        Assert.Equal(1, row["PostBoostValue"]!.GetValue<int>());
+        // Simulate interruption before finalizing the partial operation.
+        row["MutationState"] = "pending";
+        File.WriteAllText(file, json.ToJsonString());
+        Assert.False(ComparisonPlanner.RollbackPending(job.OperationId).Ok);
+        Assert.Equal(["48e6=0"], power.Writes);
+        power.Boost = 1;
+        Assert.True(ComparisonPlanner.RollbackPending(job.OperationId).Ok);
+        Assert.Equal(["48e6=0", "48e6=1", "activate"], power.Writes);
+    }
+
+    [Fact]
+    public async Task Power_replay_skips_only_the_unsupported_setting_in_an_ordinary_apply()
+    {
+        var power = new PowerFixture { UsbUnsupported = true };
+        var receipt = await NativeOptimizationEngine.ApplyItemsWithReceiptAsync(["power-tuning"], null);
+        Assert.True(Assert.Single(receipt.Results) is { Ok: true, Changed: true, Skipped: false });
+        Assert.Equal(["be33=2", "activate"], power.Writes);
+        var row = Assert.Single(BackupService.ReadRecords(receipt.BackupFile));
+        Assert.Equal(1, row.PostUsbValue);
+        Assert.Equal(2, row.PostBoostValue);
+        Assert.Empty(BackupService.RestoreOperationBackup(receipt.BackupFile, ["power-tuning"]).Failures);
+        Assert.Equal(["be33=2", "activate", "be33=1", "activate"], power.Writes);
+    }
+
+    [Fact]
+    public async Task Power_replay_writes_only_the_changed_field_and_can_restore_it()
+    {
+        var power = new PowerFixture { Usb = 0 };
+        var result = await Run(request: _request with { Items = ["power-tuning"] });
+        Assert.True(result.WaitingForRestart, result.Error);
+        Assert.Equal(["be33=2", "activate"], power.Writes);
+        Assert.True(ComparisonPlanner.RollbackPending(RebootComparison.Load().OperationId).Ok);
+        Assert.Equal(["be33=2", "activate", "be33=1", "activate"], power.Writes);
+        Assert.False(RebootComparison.Pending);
+    }
+
     public void Dispose()
     {
         UserDataPaths.RootOverride = null;
@@ -702,6 +898,8 @@ public sealed class RebootComparisonReplayTests : IDisposable
         RegistryHelper.KeyExistsOverride = null;
         RegistryHelper.SetOverride = null;
         RegistryHelper.DeleteOverride = null;
+        NativeSystem.RunOverride = null;
+        NativePowerSettings.ReadOverride = null;
         ComparisonPlanner.CaptureOverride = null;
         ComparisonPlanner.ArchiveEntryOverride = null;
         if (Directory.Exists(_root)) Directory.Delete(_root, true);

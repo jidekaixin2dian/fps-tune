@@ -16,6 +16,7 @@ public static partial class ComparisonPlanner
         var stage = ComparisonStage.Before;
         CaptureRun? before = null, after = null;
         RebootComparison? job = null;
+        var confirmedNoWrite = false;
         try
         {
             if (lease is null) return Fail("Str.RebootAlreadyPending", "busy");
@@ -86,9 +87,10 @@ public static partial class ComparisonPlanner
                     // The queue writer consumes this in-memory value, even if settings change.
                     if (applying.QueueDepth is int depth) captured.Single().PostValue = depth;
                 }).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
                 if (job is null || receipt.OperationId != job.OperationId)
                     return Fail("Str.ComparisonBackupMissing", "no-backup");
+                confirmedNoWrite = receipt.Results is [{ Write: WriteState.None } result] && result.Id == id;
+                ct.ThrowIfCancellationRequested();
                 if (receipt.FailedCount > 0)
                     return Fail(null, "apply-failed", Str.T("Str.ComparisonApplyFailed", receipt.Results.First().Message));
                 if (receipt.RebootIds is not [var changed] || changed != id)
@@ -183,11 +185,11 @@ public static partial class ComparisonPlanner
 
         ComparisonResult Fail(string? key, string reason, string? error = null)
         {
-            var restored = job is null ? null : RestoreJob(job);
+            var restored = job is null ? null : RestoreJob(job, confirmedNoWrite: confirmedNoWrite);
             var note = restored is { Ok: true, RestoredCount: > 0 } ? " " + Str.T("Str.RebootRestored") : RollbackNote(restored);
             return new(false, (error ?? Str.T(key!)) + note, reason, null, before, after,
-                job is null ? null : BackupService.ComparisonFile(job.BackupName), job is null ? [] : [job.ItemId],
-                restored?.Ok == true, restored?.Error, stage) { AcrossReboot = true };
+                job is null ? null : BackupService.ComparisonFile(job.BackupName), job is null || confirmedNoWrite ? [] : [job.ItemId],
+                !confirmedNoWrite && restored?.Ok == true, restored?.Error, stage) { AcrossReboot = true };
         }
     }
 
@@ -219,7 +221,7 @@ public static partial class ComparisonPlanner
         catch (Exception ex) { return new(false, 0, PrivacyScrub.Sanitize(ex.Message)); }
     }
 
-    private static ComparisonRollbackResult RestoreJob(RebootComparison job, bool explicitRetry = false)
+    private static ComparisonRollbackResult RestoreJob(RebootComparison job, bool explicitRetry = false, bool confirmedNoWrite = false)
     {
         try
         {
@@ -231,7 +233,7 @@ public static partial class ComparisonPlanner
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { /* Keep the last durable anchor and still try restoring. */ }
-            var restored = BackupService.RestoreComparison(job, explicitRetry);
+            var restored = BackupService.RestoreComparison(job, explicitRetry, confirmedNoWrite);
             if (restored.Ok)
             {
                 GainArchiveService.MarkRolledBack(BackupService.ComparisonFile(job.BackupName), [job.ItemId]);
