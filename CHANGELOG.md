@@ -2,12 +2,21 @@
 
 此文件记录功能、行为和兼容性变化。版本号采用 `主版本.次版本.修订版本`。
 
-## [2.0.0] — 开发中
+## [2.0.0] — 2026-12-28
 
-- 开局护航统一协调游戏切换、滤镜、自动录制和后台让路。自动录制与后台让路默认关闭。
-- 需重启的单项对照可在手动重启后续测或还原。重启前后同条件复测仅供比较，不直接判断原因。
-- 显卡优先通过本机只读接口采样，无法核实归属时只报告整机读数。收益档案提示版本变化。
-- 保留 v1.x 历史标签与发布记录。升级前请先完成或还原未决操作，再用同一安装目录升级。
+- **开局护航**：统一协调游戏切换、已保存的滤镜、自动录制和后台让路，可在首页暂停并还原。自动录制与后台让路默认关闭，后台调度只作用于明确选中的进程。
+- **跨重启对照**：20 个需重启项目支持单项对照。改前采样并保存条件与恢复凭证，手动重启后可续测或只还原本次改动。重启前后同条件复测只报告差异，不把差异直接归因于改动；检测到条件漂移、外部修改或凭证冲突时停止写入并保留恢复依据。
+- **显卡读数与收益档案**：NVIDIA 优先通过只读 NVML 采样，调用失败时回退驱动查询；AMD、Intel 或无法核实归属的多卡环境只显示可验证的整机读数。程序或驱动版本变化后，收益档案会提示旧结论仅供参考，并支持 60 秒只读复测。
+- **写入与恢复**：电源相关字段在写入和激活前复核当前值；已达标的字段跳过写入，全部达标时不要求重启。检测到外部切换、部分写入或操作中断时保留恢复依据，不用旧计划覆盖新状态。
+- **升级提示**：保留 v1.x 历史标签与发布记录。升级前请先完成或还原未决操作，再用同一安装目录升级。
+
+### English
+
+- **Launch guard**: coordinates the game switch, saved filters, automatic recording and background yielding in one flow, with pause and restore on Home. Automatic recording and background yielding are off by default; background scheduling applies only to the processes you explicitly select.
+- **Comparison across restarts**: 20 items that require a restart now support an individual comparison. FpsTune saves the baseline sample, conditions and recovery evidence before the change, then lets you continue after a manual restart or roll back only that change. A same-condition comparison across a restart reports differences without attributing them directly to the change. If conditions drift, another process changes the setting or recovery evidence conflicts, writes stop and the evidence is kept.
+- **GPU readings and gain archive**: NVIDIA readings prefer the read-only NVML interface and fall back to the driver query when it fails. AMD, Intel and multi-GPU systems where ownership cannot be verified show only verifiable system-wide readings. When the app or driver version changes, the gain archive marks older conclusions as reference only and offers a 60-second read-only retest.
+- **Writes and recovery**: power-related fields are rechecked before writing and activating. Fields already at the target value are skipped, and when every field already matches no restart is requested. External changes, partial writes or interruptions preserve recovery evidence instead of overwriting a newer state with an old plan.
+- **Upgrade note**: the historical v1.x tags and releases are preserved. Finish or roll back pending operations, then upgrade in the same installation directory.
 
 ## [0.9.4] — 2026-12-17
 
@@ -524,4 +533,3 @@
 ### Fixed
 
 - 修复 DLSS K 预设与驱动 3D 设置提交及失败反馈，用户实机复测通过。
-

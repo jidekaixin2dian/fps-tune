@@ -344,7 +344,13 @@ public sealed class CaptureOrchestratorTests : IDisposable
 
         Assert.Null(run.Error);
         Assert.True(run.ResourceTimelineAligned);
-        Assert.InRange(Assert.Single(run.GpuTimeline!).OffsetMs, 50, 110);
+        // v2 samples the GPU repeatedly during the trace, so a fast injected clock
+        // can legitimately produce more than one reading. Check the first reading
+        // against the CSV-derived origin and keep every reading inside that trace.
+        var timeline = run.GpuTimeline!;
+        Assert.NotEmpty(timeline);
+        Assert.InRange(timeline[0].OffsetMs, 50, 110);
+        Assert.All(timeline, sample => Assert.InRange(sample.OffsetMs, 50, 120));
     }
 
     [Fact]

@@ -504,7 +504,9 @@ public sealed class UpdateRecoveryTests : IDisposable
         })!;
         var standard = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
-        Assert.True(process.WaitForExit(15000), "Fixture compiler did not finish.");
+        // This is a fixture compilation on shared CI runners, not a product timeout.
+        // Keep it bounded, but leave enough room for a loaded runner to launch csc.
+        Assert.True(process.WaitForExit(60000), "Fixture compiler did not finish.");
         Assert.True(process.ExitCode == 0, standard.Result + error.Result);
         return output;
     }
