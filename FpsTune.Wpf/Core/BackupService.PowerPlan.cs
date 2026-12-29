@@ -13,6 +13,24 @@ public static partial class BackupService
         record.MutationState == "pending" || record is
             { Kind: "power-plan", MutationState: "uncertain", CreatedPlanGuid: not null, CreatedPlanFingerprint: null };
 
+    // A new pending row starts with the original index as its only allowed
+    // value. Older receipts without an intent still have a fixed product target.
+    private static void CheckPowerObservation(BackupRecord record, BackupRecord observed)
+    {
+        static bool Accept(int? actual, int? original, int? intent, int target) =>
+            actual is not null && (actual == original || actual == target && (intent is null || intent == target));
+        var allowed = record.Kind switch
+        {
+            "power-aspm" => Accept(observed.PostAspmValue, record.OldAspmValue, record.PostAspmValue, 0),
+            "power-tuning" => Accept(observed.PostUsbValue, record.OldUsbValue, record.PostUsbValue, 0)
+                && Accept(observed.PostBoostValue, record.OldBoostValue, record.PostBoostValue, 2),
+            "power-setting" => Accept(observed.PostPowerValue, record.OldPowerValue, record.PostPowerValue,
+                PowerOption.For(record.Id).Target),
+            _ => true
+        };
+        if (!allowed) throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+    }
+
     // Only the in-memory proposal changes here. Confirmation rebuilds the proposal
     // from disk and from fresh probes, and archives the original receipt and journal.
     private static (string Summary, string Active) ReviewPowerPlan(BackupRecord record, string created, bool marked, string file,

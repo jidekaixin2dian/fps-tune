@@ -682,6 +682,26 @@ public sealed class RebootComparisonReplayTests : IDisposable
     }
 
     [Fact]
+    public async Task General_review_cannot_consume_a_comparison_restore_journal_or_change_its_seal()
+    {
+        var job = await Apply();
+        var file = BackupService.ComparisonFile(job.BackupName);
+        var journal = Path.Combine(Path.GetDirectoryName(file)!, ".restore-inflight.json");
+        BackupService.RestoreProgressWriteOverride = (_, _) => throw new IOException("interrupted after restore");
+        try { Assert.False(ComparisonPlanner.RollbackPending(job.OperationId).Ok); }
+        finally { BackupService.RestoreProgressWriteOverride = null; }
+        var marker = File.ReadAllBytes(journal);
+        var backup = File.ReadAllBytes(file);
+        Assert.Throws<InvalidOperationException>(() => BackupService.ReviewInterrupted());
+        Assert.Equal(backup, File.ReadAllBytes(file));
+        Assert.Equal(marker, File.ReadAllBytes(journal));
+        Assert.Equal(2, _writes);
+        Assert.True(ComparisonPlanner.RollbackPending(job.OperationId).Ok);
+        Assert.Equal(2, _writes);
+        Assert.False(RebootComparison.Pending);
+    }
+
+    [Fact]
     public async Task Reboot_queued_before_a_failed_restore_cannot_reuse_a_later_unrelated_journal()
     {
         var job = await Apply();
@@ -891,11 +911,38 @@ public sealed class RebootComparisonReplayTests : IDisposable
         // Simulate interruption before finalizing the partial operation.
         row["MutationState"] = "pending";
         File.WriteAllText(file, json.ToJsonString());
+        var pending = File.ReadAllBytes(file);
+        Assert.Throws<InvalidOperationException>(() => BackupService.ReviewInterrupted());
+        Assert.Equal(pending, File.ReadAllBytes(file));
         Assert.False(ComparisonPlanner.RollbackPending(job.OperationId).Ok);
         Assert.Equal(["48e6=0"], power.Writes);
         power.Boost = 1;
         Assert.True(ComparisonPlanner.RollbackPending(job.OperationId).Ok);
         Assert.Equal(["48e6=0", "48e6=1", "activate"], power.Writes);
+    }
+
+    [Fact]
+    public void General_review_never_acquires_ownership_of_an_unattempted_power_field()
+    {
+        var power = new PowerFixture();
+        var file = BackupService.Capture([], null);
+        var row = Assert.Single(BackupService.AppendCapture(file, "power-tuning", null));
+        row.SavePowerIntent!(0, 0);
+        power.Usb = 0;
+        power.Boost = 2; // external after the USB write, no Boost command was dispatched
+        var original = File.ReadAllBytes(file);
+        Assert.Throws<BackupCompatibilityException>(() => BackupService.ReviewInterrupted());
+        Assert.Equal(original, File.ReadAllBytes(file));
+        Assert.Empty(power.Writes);
+        power.Boost = 1;
+        var review = BackupService.ReviewInterrupted();
+        Assert.Equal(1, BackupService.ConfirmInterruptedReview(review));
+        power.Boost = 2;
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(file, ["power-tuning"]).Failures);
+        Assert.Empty(power.Writes);
+        power.Boost = 1;
+        Assert.Empty(BackupService.RestoreOperationBackup(file, ["power-tuning"]).Failures);
+        Assert.Equal(["48e6=1", "activate"], power.Writes);
     }
 
     [Fact]

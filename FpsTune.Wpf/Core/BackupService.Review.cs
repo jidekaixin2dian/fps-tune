@@ -10,10 +10,10 @@ public static partial class BackupService
 {
     internal sealed record InterruptedReview(string Fingerprint, string Summary, int Count);
     private sealed record ReviewedFile(string Path, byte[] Original, string Updated);
-    private sealed record ReviewPlan(List<ReviewedFile> Files, byte[]? Journal, string Summary, int Count, string? JournalActivePlan)
+    private sealed record ReviewPlan(List<ReviewedFile> Files, byte[]? Journal, string Summary, int Count, string? JournalObservation)
     {
         internal string Fingerprint => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            JsonSerializer.Serialize(new { Files, Journal, JournalActivePlan }))));
+            JsonSerializer.Serialize(new { Files, Journal, JournalObservation }))));
     }
 
     internal static InterruptedReview ReviewInterrupted() => ReviewInterrupted(NativePowerSettings.SchemeIds);
@@ -39,9 +39,9 @@ public static partial class BackupService
         if (plan.Journal is not null)
         {
             PublishImportedFile(Path.Combine(history, RestoreJournalFileName), plan.Journal);
-            // General review can change post-values and invalidate the old marker.
-            // A plan review preserves its fingerprint, so keep it until progress is durable.
-            if (plan.JournalActivePlan is null) ClearRestoreJournal(plan.Journal);
+            // Review of a legacy or pending row can change its fingerprint.
+            // Sealed rows keep their journal until any progress is durable.
+            if (plan.JournalObservation is null) ClearRestoreJournal(plan.Journal);
         }
         foreach (var file in plan.Files)
         {
@@ -50,7 +50,7 @@ public static partial class BackupService
             if (!file.Original.AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(file.Updated)))
                 PersistRestoreProgress(file.Path, file.Updated);
         }
-        if (plan.JournalActivePlan is not null && plan.Journal is not null) ClearRestoreJournal(plan.Journal);
+        if (plan.JournalObservation is not null && plan.Journal is not null) ClearRestoreJournal(plan.Journal);
         return plan.Count;
     }
 
@@ -58,7 +58,10 @@ public static partial class BackupService
     {
         if (!TryLoadRestoreJournal(out var marker, out var error)) throw new InvalidDataException(error);
         var journal = marker?.Original;
-        string? journalActivePlan = null;
+        string? journalObservation = null;
+        var comparison = RebootComparison.Pending ? RebootComparison.Load() : null;
+        comparison?.RequireOwner();
+        var reserved = false;
         var files = new List<ReviewedFile>(); var text = new StringBuilder(); var count = 0; var matchedMarker = marker is null;
         foreach (var file in ListBackups())
         {
@@ -81,6 +84,14 @@ public static partial class BackupService
                     matchedMarker = true;
                 }
                 if (!marked && (record.Restored || !NeedsWriteReview(record))) continue;
+                // The comparison owns the sealed row and any matching journal until
+                // RollbackPending has verified both the original and the planned target.
+                if (comparison is not null && string.Equals(Path.GetFileName(file), comparison.BackupName,
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    reserved = true;
+                    continue;
+                }
                 ValidateRecord(record);
                 if (record.Id == GpuIdentityService.BackupId) GpuIdentityService.VerifyIdentity(record);
                 var before = DescribeReviewValue(record, true);
@@ -93,18 +104,32 @@ public static partial class BackupService
                     {
                         if (RecordFingerprint(record) != marker!.RecordFingerprint)
                             throw new InvalidDataException(Str.T("Str.BackupTargetChanged"));
-                        journalActivePlan = observed.Active;
+                        journalObservation = observed.Active;
                     }
                 }
                 else if (!record.Restored)
                 {
-                    try { CapturePostState(record); }
+                    var observed = record.Copy();
+                    try { CapturePostState(observed); }
                     catch (NativeOptimizationEngine.ReadbackFailure ex)
                     {
                         throw new InvalidOperationException(Str.T("Str.RecoveryReviewChanged"), ex);
                     }
-                    record.MutationState = "uncertain";
-                    VerifyRestorableState(record);
+                    if (marked && record.MutationState is "applied" or "uncertain")
+                    {
+                        // Reviewing a failed restore must not grant permission to
+                        // overwrite a third-party value seen after the interruption.
+                        VerifyRestorableState(record);
+                        journalObservation = RecordFingerprint(observed);
+                    }
+                    else
+                    {
+                        CheckPowerObservation(record, observed);
+                        observed.MutationState = "uncertain";
+                        VerifyRestorableState(observed);
+                        records[index] = observed;
+                    }
+                    record = observed;
                 }
                 text.AppendLine(Path.GetFileName(file) + " / " + (OptimizationCatalog.MetadataFor(record.Id)?.Name ?? record.Id));
                 if (record.Kind == "registry") text.AppendLine(record.Hive + "\\" + record.Path);
@@ -117,7 +142,8 @@ public static partial class BackupService
             if (touched) files.Add(new(file, original, SerializeRecords(file, records)));
         }
         if (!matchedMarker) throw new InvalidDataException(Str.T("Str.BackupTargetChanged"));
-        return new(files, journal, text.ToString(), count, journalActivePlan);
+        if (reserved && count == 0) throw new InvalidOperationException(Str.T("Str.RebootAlreadyPending"));
+        return new(files, journal, text.ToString(), count, journalObservation);
     }
 
     private static string DescribeReviewValue(BackupRecord r, bool original) => r.Kind switch
