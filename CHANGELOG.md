@@ -2,6 +2,20 @@
 
 此文件记录功能、行为和兼容性变化。版本号采用 `主版本.次版本.修订版本`。
 
+## [2.0.1] — 2026-12-29
+
+- **帧率与录制**。悬浮窗与录制共用画面来源筛选和 1% Low 算法。单个画面来源暂时缺少显示时间时，可使用渲染帧时间。检测到多个活跃来源时停止统计 FPS，硬件指标继续记录。
+- **中断恢复**。停止录制时只接收截止时间内的帧。上次录制的同名历史文件损坏时，保留原件并用独立编号恢复有效快照。遇到临时文件锁或新版格式时保留快照等待处理。
+- **电源与备份**。写入、切换和还原前复核目标。导入的旧电源计划记录缺少指纹时，仍可核验其他项目。再次核验并确认后可单独归档这些记录，保留原件，不切换或删除电源计划。
+- **升级提示**。升级前请完成或还原未决操作。修复损坏配置后，键鼠队列设置需要重新确认。若要降级，请先备份完整数据目录，旧版本重新保存设置时可能清除重新确认标记。
+
+### English
+
+- **Frame sampling and recording.** The HUD and recorder share source selection and the 1% low calculation. A single source with missing display times can use render timings. If multiple active surfaces are detected, FPS statistics stop and hardware recording continues.
+- **Interrupted sessions.** The recorder excludes frames after the stop time. Recovery preserves damaged history and saves a valid snapshot under a separate ID. Locked files and newer formats leave the snapshot in place.
+- **Power and backups.** FpsTune rechecks targets before writing, switching or restoring. Imported plan records without fingerprints no longer block unrelated reviews. A separate confirmation archives these records and keeps the originals without switching or deleting any power plan.
+- **Upgrading.** Finish or roll back pending operations first. After settings repair, confirm keyboard and mouse queue settings again. Back up the data directory before downgrading, as older versions may clear that confirmation requirement when saving.
+
 ## [2.0.0] — 2026-12-28
 
 - **开局护航**：统一协调游戏切换、已保存的滤镜、自动录制和后台让路，可在首页暂停并还原。自动录制与后台让路默认关闭，后台调度只作用于明确选中的进程。
