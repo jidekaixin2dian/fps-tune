@@ -34,3 +34,49 @@ try {
     Write-Host 'Verified bounded transient retries, terminal HTTP errors and translation integrity.'
 }
 finally { [IO.Directory]::Delete($temp, $true) }
+
+. (Join-Path $PSScriptRoot 'release-build-context.ps1')
+function Assert-Fails([scriptblock]$Action, [string]$Expected) {
+    $errorText = ''
+    try { $null = & $Action } catch { $errorText = $_.Exception.Message }
+    if ($errorText -notlike "*$Expected*") { throw "Expected $Expected ($errorText)." }
+}
+$temp = Join-Path ([IO.Path]::GetTempPath()) ('fpstune-plan-' + [guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($temp)
+try {
+    $head = 'a' * 40
+    $other = 'b' * 40
+    foreach ($choice in @(
+        @('pull_request', '', 'candidate'), @('pull_request', $head, 'candidate'),
+        @('push', $other, 'candidate'), @('push', $head, 'release'), @('push', '', 'release'),
+        @('workflow_dispatch', $other, 'release')
+    )) {
+        $mode = Get-CiPackageMode -EventName $choice[0] -SourceIdentity $head -TagCommit $choice[1]
+        if ($mode -ne $choice[2]) { throw "Unexpected packaging mode for $($choice[0])." }
+        $options = Get-CiPackageArguments -Root $temp -Mode $mode
+        if ($mode -eq 'candidate') {
+            if (!$options.Candidate -or !$options.VerifyCandidate -or
+                $options.OutputDirectory -ne (Join-Path $temp 'work/ci-candidate')) { throw 'Unsafe candidate arguments.' }
+        }
+        elseif ($options.Count) { throw 'Formal builds must retain all normal release checks.' }
+    }
+    & {
+        function Get-ReleaseTagCommit { return $other }
+        Assert-Fails { Assert-ReleaseTagAvailable $temp '1.2.3' $head } 'already points'
+        Assert-ReleaseTagAvailable $temp '1.2.3' $other
+    }
+    Assert-Fails { Resolve-ReleaseOutputDirectory $temp (Join-Path $temp 'work/../dist') -Candidate } 'escapes'
+    Assert-Fails { Resolve-ReleaseOutputDirectory $temp (Join-Path $temp 'dist') } 'requires -Candidate'
+    Assert-Fails { Resolve-ReleaseOutputDirectory $temp '' -Candidate } 'explicit'
+    $payload = Join-Path $temp 'payload'
+    [void][IO.Directory]::CreateDirectory($payload)
+    $exe = Join-Path $payload 'FpsTune.exe'
+    [IO.File]::WriteAllText($exe, 'synthetic')
+    $manifest = ((Get-ReleasePayloadManifest $payload) -join "`n") + "`n"
+    [IO.File]::WriteAllText((Join-Path $payload 'fpstune-install-files.txt'), $manifest)
+    Assert-ReleasePayloadManifest $payload
+    [IO.File]::WriteAllText($exe, 'different')
+    Assert-Fails { Assert-ReleasePayloadManifest $payload } 'differ'
+    Write-Host 'Verified CI package selection, formal tag protection, candidate boundaries and payload tamper checks.'
+}
+finally { [IO.Directory]::Delete($temp, $true) }

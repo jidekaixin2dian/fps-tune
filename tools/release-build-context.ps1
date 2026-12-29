@@ -48,8 +48,10 @@ function Assert-TrackedFiles {
 }
 
 function Get-ReleaseSourceIdentity {
-    param([string]$Root, [switch]$Candidate)
-    if (-not $Candidate) {
+    param([string]$Root, [switch]$Candidate, [switch]$VerifyCandidate)
+    if ($VerifyCandidate -and !$Candidate) { throw '-VerifyCandidate requires -Candidate.' }
+    # CI candidates retain the clean checkout and publication gates as well as their content hash.
+    if (-not $Candidate -or $VerifyCandidate) {
         $head = (& git -C $Root rev-parse HEAD | Out-String).Trim()
         if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify committed build source.' }
 
@@ -67,7 +69,7 @@ function Get-ReleaseSourceIdentity {
         if ($LASTEXITCODE -ne 0) { throw 'Cannot check tracked publication contents.' }
         Assert-TrackedFiles -Paths $tracked
 
-        return $head
+        if (!$Candidate) { return $head }
     }
 
     $inputs = @('FpsTune.Wpf', 'catalog', 'licenses', 'installer', 'Directory.Build.*', 'LICENSE',
@@ -108,14 +110,44 @@ function Get-ReleasePayloadManifest {
     return $sorted
 }
 
+function Get-ReleaseTagCommit {
+    param([string]$Root, [string]$DisplayVersion)
+    $ref = "refs/tags/v$DisplayVersion"
+    # Failure to enumerate refs is different from a version that has never been tagged.
+    $refs = @(& git -C $Root for-each-ref '--format=%(refname)' $ref)
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate release tags.' }
+    if ($ref -cnotin $refs) { return $null }
+    $tagged = (& git -C $Root rev-parse --verify "$ref^{commit}" | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $tagged -notmatch '^[0-9a-f]{40}$') { throw "Invalid release tag $ref." }
+    return $tagged
+}
+
 function Assert-ReleaseTagAvailable {
     param([string]$Root, [string]$DisplayVersion, [string]$SourceIdentity, [switch]$Candidate)
     if ($Candidate) { return }
-    $tag = "v$DisplayVersion"
-    $tagged = (& git -C $Root rev-parse --quiet --verify "refs/tags/$tag^{commit}" | Out-String).Trim()
-    if ($LASTEXITCODE -eq 0 -and $tagged -cne $SourceIdentity) {
-        throw "Release tag $tag already points to $tagged. Current source is $SourceIdentity."
+    $tagged = Get-ReleaseTagCommit $Root $DisplayVersion
+    if ($tagged -and $tagged -cne $SourceIdentity) {
+        throw "Release tag v$DisplayVersion already points to $tagged. Current source is $SourceIdentity."
     }
+}
+
+function Get-CiPackageMode {
+    param([ValidateSet('push','pull_request','workflow_dispatch')][string]$EventName,
+        [ValidatePattern('^[0-9a-f]{40}$')][string]$SourceIdentity, [string]$TagCommit)
+    # A PR or a follow-up push after a release must not masquerade as that version.
+    # A requested formal build always goes through Assert-ReleaseTagAvailable.
+    if ($EventName -eq 'pull_request' -or
+        ($EventName -eq 'push' -and $TagCommit -and $TagCommit -cne $SourceIdentity)) {
+        return 'candidate'
+    }
+    return 'release'
+}
+
+function Get-CiPackageArguments {
+    param([string]$Root, [Parameter(Mandatory)][ValidateSet('candidate','release')][string]$Mode)
+    if ($Mode -eq 'release') { return @{} }
+    $directory = Resolve-ReleaseOutputDirectory $Root (Join-Path $Root 'work/ci-candidate') -Candidate
+    return @{ Candidate = $true; VerifyCandidate = $true; OutputDirectory = $directory }
 }
 
 function Assert-ReleasePayloadManifest {

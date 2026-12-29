@@ -9,12 +9,14 @@
 [CmdletBinding()]
 param(
     [switch]$Candidate,
+    [switch]$VerifyCandidate,
     [string]$OutputDirectory,
     [switch]$Offline
 )
 
 $ErrorActionPreference = 'Stop'
 
+if ($VerifyCandidate -and $Offline) { throw 'CI candidates require online audit and detection.' }
 $root = $PSScriptRoot
 $proj = Join-Path $root 'FpsTune.Wpf\FpsTune.Wpf.csproj'
 . (Join-Path $root 'tools/cli-contract.ps1')
@@ -30,7 +32,7 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
     throw 'dotnet not found. Install .NET 10 SDK first.'
 }
 
-$sourceIdentity = Get-ReleaseSourceIdentity $root -Candidate:$Candidate
+$sourceIdentity = Get-ReleaseSourceIdentity $root -Candidate:$Candidate -VerifyCandidate:$VerifyCandidate
 & (Join-Path $root 'tools/verify-licenses.ps1')
 
 $product = Get-ProductVersion -Root $root
@@ -64,7 +66,7 @@ foreach ($path in @($offlineOut, $folderOut, $publishTmp, $zip, $manifest)) {
 New-Item -ItemType Directory -Path $publishTmp -Force | Out-Null
 
 function Assert-SourceStillUnchanged {
-    $currentIdentity = Get-ReleaseSourceIdentity $root -Candidate:$Candidate
+    $currentIdentity = Get-ReleaseSourceIdentity $root -Candidate:$Candidate -VerifyCandidate:$VerifyCandidate
     if ($currentIdentity -cne $sourceIdentity) {
         throw "Source changed during packaging ($sourceIdentity to $currentIdentity)."
     }
@@ -85,7 +87,7 @@ function Assert-ProductIdentity {
 
 try {
     $restoreOptions = @()
-    if ($Offline -or $Candidate) {
+    if ($Offline -or ($Candidate -and !$VerifyCandidate)) {
         $emptyFeed = Join-Path $publishTmp 'empty-feed'
         New-Item -ItemType Directory -Path $emptyFeed | Out-Null
         $restoreOptions += "/p:RestoreSources=$emptyFeed", '/p:NuGetAudit=false'
@@ -177,7 +179,7 @@ try {
             & $cli -Executable $exe -Check $check
         }
     }
-    if (-not $Candidate) {
+    if (-not $Candidate -or $VerifyCandidate) {
         & $cli -Executable $offlineExe -Check Detect
     }
     Write-Host 'Offline and portable CLI checks passed.'

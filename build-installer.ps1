@@ -4,6 +4,7 @@ param(
     [string]$IsccPath = $env:ISCC_PATH,
     [switch]$CheckOnly,
     [switch]$Candidate,
+    [switch]$VerifyCandidate,
     [string]$OutputDirectory
 )
 
@@ -87,7 +88,7 @@ foreach ($required in @($offlineExe, $liteExe, $portableZip)) {
 
 Write-Host "App version: $version"
 & (Join-Path $root 'tools/verify-licenses.ps1')
-$sourceIdentity = Get-ReleaseSourceIdentity $root -Candidate:$Candidate
+$sourceIdentity = Get-ReleaseSourceIdentity $root -Candidate:$Candidate -VerifyCandidate:$VerifyCandidate
 Assert-ReleaseTagAvailable $root $displayVersion $sourceIdentity -Candidate:$Candidate
 foreach ($exe in @($offlineExe, $liteExe)) {
     if ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion -cne "$displayVersion+$sourceIdentity") {
@@ -129,7 +130,7 @@ try {
         & $iscc @compilerArgs
         if ($LASTEXITCODE -ne 0) { throw "Inno compilation failed ($($flavor.Name))." }
     }
-    if ((Get-ReleaseSourceIdentity $root -Candidate:$Candidate) -cne $sourceIdentity) {
+    if ((Get-ReleaseSourceIdentity $root -Candidate:$Candidate -VerifyCandidate:$VerifyCandidate) -cne $sourceIdentity) {
         throw 'Source changed while compiling the installers.'
     }
     Assert-ReleasePayloadManifest $offlineDir
