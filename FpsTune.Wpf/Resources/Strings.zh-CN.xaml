@@ -2666,6 +2666,7 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.SettingsMemoryOnly">原有设置无法读取，改动仅在本次运行中生效。</s:String>
     <s:String x:Key="Str.SettingsLoadFailedTitle">设置读取失败</s:String>
     <s:String x:Key="Str.SettingsCorruptBody">配置内容损坏（{0}），启动时已使用默认设置。配置文件在 {1}。原内容已留档为同目录的 {2}，请保留该文件以便恢复。</s:String>
+    <s:String x:Key="Str.SettingsRepairConflict">修复期间有其他程序修改了配置，无法确认最终版本。请在配置目录中检查冲突文件 {0}。</s:String>
     <s:String x:Key="Str.SettingsLoadFailedBody">这次启动没能读取配置文件：{0}。为免覆盖原有设置，本轮不会把设置写回磁盘；文件仍在 {1}。</s:String>
     <s:String x:Key="Str.CrosshairSaveFailed">准星设置保存失败</s:String>
     <s:String x:Key="Str.SessionHistoryRetention">保留最近 30 条会话，超出后自动删除最旧的。</s:String>

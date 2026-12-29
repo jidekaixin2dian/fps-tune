@@ -82,6 +82,7 @@ public static partial class NativeOptimizationEngine
             using var mutation = SystemMutationGate.Acquire();
             if (ids.Count == 0 || ids.Any(id => !OptimizationCatalog.Items.Any(item => item.Id == id)))
                 throw new ArgumentException("Unknown or empty optimization selection.", nameof(ids));
+            EnsureInputQueueSettings(ids);
             var adminItems = ids
                 .Select(id => OptimizationCatalog.Items.First(item => item.Id == id))
                 .Where(def => def is { Admin: true, Available: true })

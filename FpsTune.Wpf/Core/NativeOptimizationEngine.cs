@@ -20,6 +20,16 @@ public static partial class NativeOptimizationEngine
     /// <summary>目标值与现值已经一致时的统一回执（键鼠缓冲与通用注册表写入共用）。</summary>
     private static string AlreadyDoneMessage => Str.T("Str.TweakAlreadyDone");
 
+    // Check the entire selection before capture. A mixed preset must not leave
+    // unrelated items applied if the user's driver queue settings were lost.
+    internal static void EnsureInputQueueSettings(IEnumerable<string> ids)
+    {
+        if ((SettingsService.SettingsFileUnreadable || SettingsService.UsingFallbackSettings ||
+                SettingsService.Current.InputQueueNeedsConfirmation) &&
+            ids.Any(id => InputQueueWriter.ItemIds.Contains(id, StringComparer.OrdinalIgnoreCase)))
+            throw new InvalidDataException(Str.T("Str.InputQueueSettingsUnreadable"));
+    }
+
     public static IReadOnlyList<OptimizationApplyResult> ApplyAll(IEnumerable<string> ids, string? gamePath,
         Func<string, IReadOnlyList<BackupRecord>>? beforeApply = null,
         Action<OptimizationApplyResult>? afterApply = null)
@@ -28,6 +38,7 @@ public static partial class NativeOptimizationEngine
         var results = new List<OptimizationApplyResult>();
         // 部分 Windows 版本停止 SysMain 后会改变压缩状态。先保存并设置压缩，逆序还原时先恢复服务。
         var ordered = ids.ToList();
+        EnsureInputQueueSettings(ordered);
         var service = ordered.IndexOf("sysmain-off");
         var compression = ordered.IndexOf(MemoryCompression.Id);
         if (service >= 0 && compression > service)

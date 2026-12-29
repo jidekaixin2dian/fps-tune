@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace FpsTune.Wpf.Services;
 
@@ -115,9 +116,16 @@ public sealed class AppSettings
     // 推荐值由鼠标报告率推出（见 Core/InputQueuePolicy），低于推荐值时界面提示并二次确认。
     // 默认就落在输入区间的 8 的步长网格上（100 会被规范化成 104，界面首屏数字会自己跳一格）。
     public int KeyboardQueueDepth { get; set; } = 104;
-    public int MouseQueueDepth { get; set; } = 104;
+    internal const int DefaultMouseQueueDepth = 104;
+    public int MouseQueueDepth { get; set; } = DefaultMouseQueueDepth;
     // 鼠标报告率（Hz），用于算覆盖时长与推荐深度；默认 1000。
-    public int MousePollingRate { get; set; } = 1000;
+    internal const int DefaultMousePollingRate = 1000;
+    public int MousePollingRate { get; set; } = DefaultMousePollingRate;
+
+    // Saving a tour or theme after a corrupt load must not authorize applying
+    // recovery defaults to the two drivers, even on the next launch.
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal bool InputQueueNeedsConfirmation { get; set; }
 
     // 音频：跟随系统默认输出设备（换耳机/音箱后把均衡器写到新的默认端点）。
     public bool AudioFollowDefaultOutput { get; set; } = true;
@@ -195,7 +203,8 @@ public static class SettingsService
 
     /// <summary>启动读取/解析失败时给界面用的一句话（null = 一切正常）。</summary>
     internal static string? LoadWarning { get; private set; }
-    internal static string? CorruptArchivePath { get; private set; }
+    private static SettingsRepair? _repair;
+    internal static string? CorruptArchivePath => _repair?.ArchivePath;
 
     // The startup warning remains meaningful even after the user saves a repair.
     internal static bool UsingFallbackSettings { get; private set; }
@@ -207,17 +216,22 @@ public static class SettingsService
         SettingsFileUnreadable = false;
         SettingsFileCorrupt = false;
         LoadWarning = null;
-        CorruptArchivePath = null;
+        _repair = null;
         UsingFallbackSettings = false;
+        byte[]? original = null;
         try
         {
-            if (ReadWithRetry() is not { } loaded)
+            original = ReadWithRetry();
+            if (original is null)
             {
                 Current = CreateDefault();
                 return;
             }
 
-            Current = loaded;
+            // Preserve the original decoder's BOM handling, including older UTF-16 files.
+            using var reader = new StreamReader(new MemoryStream(original, writable: false), Encoding.UTF8);
+            Current = JsonSerializer.Deserialize<AppSettings>(reader.ReadToEnd())
+                ?? throw new JsonException("Expected a settings object.");
             Current.TourSeenVersion ??= "";
             Current.DismissedPageTips ??= [];
             Current.AutoProfileBindings ??= new List<AutoProfileBinding>();
@@ -242,25 +256,25 @@ public static class SettingsService
         catch (Exception ex)
         {
             // 只有留档成功且原文件未变化，才允许用修复后的设置覆盖损坏版本。
-            if (!readOnly) CorruptArchivePath = AtomicFile.TryPreserveCorrupt(SettingsFile);
-            SettingsFileUnreadable = CorruptArchivePath is null;
+            if (!readOnly && original is not null) _repair = SettingsRepair.Preserve(SettingsFile, original);
+            SettingsFileUnreadable = _repair is null;
             UsingFallbackSettings = true;
             SettingsFileCorrupt = true;
             LoadWarning = ex.Message;
             Current = CreateDefault();
+            Current.InputQueueNeedsConfirmation = true;
         }
     }
 
     /// <summary>设置文件偶尔会被瞬时占用（杀软扫描/同步盘），读三次再判定失败。</summary>
-    private static AppSettings? ReadWithRetry()
+    private static byte[]? ReadWithRetry()
     {
         Exception? last = null;
         for (var attempt = 0; attempt < 3; attempt++)
         {
             try
             {
-                var json = File.ReadAllText(SettingsFile, Encoding.UTF8);
-                return JsonSerializer.Deserialize<AppSettings>(json) ?? throw new JsonException("Expected a settings object.");
+                return File.ReadAllBytes(SettingsFile);
             }
             // File.Exists reports false on access errors as well. Only a missing file
             // on the first attempt indicates a new profile.
@@ -291,14 +305,17 @@ public static class SettingsService
         // 启动时原始文件读不出来：这一轮只在内存里生效，绝不把默认值覆盖回磁盘。
         // （会话中用户仍能改，界面按新值工作；下次启动读到原文件时设置会「回退」，比丢配置好。）
         if (SettingsFileUnreadable) return SettingsSaveDisposition.MemoryOnly;
-        if (UsingFallbackSettings && SettingsFileCorrupt && !AtomicFile.MatchesArchive(SettingsFile, CorruptArchivePath))
-        {
-            SettingsFileUnreadable = true;
-            return SettingsSaveDisposition.MemoryOnly;
-        }
         Directory.CreateDirectory(BaseDir);
         var json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
-        AtomicFile.WriteAllText(SettingsFile, json, new UTF8Encoding(false));
+        if (UsingFallbackSettings && SettingsFileCorrupt)
+        {
+            if (_repair is null || !_repair.TryWrite(SettingsFile, json))
+            {
+                SettingsFileUnreadable = true;
+                return SettingsSaveDisposition.MemoryOnly;
+            }
+        }
+        else AtomicFile.WriteAllText(SettingsFile, json, new UTF8Encoding(false));
         UsingFallbackSettings = false;
         return SettingsSaveDisposition.Saved;
     }

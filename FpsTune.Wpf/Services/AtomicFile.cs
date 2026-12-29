@@ -42,6 +42,13 @@ internal static class AtomicFile
     /// Flush(true) 后才原子替换目标，避免 tombstone 只停留在缓存中。
     /// </summary>
     public static void WriteAllTextDurable(string path, string content, Encoding encoding, bool overwrite = true)
+        => WriteStagedText(path, content, encoding, tmp =>
+        {
+            File.Move(tmp, path, overwrite);
+            return true;
+        });
+
+    internal static bool WriteStagedText(string path, string content, Encoding encoding, Func<string, bool> publish)
     {
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
@@ -68,8 +75,7 @@ internal static class AtomicFile
                 stream.Flush(flushToDisk: true);
             }
 
-            // Recovery may publish only if another writer has not won the name.
-            File.Move(tmp, path, overwrite);
+            return publish(tmp);
         }
         finally
         {
@@ -117,22 +123,24 @@ internal static class AtomicFile
     public static void PreserveCorrupt(string path) => TryPreserveCorrupt(path);
 
     /// <summary>首份留档沿用 .corrupt。不同内容另存，重复读取同一份坏文件不会填满磁盘。</summary>
-    internal static string? TryPreserveCorrupt(string path)
+    internal static string? TryPreserveCorrupt(string path, byte[]? loaded = null)
     {
         try
         {
-            using var source = File.OpenRead(path);
+            // If parsing failed, the caller can supply the exact bytes it read.
+            // Reopening the path could otherwise archive a more recent, valid file.
+            using Stream source = loaded is null ? File.OpenRead(path) : new MemoryStream(loaded, writable: false);
             var original = path + ".corrupt";
             if (!File.Exists(original))
             {
-                File.Copy(path, original, overwrite: false);
+                Archive(source, original);
                 return original;
             }
 
             var digest = SHA256.HashData(source);
             if (Matches(original, digest)) return original;
             var alternative = path + "." + Convert.ToHexString(digest.AsSpan(0, 12)) + ".corrupt";
-            if (!File.Exists(alternative)) File.Copy(path, alternative, overwrite: false);
+            if (!File.Exists(alternative)) Archive(source, alternative);
             return Matches(alternative, digest) ? alternative : null;
         }
         catch
@@ -142,21 +150,22 @@ internal static class AtomicFile
         }
     }
 
-    internal static bool MatchesArchive(string path, string? archive)
+    private static void Archive(Stream source, string destination)
     {
-        if (archive is null) return false;
-        try
-        {
-            using var source = File.OpenRead(path);
-            return Matches(archive, SHA256.HashData(source));
-        }
-        catch { return false; }
+        source.Position = 0;
+        using var copy = File.Open(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        source.CopyTo(copy);
+        copy.Flush(flushToDisk: true);
     }
 
-    private static bool Matches(string path, byte[] digest)
+    internal static bool Matches(string path, byte[] digest)
     {
-        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return false;
-        using var existing = File.OpenRead(path);
-        return SHA256.HashData(existing).AsSpan().SequenceEqual(digest);
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return false;
+            using var existing = File.OpenRead(path);
+            return SHA256.HashData(existing).AsSpan().SequenceEqual(digest);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 }

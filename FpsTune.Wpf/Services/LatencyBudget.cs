@@ -29,9 +29,16 @@ internal readonly record struct BudgetInput(int? PollingRateHz, int? MouseQueueD
 {
     internal static BudgetInput Current => From(SettingsService.UsingFallbackSettings ? null : SettingsService.Current);
 
-    internal static BudgetInput From(AppSettings? settings) => settings is null ? default : new(
-        InputQueuePolicy.IsPollingRate(settings.MousePollingRate) ? settings.MousePollingRate : null,
-        InputQueuePolicy.IsValidDepth(settings.MouseQueueDepth) ? settings.MouseQueueDepth : null);
+    internal static BudgetInput From(AppSettings? settings)
+    {
+        if (settings is null) return default;
+        var rate = settings.MousePollingRate;
+        var depth = settings.MouseQueueDepth;
+        var pending = settings.InputQueueNeedsConfirmation;
+        return new(
+            InputQueuePolicy.IsPollingRate(rate) && (!pending || rate != AppSettings.DefaultMousePollingRate) ? rate : null,
+            InputQueuePolicy.IsValidDepth(depth) && (!pending || depth != AppSettings.DefaultMouseQueueDepth) ? depth : null);
+    }
 }
 
 /// <summary>

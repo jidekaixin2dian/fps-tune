@@ -25,10 +25,12 @@ internal static class InputQueueWriter
             throw new ArgumentOutOfRangeException(nameof(pollingRate));
 
         var settings = SettingsService.Current;
-        var previous = (settings.KeyboardQueueDepth, settings.MouseQueueDepth, settings.MousePollingRate);
+        var previous = (settings.KeyboardQueueDepth, settings.MouseQueueDepth, settings.MousePollingRate,
+            settings.InputQueueNeedsConfirmation);
         settings.KeyboardQueueDepth = InputQueuePolicy.Normalize(keyboardDepth);
         settings.MouseQueueDepth = InputQueuePolicy.Normalize(mouseDepth);
         settings.MousePollingRate = pollingRate;
+        settings.InputQueueNeedsConfirmation = false;
         try
         {
             if (SettingsService.Save(settings) != SettingsSaveDisposition.Saved)
@@ -36,7 +38,8 @@ internal static class InputQueueWriter
         }
         catch
         {
-            (settings.KeyboardQueueDepth, settings.MouseQueueDepth, settings.MousePollingRate) = previous;
+            (settings.KeyboardQueueDepth, settings.MouseQueueDepth, settings.MousePollingRate,
+                settings.InputQueueNeedsConfirmation) = previous;
             throw;
         }
 
