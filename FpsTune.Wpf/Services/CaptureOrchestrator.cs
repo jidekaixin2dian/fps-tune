@@ -168,8 +168,9 @@ public static class CaptureOrchestrator
                 trace.Settle(run.Error is null ? "succeeded" : "failed");
                 return run;
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException ex)
             {
+                trace.Fail(ex);
                 throw;
             }
             catch (Exception ex)
@@ -245,9 +246,10 @@ public static class CaptureOrchestrator
             var traceFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var foreground = request.RequireForeground ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
             var foregroundTask = foreground is null ? null : TrackForegroundAsync(targetPid, foreground.Token);
-            using var background = StartBackground(request, target);
-            Task<GpuCapture>? telemetryTask = request.IncludeGpu
-                ? Task.Run(() => CollectGpuAsync(seconds, targetPid, adapter, background is not null, traceFinished.Task, probes.Token), probes.Token)
+            await using var background = StartBackground(request, target);
+            var useSystemCounters = adapter is null && GpuReadOverride is null && GpuTelemetryService.ReadOverride is null;
+            Task<GpuCapture>? telemetryTask = request.IncludeGpu && !(useSystemCounters && background is not null)
+                ? Task.Run(() => CollectGpuAsync(seconds, targetPid, adapter, useSystemCounters, traceFinished.Task, probes.Token), probes.Token)
                 : null;
             try
             {
@@ -268,8 +270,10 @@ public static class CaptureOrchestrator
                 }
                 var traceEndMs = QpcMilliseconds;
                 traceFinished.TrySetResult();
+                background?.Stop();
                 sw.Stop();
                 foreground?.Cancel();
+                ct.ThrowIfCancellationRequested();
                 bool? foregroundInterrupted = null;
                 if (foregroundTask is not null)
                 {
@@ -310,6 +314,7 @@ public static class CaptureOrchestrator
                         GameKey = SessionConditionRules.CaptureGame(game, null).GameKey,
                         TargetProcessId = targetPid, Conditions = request.Conditions, ForegroundInterrupted = false
                     };
+                    ct.ThrowIfCancellationRequested();
                     AtomicFile.WriteAllTextDurable(jsonPath, JsonSerializer.Serialize(partial, JsonOpts), new UTF8Encoding(false));
                     return partial;
                 }
@@ -337,11 +342,15 @@ public static class CaptureOrchestrator
                 // Windows Stopwatch and PresentMon's CPUStartQPCTime use the same system clock.
                 // Relative CSV timestamps and older traces can still carry raw context, without a matched timeline.
                 // A shorter successful attempt must not admit context from after its actual end.
-                var window = new ProbeWindow(sampleStarted, Math.Min(sampleElapsed, seconds * 1000d));
+                // The successful attempt can follow earlier failed launches. Its monotonic clock is a
+                // fallback for relative CSVs. Only a validated CSV origin proves frame alignment.
+                var window = new ProbeWindow(sampleStarted, Math.Min(sampleElapsed, seconds * 1000d),
+                    outcome.AttemptStartQpcMs);
                 if (request.IncludeResourceTimeline && series is { QpcOriginMs: { } origin, SpanMs: var span }
-                    && origin >= traceStartMs - 1000 && origin + span <= traceEndMs + 50)
-                    window = new(sampleStarted, span, origin);
+                    && origin >= (outcome.AttemptStartQpcMs ?? traceStartMs) - 1000 && origin + span <= traceEndMs + 50)
+                    window = new(sampleStarted, span, origin, FrameAligned: true);
                 var gpuCapture = telemetryTask is null ? null : await telemetryTask.ConfigureAwait(false);
+                if (background is not null) await background.FinishAsync().ConfigureAwait(false);
                 if (gpuCapture is { MatchesTarget: true } && !StillSameTarget()) return LostTarget();
                 var gpuReadings = gpuCapture?.Readings.Select(entry => (Offset: window.Offset(entry.Time), entry.Reading))
                     .Where(entry => entry.Offset.HasValue).Select(entry => (OffsetMs: entry.Offset!.Value, entry.Reading))
@@ -356,7 +365,8 @@ public static class CaptureOrchestrator
                     gpuReadings = SystemReadings(resources);
                     gpu = SummarizeGpu(gpuReadings, seconds);
                 }
-                trace.Item("gpu", gpu is null ? "skipped" : "succeeded", gpu is null ? null : $"{gpu.Samples} 次读数");
+                trace.Item("gpu", gpu is null ? "skipped" : "succeeded",
+                    gpu is not null ? $"{gpu.Samples} 次读数" : gpuCapture?.Failed == true ? "probe-failed" : null);
                 var cpu = resources.Where(sample => sample.CpuPercent.HasValue)
                     .Select(sample => sample.CpuPercent!.Value).ToArray();
                 var backgroundSummary = background is null ? null : new CaptureBackgroundSummary(
@@ -378,12 +388,13 @@ public static class CaptureOrchestrator
                     EventsLost = outcome.LostEvents > 0 ? outcome.LostEvents : null,
                     ForegroundInterrupted = foregroundInterrupted,
                     GpuTelemetryMatchesTarget = gpuMatched ? true : null,
-                    ResourceTimelineAligned = window.QpcOriginMs.HasValue && (resources.Length > 0 || gpuReadings.Length > 0)
+                    ResourceTimelineAligned = window.FrameAligned && (resources.Length > 0 || gpuReadings.Length > 0)
                         ? true : null,
                     ResourceTimeline = request.IncludeResourceTimeline && resources.Length > 0 ? resources : null,
                     GpuTimeline = request.IncludeResourceTimeline && gpuReadings.Length > 0
                         ? gpuReadings.Select(entry => ToGpuSample(entry.OffsetMs, entry.Reading)).ToArray() : null
                 };
+                ct.ThrowIfCancellationRequested();
                 AtomicFile.WriteAllTextDurable(jsonPath, JsonSerializer.Serialize(run, JsonOpts), new UTF8Encoding(false));
                 return run;
             }
@@ -497,7 +508,7 @@ public static class CaptureOrchestrator
         }
     }
 
-    private readonly record struct ProbeWindow(DateTimeOffset StartedAt, double SpanMs, double? QpcOriginMs = null)
+    private readonly record struct ProbeWindow(DateTimeOffset StartedAt, double SpanMs, double? QpcOriginMs, bool FrameAligned = false)
     {
         public double? Offset(ProbeTime reading)
         {
@@ -508,18 +519,31 @@ public static class CaptureOrchestrator
 
     private readonly record struct TimedGpuReading(ProbeTime Time, GpuReading Reading);
 
-    private sealed record GpuCapture(IReadOnlyList<TimedGpuReading> Readings, bool MatchesTarget);
+    private sealed record GpuCapture(IReadOnlyList<TimedGpuReading> Readings, bool MatchesTarget, bool Failed = false);
 
     internal static double? GpuDurationSecondsOverride { get; set; }
 
     private static async Task<GpuCapture> CollectGpuAsync(int seconds, int targetPid, string? adapter,
-        bool haveCounters, Task traceFinished, CancellationToken ct)
+        bool useCounters, Task traceFinished, CancellationToken ct)
+    {
+        try
+        {
+            return await ProbeGpuAsync(seconds, targetPid, adapter, useCounters, traceFinished, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception)
+        {
+            // A failed adapter read invalidates its attribution, not the independently captured frames.
+            return new([], false, Failed: true);
+        }
+    }
+
+    private static async Task<GpuCapture> ProbeGpuAsync(int seconds, int targetPid, string? adapter,
+        bool useCounters, Task traceFinished, CancellationToken ct)
     {
         var windowSeconds = GpuDurationSecondsOverride ?? seconds;
         var readings = new List<TimedGpuReading>();
         var sw = Stopwatch.StartNew();
-        var useCounters = adapter is null && GpuReadOverride is null && GpuTelemetryService.ReadOverride is null;
-        if (useCounters && haveCounters) return new([], false);
         do
         {
             ct.ThrowIfCancellationRequested();
@@ -580,19 +604,20 @@ public static class CaptureOrchestrator
         };
     }
 
-    private sealed class BackgroundLoop : IDisposable
+    private sealed class BackgroundLoop : IAsyncDisposable
     {
         private const int MaxSamples = 324;
-        private readonly MetricsSampler _sampler;
         private readonly CancellationTokenSource _cts = new();
         private readonly ConcurrentQueue<(ProbeTime Time, CaptureResourceSample Sample)> _readings = new();
         private readonly Task _loop;
 
-        public BackgroundLoop(MetricsSampler sampler, bool includeDetails, Process target)
+        private Task? _finish;
+
+        public BackgroundLoop(MetricsSampler sampler, bool includeDetails, bool includeGpu, Process target)
         {
-            _sampler = sampler;
             _loop = Task.Run(async () =>
             {
+                using var ownedSampler = sampler;
                 var memory = includeDetails ? new MemoryCleanupService() : null;
                 PerformanceCounter? pages = null;
                 try
@@ -605,12 +630,12 @@ public static class CaptureOrchestrator
                         try
                         {
                             var startedAtMs = QpcMilliseconds;
-                            var sample = sampler.SampleOnce();
+                            var sample = sampler.ReadContext(includeGpu);
                             var readAt = DateTimeOffset.UtcNow;
                             var available = ReadAvailable(memory);
                             var rate = i > 0 ? ReadPages(pages, i) : null;
                             var tick = sampleClock.Elapsed;
-                            var processTime = includeDetails ? ReadProcessCpu(target) : null;
+                            var processTime = includeDetails && !_cts.IsCancellationRequested ? ReadProcessCpu(target) : null;
                             var otherCpu = EstimateOtherCpu(sample.CpuPercent, lastProcessTime, processTime,
                                 tick - lastTick, Environment.ProcessorCount);
                             _readings.Enqueue((ProbeTime.ReadCompleted(readAt, startedAtMs), new(0, sample.CpuPercent, sample.MemoryPercent, sample.GpuPercent,
@@ -643,13 +668,28 @@ public static class CaptureOrchestrator
 
         public void Stop() => _cts.Cancel();
 
-        public void Dispose()
+        public Task FinishAsync() => _finish ??= FinishCoreAsync();
+
+        private async Task FinishCoreAsync()
         {
             Stop();
-            try { _loop.Wait(TimeSpan.FromSeconds(2)); }
-            catch { /* A side probe cannot prevent completion of the capture. */ }
-            _cts.Dispose();
-            _sampler.Dispose();
+            try { await _loop.WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false); }
+            catch (TimeoutException) { /* A slow native provider retains ownership until it returns. */ }
+            catch (Exception) { /* Optional context must not mask a successful trace. */ }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await FinishAsync().ConfigureAwait(false);
+            if (_loop.IsCompleted) _cts.Dispose();
+            else _ = DisposeAfterReadAsync();
+        }
+
+        private async Task DisposeAfterReadAsync()
+        {
+            try { await _loop.ConfigureAwait(false); }
+            catch (Exception) { /* Observe a late provider failure. */ }
+            finally { _cts.Dispose(); }
         }
 
         private static PerformanceCounter? OpenPageCounter()
@@ -698,7 +738,7 @@ public static class CaptureOrchestrator
         try
         {
             var sampler = MetricsFactoryOverride?.Invoke() ?? new MetricsSampler(TimeSpan.FromSeconds(2), capacity: 128);
-            return new BackgroundLoop(sampler, request.IncludeResourceTimeline, target);
+            return new BackgroundLoop(sampler, request.IncludeResourceTimeline, request.IncludeGpu, target);
         }
         catch { return null; }
     }

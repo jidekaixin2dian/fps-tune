@@ -23,6 +23,7 @@ internal static class PresentMonSampler
     internal sealed record CaptureOutcome(bool Sampled, string? FailureReason = null, long LostEvents = 0)
     {
         internal DateTimeOffset? SampleStartedAt { get; init; }
+        internal double? AttemptStartQpcMs { get; init; }
         internal double? SampleElapsedMs { get; init; }
         public static implicit operator bool(CaptureOutcome outcome) => outcome.Sampled;
     }
@@ -136,7 +137,7 @@ internal static class PresentMonSampler
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(remaining);
             var startedAt = DateTimeOffset.UtcNow;
-            var attemptClock = Stopwatch.StartNew();
+            var attemptStart = Stopwatch.GetTimestamp();
             int code;
             string[] output;
             string[] errors;
@@ -149,6 +150,7 @@ internal static class PresentMonSampler
                 // Internal sampling budget expired; do not masquerade as user cancellation.
                 break;
             }
+            var elapsed = Stopwatch.GetElapsedTime(attemptStart);
             var combined = errors.Concat(output).ToArray();
             var attemptLoss = MaxLostEvents(combined);
             lostEvents = Math.Max(lostEvents, attemptLoss);
@@ -157,7 +159,8 @@ internal static class PresentMonSampler
             var success = new CaptureOutcome(true, LostEvents: attemptLoss)
             {
                 SampleStartedAt = startedAt,
-                SampleElapsedMs = attemptClock.Elapsed.TotalMilliseconds,
+                AttemptStartQpcMs = attemptStart * (1000d / Stopwatch.Frequency),
+                SampleElapsedMs = elapsed.TotalMilliseconds,
             };
             if (code != 0)
                 continue;

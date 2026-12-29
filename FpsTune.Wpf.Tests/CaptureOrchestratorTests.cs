@@ -231,11 +231,18 @@ public sealed class CaptureOrchestratorTests : IDisposable
     public async Task Capture_success_persists_run_json_and_roundtrips()
     {
         UseDefaultInjection();
-        UseFrameSampler();
-        CaptureOrchestrator.GpuReadOverride = GpuSnapshot;
+        var gpu = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cpu = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CaptureOrchestrator.SamplerOverride = async (_, _, _, _, csv, ct) =>
+        {
+            WriteFrameCsv(csv);
+            await Task.WhenAll(gpu.Task, cpu.Task).WaitAsync(TimeSpan.FromSeconds(5), ct);
+            return new(true);
+        };
+        CaptureOrchestrator.GpuReadOverride = () => { gpu.TrySetResult(); return GpuSnapshot(); };
         CaptureOrchestrator.MetricsFactoryOverride = () =>
             new MetricsSampler(TimeSpan.FromMilliseconds(20), capacity: 64,
-                readOverride: () => new MetricSample(DateTime.Now, 12.5, null, null, null, null));
+                readOverride: () => { cpu.TrySetResult(); return new(DateTime.Now, 12.5, null, null, null, null); });
 
         var run = await CaptureOrchestrator.CaptureAsync(
             new CaptureRequest("test-target", DurationSec: 1, Label: "idle"), CancellationToken.None);
@@ -569,6 +576,124 @@ public sealed class CaptureOrchestratorTests : IDisposable
         Assert.Null(run.ResourceTimelineAligned);
         Assert.Null(run.Gpu);
         Assert.Null(run.GpuTimeline);
+    }
+
+    [Fact]
+    public async Task Relative_trace_uses_the_successful_attempt_clock_without_claiming_frame_alignment()
+    {
+        UseDefaultInjection();
+        var reading = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+        CaptureOrchestrator.GpuReadOverride = () =>
+        {
+            reading.TrySetResult(Stopwatch.GetTimestamp() * (1000d / Stopwatch.Frequency));
+            return GpuSnapshot();
+        };
+        CaptureOrchestrator.SamplerOverride = async (_, _, _, _, csv, ct) =>
+        {
+            var at = await reading.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            WriteFrameCsv(csv);
+            return new(true)
+            {
+                SampleStartedAt = DateTimeOffset.UtcNow.AddHours(-1),
+                SampleElapsedMs = 1000,
+                AttemptStartQpcMs = at - 200
+            };
+        };
+
+        var run = await CaptureOrchestrator.CaptureAsync(new("fixture", DurationSec: 1,
+            IncludeResourceTimeline: true, IncludeBackground: false), default);
+        Assert.Null(run.Error);
+        Assert.Null(run.ResourceTimelineAligned);
+        Assert.InRange(Assert.Single(run.GpuTimeline!).OffsetMs, 150, 250);
+    }
+
+    [Fact]
+    public async Task Cancellation_at_the_end_of_a_noncooperative_sampler_cannot_publish_success()
+    {
+        UseDefaultInjection();
+        using var cancellation = new CancellationTokenSource();
+        CaptureOrchestrator.SamplerOverride = (_, _, _, _, csv, _) =>
+        {
+            WriteFrameCsv(csv);
+            cancellation.Cancel();
+            return Task.FromResult(new PresentMonSampler.CaptureOutcome(true));
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => CaptureOrchestrator.CaptureAsync(
+            new("fixture", DurationSec: 1, IncludeBackground: false, IncludeGpu: false), cancellation.Token));
+        Assert.Empty(Directory.EnumerateFiles(_root, "run.json", SearchOption.AllDirectories));
+        Assert.Equal("cancelled", Assert.Single(OperationDiagnostics.Read(_root).Operations).Outcome);
+    }
+
+    [Fact]
+    public async Task Optional_gpu_failure_keeps_render_evidence_without_fabricated_readings()
+    {
+        UseDefaultInjection();
+        UseFrameSampler();
+        CaptureOrchestrator.GpuReadOverride = () => throw new IOException("driver offline");
+        var run = await CaptureOrchestrator.CaptureAsync(new("fixture", DurationSec: 1,
+            IncludeBackground: false, IncludeResourceTimeline: true), default);
+
+        Assert.Null(run.Error);
+        Assert.Equal(90, run.Frames);
+        Assert.Null(run.Gpu);
+        Assert.Null(run.GpuTimeline);
+        Assert.Null(run.GpuTelemetryMatchesTarget);
+        Assert.True(File.Exists(run.JsonPath));
+        var receipt = Assert.Single(OperationDiagnostics.Read(_root).Operations);
+        Assert.Contains(receipt.Items!, item => item.Id == "gpu" && item.Outcome == "skipped");
+    }
+
+    [Fact]
+    public async Task Cancellation_does_not_publish_a_trace_or_poison_the_next_capture()
+    {
+        UseDefaultInjection();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CaptureOrchestrator.SamplerOverride = async (_, _, _, _, _, token) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, token);
+            return new(true);
+        };
+        CaptureOrchestrator.GpuReadOverride = GpuSnapshot;
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var request = new CaptureRequest("fixture", DurationSec: 1, IncludeBackground: false);
+        var task = CaptureOrchestrator.CaptureAsync(request, cancellation.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Empty(Directory.EnumerateFiles(CaptureOrchestrator.CapturesRoot, "run.json", SearchOption.AllDirectories));
+        Assert.Equal("cancelled", Assert.Single(OperationDiagnostics.Read(_root).Operations).Outcome);
+
+        UseFrameSampler();
+        Assert.Null((await CaptureOrchestrator.CaptureAsync(request, default)).Error);
+    }
+
+    [Fact]
+    public async Task Disabled_gpu_also_omits_gpu_fields_from_the_resource_timeline()
+    {
+        UseDefaultInjection();
+        var sampled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        CaptureOrchestrator.MetricsFactoryOverride = () => new(null, 2, () =>
+        {
+            sampled.TrySetResult();
+            return new(DateTime.Now, 30, 60, 75, 1024, 2048);
+        });
+        CaptureOrchestrator.SamplerOverride = async (_, _, _, _, csv, token) =>
+        {
+            WriteFrameCsv(csv);
+            await sampled.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            return new(true);
+        };
+        var run = await CaptureOrchestrator.CaptureAsync(new("fixture", DurationSec: 1,
+            IncludeGpu: false, IncludeResourceTimeline: true), default);
+
+        Assert.Null(run.Error);
+        var row = Assert.Single(run.ResourceTimeline!);
+        Assert.Equal(30, row.CpuPercent);
+        Assert.Null(row.GpuPercent);
+        Assert.Null(row.VramTotalBytes);
+        Assert.Null(row.VramUsedBytes);
     }
 
     [Fact]

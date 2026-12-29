@@ -149,20 +149,33 @@ public sealed class MetricsSampler : IDisposable
         finally { Interlocked.Exchange(ref _sampling, 0); }
     }
 
-    private MetricSample ReadSample()
+    // A capture owns its sampler. It needs a single reading, without a second history or UI publication.
+    internal MetricSample ReadContext(bool includeGpu)
     {
-        if (_readOverride is not null) return _readOverride();
+        lock (_counterGate)
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            return ReadSample(includeGpu);
+        }
+    }
+
+    private MetricSample ReadSample(bool includeGpu = true)
+    {
+        if (_readOverride is not null)
+        {
+            var sample = _readOverride();
+            return includeGpu ? sample : sample with { GpuPercent = null, VramUsedBytes = null, VramTotalBytes = null };
+        }
         var now = DateTime.Now;
-        var vramUsed = ReadVramUsedBytes();
+        var vramUsed = includeGpu ? ReadVramUsedBytes() : null;
 
         return new MetricSample(
             now,
             ReadCpuPercent(),
             ReadMemoryPercent(),
-            ReadGpuPercent(),
+            includeGpu ? ReadGpuPercent() : null,
             vramUsed,
-            ReadVramTotalBytes());
-
+            includeGpu ? ReadVramTotalBytes() : null);
     }
 
     // 单独取整机 GPU 数据，不启动计时器，也不打开 CPU 计数器。
