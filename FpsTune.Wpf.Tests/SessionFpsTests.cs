@@ -155,27 +155,31 @@ public sealed class SessionFpsTests
     [Fact]
     public async Task Recorder_cannot_launch_a_replacement_while_previous_stop_is_draining()
     {
-        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stopping = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
+        var expired = false;
         var starts = 0;
         var kills = 0;
         var recorder = new SessionFpsRecorder(() => "fixture", _ => Process.GetCurrentProcess(),
             _ => { starts++; return new FakeProcess(); }, _ => Task.FromResult(MakeCsv(40)), _ =>
             {
                 Interlocked.Increment(ref kills);
-                stopping.TrySetResult();
-                release.Wait(TimeSpan.FromSeconds(5));
+                stopping.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(5))) expired = true;
             });
         Assert.True(recorder.Start("first"));
-        var pending = Task.Run(() => recorder.Stop());
+        // A deliberately blocking fake must not consume the worker needed to release it.
+        var pending = Task.Factory.StartNew(() => recorder.Stop(), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {
-            await stopping.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(stopping.Wait(TimeSpan.FromSeconds(5)));
             Assert.False(recorder.Start("too early"));
             Assert.Equal(1, starts);
         }
         finally { release.Set(); }
         Assert.Equal(40, (await pending.WaitAsync(TimeSpan.FromSeconds(5)))!.Samples);
+        Assert.False(expired);
         Assert.True(recorder.Start("second"));
         Assert.Equal(40, recorder.Stop()!.Samples);
         Assert.Equal(2, starts);

@@ -42,20 +42,34 @@ public class GpuTelemetryTests
     [Fact]
     public async Task Concurrent_unbound_previews_share_a_single_driver_query()
     {
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var entered = new ManualResetEventSlim();
+        using var contending = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         var calls = 0;
         var cache = new Services.GpuTelemetryService.PreviewCache(() =>
         {
             Interlocked.Increment(ref calls);
-            entered.TrySetResult();
+            entered.Set();
             Assert.True(release.Wait(TimeSpan.FromSeconds(5)));
             return Services.GpuTelemetrySnapshot.Unavailable("offline");
         }, new PreviewClock());
-        var first = Task.Run(() => cache.Read(true));
-        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        var waiting = Enumerable.Range(0, 12).Select(_ => Task.Run(() => cache.Read(true))).ToArray();
-        release.Set();
+        // Neither side of the blocking handshake should depend on free thread-pool slots.
+        var first = Task.Factory.StartNew(() => cache.Read(true), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Task<Services.GpuTelemetrySnapshot>[] waiting;
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            var second = Task.Factory.StartNew(() =>
+            {
+                contending.Set();
+                return cache.Read(true);
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            Assert.True(contending.Wait(TimeSpan.FromSeconds(5)));
+            Assert.False(second.IsCompleted);
+            waiting = [second, .. Enumerable.Range(0, 11).Select(_ => Task.Run(() => cache.Read(true)))];
+        }
+        finally { release.Set(); }
         var result = await first.WaitAsync(TimeSpan.FromSeconds(5));
         var previews = await Task.WhenAll(waiting).WaitAsync(TimeSpan.FromSeconds(5));
         Assert.All(previews, snapshot => Assert.Same(result, snapshot));
