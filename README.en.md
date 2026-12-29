@@ -1,170 +1,162 @@
-# FPS Tune · fps-tune
+<p align="center">
+  <img src="assets/readme/frame-time.svg" width="560" alt="">
+</p>
 
-[简体中文](README.md) · [English](README.en.md) · [Official downloads](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v2.0.1)
+<h1 align="center">FpsTune</h1>
 
-Windows system tuning and performance measurement: detect → review → apply → measure → restore.
-Available through a desktop interface and command-line tools.
+<p align="center">
+  Track stutters in Windows games.<br>See if a change helped on the same route.
+</p>
 
-[![release](https://img.shields.io/github/v/release/jidekaixin2dian/fps-tune?style=flat)](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v2.0.1)
-![platform](https://img.shields.io/badge/Windows-10%2F11%20x64-blue?style=flat)
-[![license](https://img.shields.io/github/license/jidekaixin2dian/fps-tune?style=flat)](LICENSE)
-[![build](https://img.shields.io/github/actions/workflow/status/jidekaixin2dian/fps-tune/build.yml?branch=main&label=build&style=flat)](https://github.com/jidekaixin2dian/fps-tune/actions/workflows/build.yml)
-[![QQ](https://img.shields.io/badge/QQ-659528489-12B7F5?style=flat)](https://qm.qq.com/q/yIjLxOFGCG)
+<p align="center">
+  <strong><a href="https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/FpsTune-Setup-2.0.1.exe">Download for Windows · v2.0.1</a></strong><br>
+  Windows 10 / 11 x64 · .NET included
+</p>
 
-## Versions and downloads
+<p align="center">
+  <a href="#downloads">Downloads</a> ·
+  <a href="https://github.com/jidekaixin2dian/fps-tune/releases/tag/v2.0.1">What’s new</a> ·
+  <a href="https://github.com/jidekaixin2dian/fps-tune/issues">Issues</a> ·
+  <a href="README.md">简体中文</a>
+</p>
 
-**[v2.0.1](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v2.0.1)** runs on Windows 10/11 x64 versions that support .NET 10. Use the full offline installer for a first install. In-app updates use the same installer.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/v2/console-dark.png">
+  <img src="assets/screenshots/v2/console-light.png" width="100%" alt="FpsTune console with game selection, hardware details, live CPU, GPU and memory usage, and match preparation">
+</picture>
 
-This release fixes false multiple-surface warnings, inconsistent 1% lows and interrupted session recovery. You can review other items before separately archiving imported power plan records without fingerprints. Finish or roll back pending operations before upgrading. See the [changelog](CHANGELOG.md).
+<p align="center"><sub>FpsTune v2.0.1 · Chinese UI with sample data.</sub></p>
 
-| File | Purpose |
-|---|---|
-| [FpsTune-Setup-2.0.1.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/FpsTune-Setup-2.0.1.exe) | **Full offline installer** with the .NET runtime included. |
-| [FpsTune-Setup-Lite-2.0.1.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/FpsTune-Setup-Lite-2.0.1.exe) | **Lite online installer** that downloads the runtime from Microsoft if needed. |
-| [FpsTune-Portable-2.0.1.zip](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/FpsTune-Portable-2.0.1.zip) | **Portable ZIP**. Extract and run with the [.NET 10 Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed (x64, 10.0.12 or a later .NET 10 patch). |
-| [SHA256SUMS-v2.0.1.txt](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/SHA256SUMS-v2.0.1.txt) | Check each download with `Get-FileHash -Algorithm SHA256 <file>`. |
+## Downloads
 
-The application is currently unsigned, so Windows may show an unknown publisher. Verify the source and checksum before running. A checksum verifies matching content; it does not replace a publisher signature.
-Portable and installer packages include complete LICENSE and third-party notices. Full texts are also available under Settings → About → Open-source licenses and CLI `-License`.
+For a first install, use the **[offline installer](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/FpsTune-Setup-2.0.1.exe)**. Open FpsTune, go to the game library (游戏库) and scan for installed games (扫描已安装游戏). If yours is missing, click 添加游戏 and select the game’s `.exe` manually.
 
-The branded installer lets you choose a destination, including during reinstallation; your existing directory remains the default. Update prompts support automatic download, checksum verification, installation and restart, with download and preparation progress. The official download page remains available.
+- The **[Lite installer](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/FpsTune-Setup-Lite-2.0.1.exe)** downloads the runtime from Microsoft if it’s missing.
+- The **[portable ZIP](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/FpsTune-Portable-2.0.1.zip)** needs the [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) for x64, version 10.0.12 or a later 10.0 patch. Extract the ZIP and run `FpsTune.exe`.
 
-## Interface preview
+The installers are unsigned, so Windows may show “Unknown publisher.” Download from the [project release page](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v2.0.1) and check the [SHA256 hashes](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/SHA256SUMS-v2.0.1.txt) before running anything. A matching hash verifies file integrity. It doesn’t authenticate the publisher.
 
-![Workspace · light theme with a demonstration game entry](assets/screenshots/v036/overview-light.png)
+Upgrading? Finish or roll back pending changes first. The built-in updater checks the offline installer before running it. See the [changelog](CHANGELOG.md) for details.
 
-| Display and quality | Detection |
-|---|---|
-| ![Display settings](assets/screenshots/light/09-display.png) | ![Detection](assets/screenshots/light/02-detect.png) |
+## Why does a game stutter at high FPS?
 
-| Screen color controls | Audio equalizer |
-|---|---|
-| ![SDR filters and color controls](assets/screenshots/light/10-color.png) | ![Equalizer APO integration](assets/screenshots/light/11-equalizer.png) |
+An average can hide a few slow frames. In this CS2 example, the game averages **93 FPS**. The two red dots mark frames that took much longer to render than their neighbors.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/v2/hud-dark.png">
+    <img src="assets/screenshots/v2/hud-light.png" width="300" alt="CS2 example. 93 FPS, 1% low of 43 FPS and two red spikes on the frame time graph">
+  </picture>
+</p>
+
+Start the game, open the HUD (悬浮窗) from the title bar and choose the card layout (卡片). If you only see desktop FPS (上屏 FPS), use the prompt to restart FpsTune as administrator (以管理员重启). Wait for the game’s render FPS (渲染 FPS) and the frame time graph.
+
+When you feel a hitch, click **Capture**. After the match, open the stutter history (卡顿记录) on the console to see frame times, GPU load, video memory use and background activity at that moment.
+
+Use those readings to decide what to try next. If video memory was nearly full, lower texture quality one step and revisit the same spot.
+
+## One game, two frame caps
+
+Open the game library and select **Game tuning** (游戏调校). For supported games, FpsTune shows the game’s settings alongside the driver settings.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/v2/tuning-dark.png">
+  <img src="assets/screenshots/v2/tuning-light.png" width="100%" alt="Delta Force game settings show a 144 FPS cap while the graphics driver shows 165 FPS">
+</picture>
+</p>
+
+Here the driver allows **165 FPS**, but Delta Force caps the frame rate at **144 FPS**. If raising the driver limit still leaves you stuck at 144, check the in-game cap. Try leaving just one limit in place and repeat the run. FpsTune reads the game’s configuration. You change the in-game settings yourself.
+
+## Did the change help?
+
+1. Select a game in the library and run detection (检测此游戏). Launch the game and run a familiar route once to let the game load its assets.
+2. Under system optimization (系统优化), open the full list of tweaks (全部优化项). Read the side effects, select one item and click **Compare**. Record your test conditions.
+3. Follow the prompts and run the same route for 60 seconds before and after the change. You’ll review the change between runs. Keep the other settings and graphics quality the same.
+
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/v2/verdict-dark.png">
+  <img src="assets/screenshots/v2/verdict-light.png" width="100%" alt="The comparison suggests rolling back. Average FPS rose from 100 to 100.3, with little change in 1% low">
+</picture>
+</p>
+
+Average FPS went from **100 to 100.3**. The slowest frames barely changed. FpsTune suggests rolling back here. Click **Roll back now** to restore the backup from this comparison.
+
+If the result is inconclusive, try a route you can repeat more closely. You can also select two recordings in **Sessions** to compare average FPS, 1% low and P99 frame time, or export an HTML report.
 
 <details>
-<summary>More: preparation, dark theme, optimization, recording and maintenance</summary>
+<summary>How do I read the numbers? What if FPS is missing?</summary>
 
-![Preparation settings · light theme](assets/screenshots/light/08-preparation.png)
-![Workspace · dark theme](assets/screenshots/01-overview.png)
-![Optimization](assets/screenshots/03-optimize.png)
-![Performance recording](assets/screenshots/04-session.png)
-![Settings](assets/screenshots/06-settings.png)
-![Maintenance](assets/screenshots/07-maintenance.png)
+- **1% low** describes performance during the slowest frames. Higher is generally better. **P99 frame time** is the time in milliseconds within which 99% of frames finish. Lower is better.
+- A standard comparison splits each 60-second run into six 10-second segments to estimate a 95% confidence interval for the change in average FPS. FpsTune won’t recommend keeping a change if P99 frame time gets more than 3% worse. One comparison only describes the run you measured.
+- Test one reboot-dependent change at a time. After restarting Windows, resume the test or restore the backup. Other changes during the restart may also affect the result.
+- FpsTune starts without elevation. The bundled PresentMon needs administrator rights to read Windows graphics events through ETW. Remote desktops, virtual displays and anti-cheat drivers can interfere with capture. When multiple rendering surfaces are active, FPS reporting pauses while hardware monitoring continues.
 
 </details>
 
-Compact, card and strip HUDs (interface examples with demonstration values):
+## More things you can do
 
-![Compact transparent HUD · interface example](assets/screenshots/hud/compact-transparent.png)
+- **Match prep** saves your display, filter and memory cleanup choices. Run it from the console before you play.
+- **Automatic recording** is off by default. Enable it for a game in Sessions to record from the next launch.
+- **Network tools** in the maintenance section let you check latency and port usage. Press `Ctrl+K` to find a tool.
+- **Backup and restore** (备份与还原) in the same section lets you review changes and choose what to undo.
 
-![Card HUD · interface example](assets/screenshots/hud/card-light.png)
-
-![Transparent strip · interface example](assets/screenshots/hud/strip-transparent.png)
-
-## Current features
-
-- **Studio and compact console layouts**, dark/light themes, subtle single outlines, concentric corners and filled controls. Dark themes use lighter emphasis weights, truncated filenames retain their extensions and metrics use tabular digits. Disclosure motion reverses smoothly, save actions have a short spring, and local images can be used as wallpaper. Low-spec mode or disabled Windows animations makes transitions immediate.
-- **Detection and system tuning**: 53 catalog items with current state, privileges, restart requirements and side effects. Six built-in presets cover safe-only (3 items), balanced (4), competitive (17), visual (8), laptop (10) and streaming (11), and Custom lets you choose. Applying, one-click optimization and restoring automatically run detection again to update item status and home recommendations.
-- **Pre-game preparation**: save a per-game routine or use a shared default, combining memory cleanup, SDR filters, vibrance and display choices. Optional full cleanup combines protected background working sets and all standby priorities, with progress, individual results and a stop action. Existing routines keep their previous scope.
-- **Launch guard**: coordinates the game switch, saved filters, automatic recording and background yielding in one flow, with pause and restore on Home. Automatic recording and background yielding are off by default; background scheduling applies only to the processes you explicitly select.
-- **Frame caps**: set NVIDIA foreground and background frame limits per game and restore those settings separately.
-- **Game tuning**  Open the selected game from Home or the library. For Delta Force and VALORANT, review configuration files in read-only mode, check frame caps, graphics, driver settings, filters and audio, and compare 60-second runs. Investigate stutter in Delta Force or check CPU policies and DPC latency in VALORANT.
-- **Game library**: a dedicated page to scan, add, search, rename, remove and undo removal, with shortcuts to detection, preparation, display and performance sessions for the selected game. Recognizes Delta Force, CS2, VALORANT, APEX, PUBG, Call of Duty, Fortnite, Warframe and other listed clients; scans shared libraries and accepts a manually chosen EXE. Path detection does not establish performance or anti-cheat compatibility for every title.
-- **Display and quality**: per-game NVIDIA DRS / DLSS settings and NVIDIA digital vibrance; 11 SDR screen presets, brightness, contrast, gamma, shadow lift and RGB controls with per-display restoration. The Windows screen-curve path works with AMD, NVIDIA and Intel outputs that support the interface. ICC, screen controls and vibrance share one workspace and can be combined. Compare changes on the included redacted game screenshots or your own images by dragging the divider. Advanced ICC supports custom `.icc` / `.icm` files and association restoration.
-- **Resolution**: choose a display under Display and quality → Resolution, select a 4:3 preset or edit dimensions with aspect-ratio lock. The current refresh rate is retained by default. Try existing driver modes or create NVIDIA custom modes, with a compact timed confirmation window, an independent rollback process and one-click restore. Scaling requests are verified and rolled back with a reason if the driver does not adopt them.
-- **Power settings** — Search the active power plan in Optimize and edit plugged-in and battery values separately. FpsTune backs up original values before writing.
-- **Crosshair and input** — Choose always visible, show while firing, or aim-triggered crosshair modes. Tools calculates a recommended input queue depth from the mouse polling rate.
-- **Audio equalizer** — Adjust 10 frequency bands, preamp and presets under Tools → Audio equalizer. Pin an output or follow the system default while the page is open. If you do not know where to start, use Game listening: three knobs (wind noise cut, footsteps, blast taming) become one curve; check the preview, generate it, then keep tweaking by hand — the result is an ordinary 10-band curve. Set up Equalizer APO and its output device first, then restart when prompted.
-- **Driver advice**: query NVIDIA's official catalog for the latest WHQL driver matching the GPU, OS and laptop/desktop type, with date and source. AMD and Intel link to their official driver pages.
-- **GPU device names**: preview eight presets including GTX 750 Ti and GTX 1050 Ti, then restore the original description when needed. This changes the Windows device description while preserving hardware capabilities.
-- **Organized settings**: appearance, wallpaper, startup and notifications, games and profiles, data and permissions, and About. Settings save automatically. Corner controls offer Classic and Large presets plus four custom radius groups; wallpaper has a rounded preview and compact opacity slider.
-- **Everyday maintenance**: fixed-drive free space and the top 8 process working sets, refreshed on demand. Open Windows storage cleanup, installed apps, Task Manager, startup apps, reliability history, Resource Monitor, network and update settings. Snapshots stay in the current page and are not uploaded.
-- **Network and ports**: inspect adapters, DNS and gateways in Maintenance; test a chosen host with ICMP or TCP and view latency, unanswered probes and variation. Stop or export results, and filter TCP/UDP, IPv4/IPv6 endpoint snapshots by process, address or port. Ctrl+K also provides shortcuts.
-- **Memory cleanup**: one-click full cleanup trims eligible background working sets and clears all standby priorities. Run standby-only, selected-background or combined cleanup, with stages, counts, elapsed time, before/after readings and a stop action. Game, system and anti-cheat protections remain; low-memory automation stays off by default.
-- **Cache maintenance**: preview the current user's DirectX / NVIDIA shader caches and confirm cleanup. Busy or changed files are skipped. Deleted cache files cannot be restored; regeneration may cause temporary stutter.
-- **Performance sessions**: local CPU, RAM, GPU, VRAM and frame-time recording, per-game condition templates, searchable history and direct comparison of two recordings. Compare average FPS, 1% LOW and P99, then export a standalone HTML report. Frame-time capture ships with a bundled, officially signed PresentMon (2.5.1), so there is nothing to install; an already installed copy is recognized too. Capture uses system ETW and needs administrator rights. The session page's latency budget breaks the latest capture into input, frame generation and display, marking missing fields as not measurable. Recordings save on exit and have explicit capacity limits.
-- **GPU readings**: NVIDIA readings prefer the read-only NVML interface and fall back to the driver query when it fails. AMD, Intel and multi-GPU systems where ownership cannot be verified show only verifiable system-wide readings.
-- **Before/after comparison**: click "Compare" on the Optimize page. It samples 60 seconds before, applies the items you confirm in the review window, cools down and samples 60 seconds after, then shows a verdict card with average frame gain and a 95% confidence interval, sorted into keep, roll back, or not enough evidence. "Roll back now" restores this comparison's own backup; a failed apply or failed after-sample restores automatically and says why. Items that require a restart can enter an individual comparison: continue after a manual restart or roll back, with only the before/after difference reported and no direct attribution of the cause.
-- **Gain archive**: the game library keeps every comparison per game and machine — count, best confirmed gain, most recent time and a gain trend — with export and import (import previews additions and duplicates and never overwrites existing data). Conclusions carried over from another machine or GPU are marked for reference only; when the app or driver version changes, the archive says so and offers a 60-second read-only retest.
-- **Performance HUD and automatic recording**: open the HUD from the global title bar on any page. Choose compact, card or strip layout, 0–100% background transparency, position, pinning and click-through. The game preset uses a transparent 420×44 DIP strip with recovery access. The card layout draws the frame-time curve of the last 60 frames, marks frames above twice the median and counts stutters; "Capture this moment" writes the stuttering frames, current GPU load / VRAM / temperature / power, the top three background consumers and HAGS / MPO state to an evidence file. Open Stutter History from Home or Performance Sessions to review the latest 30 captures. Closing the HUD stops sampling immediately. Recent FPS and 1% LOW appear during recording; missing samples remain marked unavailable. Opt-in game bindings start a recording on the next launch and save it on exit, without taking over manual sessions.
-- **Guidance and feedback**: step-by-step performance recording and comparison guides, separate QQ community and update prompts, and a persistent option to dismiss community reminders.
-- **Backups and recovery**: one inventory covers system settings, game driver profiles, ICC, vibrance, screen controls, resolution and the equalizer. Review interrupted operations and export recovery data for import on the same PC and Windows account.
-
-The application adjusts system or driver configuration without modifying game files or injecting into game processes. Results depend on hardware, drivers, games and scenes; compare on the same machine. Frame-time capture relies on system ETW: on preview builds of Windows, remote or virtual display sessions (streaming, remote desktop) and machines with anti-cheat kernel drivers it may read no frames. In that case the UI separates the three causes — missing administrator rights, graphics events blocked by the system or an anti-cheat driver (it reports how many events were dropped), and a target window that is not presenting — and gives the matching next step instead of substituting estimates.
-
-## Quick start
-
-Run `FpsTune.exe`, select a game and scan its current settings. Review the selected optimization items before applying them. Start with a small selection and measure whether to keep it.
-The application starts as `asInvoker`; operations needing elevation offer a restart as administrator.
-
-For daily use, select a game in Game library, save a per-game or shared routine in Overview → Preparation settings, then choose Prepare. To include full memory cleanup, select Memory cleanup → Full cleanup before saving. Recording templates describe measurement conditions; they do not change in-game quality or desktop resolution.
+**Clearing the shader cache is irreversible.** The game may stutter while it rebuilds the cache.
 
 <details>
-<summary>Command-line usage (advanced)</summary>
+<summary>What can I restore?</summary>
+
+FpsTune doesn’t inject code into game processes or write to game files. It backs up supported system and driver settings before changing them. If it can’t read the original value, it skips that change. If restoration fails or the target or driver identity has changed, FpsTune keeps the record for review.
+
+Imported backups preserve records. Don’t apply them directly on another PC, after reinstalling Windows or under another Windows account. You can re-enable hibernation, but the deleted file’s contents, original type and size can’t be restored.
+
+Resolution changes affect the current desktop. Borderless games typically follow the desktop. Exclusive fullscreen uses the game’s settings. NVIDIA modes you confirm remain in the driver list. Only single-monitor use has been tested on hardware. Dual monitors and hot-plugging remain unverified. In one test, the driver ignored fullscreen stretching and FpsTune rolled back.
+
+</details>
+
+<details>
+<summary>Where does my data go?</summary>
+
+Detection results, game paths, backups, recordings and logs stay in `%LocalAppData%\FpsTune`. FpsTune doesn’t upload them automatically. Check exported diagnostics for device and activity details before sharing. Back up the folder before deleting local data or downgrading.
+
+FpsTune checks GitHub Releases at startup by default. You can turn this off in Settings. GitHub receives your IP address and the `FpsTune` user agent. The request excludes hardware details, game lists and logs. GitHub and QQ handle visits and community data under their own policies.
+
+</details>
+
+<details>
+<summary>Command line, checksums and local tests</summary>
+
+In the download folder, run this PowerShell command and compare the output with the [release checksums](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/SHA256SUMS-v2.0.1.txt).
 
 ```powershell
-.\FpsTune.exe -Detect -Json
-.\FpsTune.exe -Detect -Game "C:\Games\Game.exe" -Json
-.\FpsTune.exe -Apply -Preset balanced -Json       # review and agree first
-.\FpsTune.exe -Apply -Items game-mode,gpu-pref -Game "C:\Games\Game.exe" -Json
-.\FpsTune.exe -ListRestore -Json
-.\FpsTune.exe -Restore -Json
-.\FpsTune.exe -Capture -ProcessName game -Duration 60 -Out capture.json   # one capture, needs admin
-.\FpsTune.exe -Capture -Game "C:\Games\Game.exe" -Duration 60 -Json
+Get-FileHash .\FpsTune-Setup-2.0.1.exe -Algorithm SHA256
+```
+
+Run these commands from the program folder. Replace the sample path with your game’s executable. Before running `-Capture`, start the game, make sure exactly one running process matches that path and open PowerShell as administrator.
+
+```powershell
 .\FpsTune.exe -Version
+.\FpsTune.exe -Detect -Game "C:\Games\Game.exe" -Json
+.\FpsTune.exe -ListRestore -Json
+.\FpsTune.exe -Capture -Game "C:\Games\Game.exe" -Duration 60 -Json
 .\FpsTune.exe -License
 ```
 
-The catalog marks 36 items for administrator privileges and 20 for restart.
-CLI Apply / Restore begins work immediately and should be used within the agreed scope.
-The AI-assistant procedure is in [SKILL.md](SKILL.md).
+`-Apply` and `-Restore` take action immediately. Review the target, selected changes and backup scope before using them. See [SKILL.md](SKILL.md) for more examples.
+
+To run the same checks as [CI](https://github.com/jidekaixin2dian/fps-tune/actions/workflows/build.yml), use PowerShell 7.2+ on Windows and the .NET SDK specified in [global.json](global.json). Run this from the repository root.
+
+```powershell
+pwsh -NoProfile -File ./tools/ci.ps1
+```
+
+Results go to `work/test-results/`. Add `-Fast` to skip slow tests during development. Run the full suite before merging. Packaging, installation and publishing are separate steps.
 
 </details>
 
-## Recovery and measurement boundaries
+## Feedback and license
 
-Supported setting writes save original values first. An unreadable original blocks that item.
-Desktop resolution changes apply to the current login session. Borderless games usually follow the desktop; exclusive fullscreen games use their own settings. Confirmed NVIDIA custom modes remain in the driver list. Single-display behavior has been tested; physical multi-display and unplug/reconnect behavior remain untested. Full-screen stretching was not adopted by the tested driver and was rolled back.
+When reporting a problem on [GitHub Issues](https://github.com/jidekaixin2dian/fps-tune/issues) or in [QQ group 659528489](https://qm.qq.com/q/yIjLxOFGCG), include the game, FpsTune version and steps to reproduce it. Hide personal paths and account names. Report security vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
-Recovery targets the recorded setting, preserving backups and reporting conflicts when external changes, device/driver changes or insufficient legacy metadata prevent verification.
-Import preserves records; it does not authorize applying another machine's or a previous Windows installation's backups.
-Disabling hibernation can be reversed by re-enabling it, but deleted hibernation contents and the original file type/size are outside recovery scope. Cache deletion is also irreversible.
-
-Frame-time capture uses the bundled PresentMon; if you already installed another copy it is found and its signature and publisher are checked before capture. Running the app as administrator is required for the ETW session.
-Comparison requires the same hardware, game, graphics settings and route, samples 60 seconds before and after, and estimates a 95% confidence interval from six 10-second segments. Verdicts are keep, roll back, or not enough evidence; a P99 regression above 3% argues against keeping the change. Other thresholds appear in the recorded decision.
-This is a rule-based decision, not proof of statistical significance. Failed rollback is reported and its recovery records remain available.
-
-## Updates and privacy
-
-Startup checks this repository's GitHub Releases by default. Disable it in Settings or check manually.
-New-version prompts show the main changes and open the official download page. Choose the EXE installer first; updating remains optional.
-A third-party file host is unnecessary. Downloads use official HTTPS release assets and the same release's SHA256 manifest.
-
-Hardware readings, game paths, backups, sessions and logs stay under `%LocalAppData%\FpsTune` and are not automatically uploaded.
-Update requests disclose the network connection's IP and a `FpsTune` User-Agent to GitHub, without hardware, game lists or logs. GitHub and QQ process visits and community information under their own service rules.
-Diagnostic exports are manual and may contain device, setting and operation records; inspect them before sharing. Preserve needed backups before deleting local records.
-
-Detailed version changes are in [CHANGELOG.md](CHANGELOG.md).
-
-## Local verification
-
-On Windows, run `pwsh -NoProfile -File ./tools/ci.ps1` from the repository root with PowerShell 7.2+ and the .NET SDK specified by `global.json`. This runs the same script checks, locked restore, Release build and full tests as the GitHub build. Add `-Fast` to skip slow tests during development. Run the full suite before merging. Each run saves its summary and raw test results under `work/test-results/`. Packaging, installation and publication are separate steps.
-
-## Community and feedback
-
-Join the **FPS 帧律 developer community** to discuss usage, report issues, suggest features and discuss the developer's other open-source projects.
-
-- **QQ group: 659528489** · [Join the group](https://qm.qq.com/q/yIjLxOFGCG)
-- **Bugs and feature requests:** [GitHub Issues](https://github.com/jidekaixin2dian/fps-tune/issues)
-
-Use, learning and sharing are welcome. Follow the open-source license when redistributing and, where practical, credit the original project.
-The group is for community discussion and does not promise real-time support. Do not post vulnerabilities or private information publicly.
-Please report security vulnerabilities privately via the repository's private vulnerability reporting; see [SECURITY.md](SECURITY.md) for the process.
-
-## License and redistribution
-
-The project's own code uses the [MIT License](LICENSE). The historical `Copyright (c) 2026 delta-force-tune contributors` notice is retained; renaming the project does not replace it.
-MIT permits use, modification, copying, redistribution, sublicensing and commercial use subject to preserving the copyright and license notice. Crediting the project source is a recommendation, not an added license condition. Modified distributions may use another name while clearly identifying their origin.
-Third-party terms are listed in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt); the project's MIT license does not replace them.
-
-Game and hardware brands identify supported targets, without implying vendor sponsorship or endorsement. The software is provided under the MIT text and promises no fixed FPS gain.
+FpsTune’s own code uses the [MIT License](LICENSE). Keep the license and original notice, `Copyright (c) 2026 delta-force-tune contributors`, when redistributing. [Third-party licenses](THIRD-PARTY-NOTICES.txt) are also available under Settings, About. Game and hardware names identify supported products without implying sponsorship or endorsement.
