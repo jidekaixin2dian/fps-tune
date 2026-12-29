@@ -10,7 +10,7 @@ public sealed record OptimizationApplyResult(string Id, string Name, bool Ok, bo
 {
     internal OperationIssue? Issue { get; init; }
     internal WriteState Write => StateUncertain ? WriteState.Uncertain : Changed ? WriteState.Confirmed : WriteState.None;
-    internal bool NeedsRestart => (Changed || StateUncertain) && OptimizationCatalog.Items.Any(i => i.Id == Id && i.Reboot);
+    internal bool NeedsRestart => (Changed || StateUncertain) && OptimizationCatalog.MetadataFor(Id)?.Reboot == true;
 }
 
 public static partial class NativeOptimizationEngine

@@ -45,7 +45,7 @@ public partial class ComparisonCard
         var block = job.ResumeBlock(current);
         HighlightStage(block is null ? ComparisonStage.After : ComparisonStage.Cooldown);
         RestartItem.Text = (string.IsNullOrWhiteSpace(job.GameName) ? "" : PrivacyScrub.Sanitize(job.GameName) + " · ")
-            + OptimizationCatalog.Items.Single(i => i.Id == job.ItemId).DisplayName;
+            + OptimizationCatalog.Metadata.Single(i => i.Id == job.ItemId).DisplayName;
         var setup = job.Before?.Conditions?.Setup;
         RestartDetails.Text = setup?.IsComplete == true
             ? Str.T("Str.ComparisonSetupSummary", setup.Scene, setup.Quality,

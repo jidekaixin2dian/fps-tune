@@ -75,8 +75,7 @@ public static partial class NativeOptimizationEngine
     internal sealed record ApplyReceipt(string OperationId, string BackupFile, IReadOnlyList<OptimizationApplyResult> Results)
     {
         internal int FailedCount => Results.Count(r => !r.Ok && !r.Skipped);
-        internal IReadOnlyList<string> RebootIds => Results.Where(r => r.Ok && r.Changed)
-            .Where(r => OptimizationCatalog.Items.Any(item => item.Id == r.Id && item.Reboot))
+        internal IReadOnlyList<string> RebootIds => Results.Where(r => r.Ok && r.Changed && r.NeedsRestart)
             .Select(r => r.Id).ToArray();
     }
 

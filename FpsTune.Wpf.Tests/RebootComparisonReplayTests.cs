@@ -121,6 +121,43 @@ public sealed class RebootComparisonReplayTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Anchored_rollback_and_receipts_survive_unrelated_machine_probe_failure(bool useSpare)
+    {
+        var job = await Apply();
+        if (useSpare) File.Delete(RebootComparison.Marker);
+        var previous = NativePowerOverlay.SupportedOverride;
+        var probes = 0;
+        try
+        {
+            NativePowerOverlay.SupportedOverride = () => { probes++; throw new IOException("power probe failed"); };
+            OptimizationCatalog.Invalidate();
+            Assert.Equal(job.OperationId, RebootComparison.Load().OperationId);
+            Assert.False(ComparisonPlanner.RollbackPending(Guid.NewGuid().ToString("N")).Ok);
+            Assert.True(RebootComparison.Pending);
+            Assert.Equal(2, _current);
+            var restored = ComparisonPlanner.RollbackPending(job.OperationId);
+            Assert.True(restored.Ok, restored.Error);
+            Assert.False(RebootComparison.Pending);
+            Assert.Equal(1, _current);
+            Assert.Equal(2, _writes);
+            Assert.Equal(1, _samples);
+            var result = new OptimizationApplyResult(job.ItemId, "", true, true, false, "");
+            var receipt = new NativeOptimizationEngine.ApplyReceipt(job.OperationId, job.BackupName, [result]);
+            Assert.True(result.NeedsRestart);
+            Assert.Equal([job.ItemId], receipt.RebootIds);
+            Assert.Equal(0, probes);
+            Assert.Throws<IOException>(() => OptimizationCatalog.Items);
+        }
+        finally
+        {
+            NativePowerOverlay.SupportedOverride = previous;
+            OptimizationCatalog.Invalidate();
+        }
+    }
+
+    [Theory]
     [InlineData("no-reboot")]
     [InlineData("no-boot-id")]
     [InlineData("interrupted")]
