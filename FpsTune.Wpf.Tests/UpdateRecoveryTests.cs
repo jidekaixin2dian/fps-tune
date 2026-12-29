@@ -8,12 +8,39 @@ using Xunit;
 
 namespace FpsTune.Wpf.Tests;
 
+// xUnit owns this cache for exactly one test class. A second test host compiles its own
+// fixture and each test still launches and verifies a separate executable in its private root.
+public sealed class WorkerFixtureImage
+{
+    private readonly object _gate = new();
+    private byte[]? _image;
+
+    internal string Materialize(string root, Action<string, string> compile)
+    {
+        var output = Path.Combine(root, "fixture.exe");
+        lock (_gate)
+        {
+            if (_image is null)
+            {
+                compile(Path.Combine(root, "fixture.cs"), output);
+                var image = File.ReadAllBytes(output);
+                if (image.Length == 0) throw new InvalidDataException("Empty worker fixture.");
+                _image = image;
+            }
+            else File.WriteAllBytes(output, _image);
+        }
+        return output;
+    }
+}
+
 [Collection("BackupService serial")]
-public sealed class UpdateRecoveryTests : IDisposable
+public sealed class UpdateRecoveryTests : IDisposable, IClassFixture<WorkerFixtureImage>
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "fpstune-update-' 中文 " + Guid.NewGuid().ToString("N"));
-    public UpdateRecoveryTests()
+    private readonly WorkerFixtureImage _image;
+    public UpdateRecoveryTests(WorkerFixtureImage? image = null)
     {
+        _image = image ?? new WorkerFixtureImage();
         Directory.CreateDirectory(_root);
         UserDataPaths.RootOverride = _root;
         UpdateRecovery.CurrentVersionOverride = "0.2.7-beta";
@@ -397,12 +424,12 @@ public sealed class UpdateRecoveryTests : IDisposable
         var parentPath = Path.Combine(_root, "parent.exe");
         File.Copy(executable, parentPath);
         using var parent = Process.Start(new ProcessStartInfo(parentPath) { UseShellExecute = false, CreateNoWindow = true })!;
-        var package = Package(Info(mode == "rollback" ? "v0.2.7-beta" : "v0.2.8-beta"), File.ReadAllBytes(executable));
-        var installer = UpdateRecovery.PackagePath(package);
-        File.WriteAllText(Path.Combine(Path.GetDirectoryName(installer)!, "exit-code.txt"), code.ToString());
-        var attempt = Attempt(package, parent, mode);
         try
         {
+            var package = Package(Info(mode == "rollback" ? "v0.2.7-beta" : "v0.2.8-beta"), File.ReadAllBytes(executable));
+            var installer = UpdateRecovery.PackagePath(package);
+            File.WriteAllText(Path.Combine(Path.GetDirectoryName(installer)!, "exit-code.txt"), code.ToString());
+            var attempt = Attempt(package, parent, mode);
             UpdateWorker.Start(attempt, default);
             Assert.Equal("waiting-for-exit", UpdateRecovery.Recent()!.Status);
             Assert.False(File.Exists(installer + ".args"));
@@ -426,15 +453,15 @@ public sealed class UpdateRecoveryTests : IDisposable
         }
         finally
         {
-            File.Delete(restartGate);
             try
             {
+                File.Delete(restartGate);
                 if (restarted is not null)
                 {
                     using (restarted) Assert.True(restarted.WaitForExit(5000), "Restarted fixture did not exit before cleanup.");
                 }
             }
-            finally { if (!parent.HasExited) { parent.Kill(); parent.WaitForExit(); } }
+            finally { StopParent(parent); }
         }
     }
     [Fact]
@@ -456,25 +483,33 @@ public sealed class UpdateRecoveryTests : IDisposable
         var parentPath = Path.Combine(_root, "parent.exe");
         File.Copy(executable, parentPath);
         using var parent = Process.Start(new ProcessStartInfo(parentPath) { UseShellExecute = false, CreateNoWindow = true })!;
-        var package = Package(Info(), File.ReadAllBytes(executable));
-        var attempt = Attempt(package, parent);
-        using var cancellation = new CancellationTokenSource();
-        cancellation.Cancel();
         try
         {
+            var package = Package(Info(), File.ReadAllBytes(executable));
+            var attempt = Attempt(package, parent);
+            using var cancellation = new CancellationTokenSource();
+            cancellation.Cancel();
             Assert.Throws<OperationCanceledException>(() => UpdateWorker.Start(attempt, cancellation.Token));
             WaitUntil(() => UpdateRecovery.Recent()?.Status == "cancelled");
             Assert.False(parent.HasExited);
             Assert.False(File.Exists(UpdateRecovery.PackagePath(package) + ".args"));
             WaitUntil(() => !UpdateRecovery.ProcessMatches(UpdateRecovery.Recent()!.WorkerId, UpdateRecovery.Recent()!.WorkerStartedTicks));
         }
-        finally { if (!parent.HasExited) { parent.Kill(); parent.WaitForExit(); } }
+        finally { StopParent(parent); }
     }
-    private string CompileFixture()
+    private static void StopParent(Process parent)
+    {
+        if (parent.HasExited) return;
+        try { parent.Kill(); }
+        catch (InvalidOperationException) when (parent.HasExited) { }
+        Assert.True(parent.WaitForExit(5000), "Parent fixture did not exit before cleanup.");
+    }
+
+    private string CompileFixture() => _image.Materialize(_root, Compile);
+
+    private static void Compile(string source, string output)
     {
         // Deliberately never runs an Inno installer or writes an uninstall registration.
-        var source = Path.Combine(_root, "fixture.cs");
-        var output = Path.Combine(_root, "fixture.exe");
         File.WriteAllText(source, """
             using System;
             using System.IO;
@@ -491,33 +526,27 @@ public sealed class UpdateRecoveryTests : IDisposable
                     using (var current = Process.GetCurrentProcess())
                         File.WriteAllText(path + ".started.tmp", current.Id + "|" + current.StartTime.ToUniversalTime().Ticks);
                     File.Move(path + ".started.tmp", path + ".started");
-                    while (File.Exists(path + ".hold")) Thread.Sleep(20);
+                    var elapsed = Stopwatch.StartNew();
+                    while (File.Exists(path + ".hold") && elapsed.Elapsed.TotalSeconds < 60) Thread.Sleep(20);
                     return 0;
                 }
             }
             """, Encoding.UTF8);
         var compiler = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET", "Framework64", "v4.0.30319", "csc.exe");
-        using var process = Process.Start(new ProcessStartInfo(compiler)
+        var start = new ProcessStartInfo(compiler)
         {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
-            Arguments = $"/nologo /target:winexe /out:\"{output}\" \"{source}\""
-        })!;
-        var standard = process.StandardOutput.ReadToEndAsync();
-        var error = process.StandardError.ReadToEndAsync();
-        // This is a fixture compilation on shared CI runners, not a product timeout.
-        // Keep it bounded, but leave enough room for a loaded runner to launch csc.
-        Assert.True(process.WaitForExit(60000), "Fixture compiler did not finish.");
-        Assert.True(process.ExitCode == 0, standard.Result + error.Result);
-        return output;
+            ArgumentList = { "/nologo", "/target:winexe", "/out:" + output, source }
+        };
+        TestChildProcess.Run(start, "Fixture compiler", TimeSpan.FromSeconds(60));
     }
     private static void WaitUntil(Func<bool> complete)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(15);
+        var elapsed = Stopwatch.StartNew();
         while (!complete())
         {
             var attempt = UpdateRecovery.Recent();
             var errorFile = attempt is null ? null : UpdateRecovery.AttemptPath(attempt.Id, "worker-error.txt");
-            Assert.True(DateTime.UtcNow < deadline, "Independent update worker did not finish: " + JsonSerializer.Serialize(attempt)
+            Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(15), "Independent update worker did not finish: " + JsonSerializer.Serialize(attempt)
                 + (errorFile is not null && File.Exists(errorFile) ? File.ReadAllText(errorFile) : ""));
             Thread.Sleep(50);
         }
