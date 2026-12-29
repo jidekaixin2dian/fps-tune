@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
 $proj = Join-Path $root 'FpsTune.Wpf\FpsTune.Wpf.csproj'
-$propsPath = Join-Path $root 'Directory.Build.props'
+. (Join-Path $root 'tools/cli-contract.ps1')
 . (Join-Path $root 'tools/release-build-context.ps1')
 $dist = Resolve-ReleaseOutputDirectory $root $OutputDirectory -Candidate:$Candidate
 
@@ -33,18 +33,9 @@ if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
 $sourceIdentity = Get-ReleaseSourceIdentity $root -Candidate:$Candidate
 & (Join-Path $root 'tools/verify-licenses.ps1')
 
-[xml]$propsXml = Get-Content $propsPath -Raw -Encoding UTF8
-$versionPrefix = $null
-$versionSuffix = $null
-foreach ($pg in @($propsXml.Project.PropertyGroup)) {
-    if (-not $versionPrefix -and $pg.VersionPrefix) { $versionPrefix = ([string]$pg.VersionPrefix).Trim() }
-    if (-not $versionSuffix -and $pg.VersionSuffix) { $versionSuffix = ([string]$pg.VersionSuffix).Trim() }
-}
-$version = $versionPrefix
-if ($version -notmatch '^\d+\.\d+\.\d+$') {
-    throw 'Directory.Build.props 缺少有效的三段 VersionPrefix'
-}
-$displayVersion = if ($versionSuffix) { "$versionPrefix-$versionSuffix" } else { $versionPrefix }
+$product = Get-ProductVersion -Root $root
+$version = $product.Prefix
+$displayVersion = $product.Display
 Assert-ReleaseTagAvailable $root $displayVersion $sourceIdentity -Candidate:$Candidate
 
 $offlineOut = Join-Path $dist "offline-folder-$version"
@@ -90,22 +81,6 @@ function Assert-ProductIdentity {
         throw "Unexpected ProductVersion '$productVersion' at '$Path'. Expected '$informationalVersion'."
     }
     Write-Host "  ProductVersion: $productVersion  [$Path]"
-}
-
-function Invoke-SmokeCli {
-    param(
-        [Parameter(Mandatory = $true)][string]$WorkingDir,
-        [Parameter(Mandatory = $true)][string]$Executable,
-        [Parameter(Mandatory = $true)][string[]]$Arguments
-    )
-    $previous = Get-Location
-    try {
-        Set-Location $WorkingDir
-        return (& (Join-Path $root 'tools/invoke-cli-check.ps1') -Executable $Executable -CliArguments $Arguments | Out-String).Trim()
-    }
-    finally {
-        Set-Location $previous
-    }
 }
 
 try {
@@ -195,28 +170,15 @@ try {
         }
     }
 
+    $cli = Join-Path $root 'tools/invoke-cli-check.ps1'
     foreach ($payload in @($offlineOut, $zipCheck)) {
         $exe = Join-Path $payload 'FpsTune.exe'
-        $versionResult = Invoke-SmokeCli $payload $exe @('-Version')
-        if ($versionResult -cne "FpsTune $displayVersion") {
-            throw "-Version check failed at '$payload': $versionResult"
-        }
-        $licenseResult = Invoke-SmokeCli $payload $exe @('-License')
-        $licenseOutput = $licenseResult.Replace("`r`n", "`n")
-        if (-not $licenseOutput.Contains([IO.File]::ReadAllText((Join-Path $root 'LICENSE')).Replace("`r`n", "`n").Trim()) -or
-            -not $licenseOutput.Contains([IO.File]::ReadAllText((Join-Path $root 'THIRD-PARTY-NOTICES.txt')).Replace("`r`n", "`n").Trim())) {
-            throw "Payload lacks the complete embedded license/notices ($payload)."
-        }
-        $installCheck = Invoke-SmokeCli $payload $exe @('-InstallCheck', '-Json')
-        if (($installCheck | ConvertFrom-Json).managed -ne $false) {
-            throw "Uninstalled payload check failed at '$payload': $installCheck"
+        foreach ($check in 'Version', 'License', 'Uninstalled') {
+            & $cli -Executable $exe -Check $check
         }
     }
     if (-not $Candidate) {
-        $detectJson = Invoke-SmokeCli $offlineOut $offlineExe @('-Detect', '-Json') | ConvertFrom-Json
-        if ($null -eq $detectJson.hardware -or $null -eq $detectJson.items) {
-            throw '-Detect JSON needs hardware/items fields.'
-        }
+        & $cli -Executable $offlineExe -Check Detect
     }
     Write-Host 'Offline and portable CLI checks passed.'
 

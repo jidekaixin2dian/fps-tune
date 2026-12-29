@@ -33,6 +33,7 @@ jobs:
           ./tools/test-tracked-files.ps1
           ./tools/test-ci-report.ps1
           ./tools/test-release-checks.ps1
+          ./tools/test-cli-check.ps1
 
       - name: Setup .NET
         id: dotnet
@@ -85,8 +86,7 @@ jobs:
           $install = Start-Process $setup[0].FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "Setup exit: $($install.ExitCode)" }
           $exe = Join-Path $dir 'FpsTune.exe'
-          $check = ./tools/invoke-cli-check.ps1 -Executable $exe -CliArguments @('-InstallCheck', '-Json') | ConvertFrom-Json
-          if ($check.managed -ne $true) { throw 'Installed copy was not recognized.' }
+          ./tools/invoke-cli-check.ps1 -Executable $exe -Check Installed
 
           Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
           $element = [System.Windows.Automation.AutomationElement]

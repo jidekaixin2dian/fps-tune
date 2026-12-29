@@ -56,7 +56,7 @@ function Get-ReleaseSourceIdentity {
         $status = @(& git -C $Root status --porcelain --untracked-files=all 2>$null)
         if ($LASTEXITCODE -ne 0) { throw 'Cannot read Git worktree state.' }
         $unexpected = @($status | Where-Object {
-            $_ -and ($_ -notmatch '^\?\?' -or $_ -match '^\?\?\s+(FpsTune\.Wpf/|catalog/|licenses/|installer/|Directory\.Build\.|LICENSE|THIRD-PARTY|global\.json|NuGet\.Config|publish-release\.ps1|build-installer\.ps1|tools/(verify-licenses|generate-installer-art|invoke-cli-check|release-build-context)\.ps1)')
+            $_ -and ($_ -notmatch '^\?\?' -or $_ -match '^\?\?\s+(FpsTune\.Wpf/|catalog/|licenses/|installer/|Directory\.Build\.|LICENSE|THIRD-PARTY|global\.json|NuGet\.Config|publish-release\.ps1|build-installer\.ps1|tools/(verify-licenses|generate-installer-art|invoke-cli-check|cli-contract|release-build-context)\.ps1)')
         })
         if ($unexpected.Count) {
             throw ("Release builds require clean tracked source and packaging inputs." +
@@ -73,7 +73,7 @@ function Get-ReleaseSourceIdentity {
     $inputs = @('FpsTune.Wpf', 'catalog', 'licenses', 'installer', 'Directory.Build.*', 'LICENSE',
         'THIRD-PARTY-NOTICES.txt', 'global.json', 'NuGet.Config', 'publish-release.ps1',
         'build-installer.ps1', 'tools/verify-licenses.ps1', 'tools/generate-installer-art.ps1', 'tools/invoke-cli-check.ps1',
-        'tools/release-build-context.ps1')
+        'tools/cli-contract.ps1', 'tools/release-build-context.ps1')
     [string[]]$files = @(& git -C $Root -c core.quotePath=false ls-files --cached --others --exclude-standard -- @inputs |
         Select-Object -Unique)
     if ($LASTEXITCODE -ne 0 -or -not $files.Count) { throw 'Cannot identify candidate build inputs.' }

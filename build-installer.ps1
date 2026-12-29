@@ -12,13 +12,10 @@ $root = $PSScriptRoot
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 . (Join-Path $root 'tools/release-build-context.ps1')
 
-$propsPath = Join-Path $root 'Directory.Build.props'
-[xml]$propsXml = Get-Content $propsPath -Raw -Encoding UTF8
-$version = $null
-foreach ($pg in @($propsXml.Project.PropertyGroup)) { if ($pg.VersionPrefix) { $version = [string]$pg.VersionPrefix; break } }
-if (-not $version) { Write-Error 'Directory.Build.props 缺少 <VersionPrefix>'; exit 1 }
-$version = $version.Trim()
-if ($version -notmatch '^\d+\.\d+\.\d+$') { Write-Error 'Directory.Build.props 的 <VersionPrefix> 必须是三段版本号'; exit 1 }
+. (Join-Path $root 'tools/cli-contract.ps1')
+$product = Get-ProductVersion -Root $root
+$version = $product.Prefix
+$displayVersion = $product.Display
 
 $isccCandidates = @()
 if ($IsccPath) {
@@ -91,8 +88,6 @@ foreach ($required in @($offlineExe, $liteExe, $portableZip)) {
 Write-Host "App version: $version"
 & (Join-Path $root 'tools/verify-licenses.ps1')
 $sourceIdentity = Get-ReleaseSourceIdentity $root -Candidate:$Candidate
-$suffix = [string]$propsXml.Project.PropertyGroup.VersionSuffix
-$displayVersion = if ($suffix) { "$version-$suffix" } else { $version }
 Assert-ReleaseTagAvailable $root $displayVersion $sourceIdentity -Candidate:$Candidate
 foreach ($exe in @($offlineExe, $liteExe)) {
     if ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion -cne "$displayVersion+$sourceIdentity") {
