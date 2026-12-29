@@ -59,7 +59,11 @@ internal sealed class LiveHudFpsMonitor : ILiveHudFpsMonitor
     internal sealed record Target(int Pid, long Started, string DisplayName, string ProcessName);
     internal sealed record RenderCallbacks(Action<double> Frame, Action PermissionDenied, Action EventsLost, Action InvalidStream);
     internal sealed record DesktopCallbacks(Action<double, uint> Present, Action<bool> Availability, Action MonitorChanged);
-    internal interface IRenderCapture : IDisposable { bool HasExited { get; } }
+    internal interface IRenderCapture : IDisposable
+    {
+        bool HasExited { get; }
+        void Abort();
+    }
     internal sealed record Sources(Func<Target?> FindTarget,
         Func<Target, RenderCallbacks, CancellationToken, IRenderCapture?> StartRender,
         Func<DesktopCallbacks, IDisposable> StartDesktop,
@@ -97,12 +101,18 @@ internal sealed class LiveHudFpsMonitor : ILiveHudFpsMonitor
     private CancellationTokenSource? _lifetime;
     private Task _loop = Task.CompletedTask;
     private volatile Feed? _current;
+    private IRenderCapture? _activeRender;
+    private readonly TimeSpan _shutdownTimeout;
     private bool _disposed;
 
     internal LiveHudFpsMonitor() : this(new(ResolveLiveRenderTarget, StartRender, StartDesktop,
         () => Environment.TickCount64, ct => Task.Delay(1500, ct))) { }
 
-    internal LiveHudFpsMonitor(Sources sources) => _sources = sources;
+    internal LiveHudFpsMonitor(Sources sources, TimeSpan? shutdownTimeout = null)
+    {
+        _sources = sources;
+        _shutdownTimeout = shutdownTimeout ?? TimeSpan.FromSeconds(2);
+    }
 
     public Task Drained { get { lock (_gate) return _loop; } }
     public LiveFpsSource Source => _current?.Source ?? LiveFpsSource.None;
@@ -199,8 +209,23 @@ internal sealed class LiveHudFpsMonitor : ILiveHudFpsMonitor
 
     public void Dispose()
     {
-        lock (_gate) _disposed = true;
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+        }
         Stop();
+        // Ordinary visibility changes only request cancellation. App.OnExit is the last
+        // chance to end our ETW session, including an earlier Stop still draining.
+        try
+        {
+            if (!Drained.Wait(_shutdownTimeout))
+            {
+                Volatile.Read(ref _activeRender)?.Abort();
+                ErrorLog.Write("hud-shutdown", new TimeoutException("HUD coordinator did not drain before exit."));
+            }
+        }
+        catch (Exception ex) { ErrorLog.Write("hud-shutdown", ex); }
     }
 
     private static void Notify(Action? observers) => SessionNotifications.Publish(observers, "hud-observer");
@@ -284,7 +309,11 @@ internal sealed class LiveHudFpsMonitor : ILiveHudFpsMonitor
             reader = null;
             feed = null;
             Publish(null, ct);
-            old?.Dispose();
+            try { old?.Dispose(); }
+            finally
+            {
+                if (old is IRenderCapture render) Interlocked.CompareExchange(ref _activeRender, null, render);
+            }
         }
 
         try
@@ -332,7 +361,10 @@ internal sealed class LiveHudFpsMonitor : ILiveHudFpsMonitor
                     if (reader is not null) Retire();
                     feed = new(desired);
                     if (!Publish(feed, ct)) break;
-                    reader = _sources.StartRender(desired, RenderInput(feed), ct);
+                    var startedReader = _sources.StartRender(desired, RenderInput(feed), ct);
+                    reader = startedReader;
+                    Volatile.Write(ref _activeRender, startedReader);
+                    ct.ThrowIfCancellationRequested();
                     started = _sources.Ticks();
                     if (reader is null)
                     {
@@ -476,6 +508,14 @@ internal sealed class LiveHudFpsMonitor : ILiveHudFpsMonitor
                 try { return _process.HasExited; }
                 catch { return true; }
             }
+        }
+
+        public void Abort()
+        {
+            // Only the child created by this reader is eligible, never the observed game.
+            try { if (!_process.HasExited) _process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { /* Already exited or disposed. */ }
+            finally { NativeEtwControl.StopSession(LiveSessionName); }
         }
 
         public void Dispose()

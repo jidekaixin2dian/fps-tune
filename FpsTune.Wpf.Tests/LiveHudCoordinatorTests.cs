@@ -24,6 +24,8 @@ public sealed class LiveHudCoordinatorTests
     {
         public bool HasExited { get; set; }
         public int Disposals;
+        public int Aborts;
+        public void Abort() => Interlocked.Increment(ref Aborts);
         public Action? OnDispose;
         public void Dispose()
         {
@@ -96,6 +98,68 @@ public sealed class LiveHudCoordinatorTests
         monitor.Stop();
         await monitor.Drained.WaitAsync(Limit);
         Assert.Equal(1, drive.Render[1].Reader.Disposals);
+    }
+
+    [Fact]
+    public async Task Final_dispose_can_stop_the_owned_render_reader_when_the_foreground_probe_stalls()
+    {
+        using var release = new ManualResetEventSlim();
+        var secondProbe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new Reader();
+        var probes = 0;
+        var monitor = new Monitor(new(() =>
+        {
+            if (++probes == 2)
+            {
+                secondProbe.TrySetResult();
+                release.Wait(Limit);
+            }
+            return new(100, 1, "Game", "game");
+        }, (_, _, _) => reader, _ => throw new InvalidOperationException(), () => 1, _ => Task.CompletedTask),
+            TimeSpan.FromMilliseconds(50));
+        monitor.Start();
+        try
+        {
+            await secondProbe.Task.WaitAsync(Limit);
+            monitor.Stop();
+            monitor.Dispose();
+            monitor.Dispose();
+            Assert.Equal(1, reader.Aborts);
+            Assert.Equal(0, reader.Disposals);
+        }
+        finally { release.Set(); }
+        await monitor.Drained.WaitAsync(Limit);
+        Assert.Equal(1, reader.Disposals);
+    }
+
+    [Fact]
+    public async Task Final_dispose_joins_an_earlier_stop_before_the_application_can_exit()
+    {
+        var drive = new Drive();
+        var monitor = drive.Create();
+        monitor.Start();
+        await drive.Next(0);
+        var reader = Assert.Single(drive.Render).Reader;
+        using var release = new ManualResetEventSlim();
+        var draining = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        reader.OnDispose = () => { draining.TrySetResult(); release.Wait(Limit); };
+        monitor.Stop();
+        await draining.Task.WaitAsync(Limit);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shutdown = Task.Run(() =>
+        {
+            entered.TrySetResult();
+            monitor.Dispose();
+            return monitor.Drained.IsCompletedSuccessfully;
+        });
+        try
+        {
+            await entered.Task.WaitAsync(Limit);
+            await Task.WhenAny(shutdown, Task.Delay(100));
+        }
+        finally { release.Set(); }
+        Assert.True(await shutdown.WaitAsync(Limit));
+        Assert.Equal(1, reader.Disposals);
     }
 
     [Fact]
