@@ -134,7 +134,13 @@ function Get-ReleaseTagCommit {
     # Failure to enumerate refs is different from a version that has never been tagged.
     $refs = @(& git -C $Root for-each-ref '--format=%(refname)' $ref)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate release tags.' }
-    if ($ref -cnotin $refs) { return $null }
+    if ($ref -cnotin $refs) {
+        $shallow = (& git -C $Root rev-parse --is-shallow-repository | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or $shallow -cne 'false') {
+            throw "Cannot verify absence of $ref in a shallow or incomplete repository. Fetch full history and tags."
+        }
+        return $null
+    }
     $tagged = (& git -C $Root rev-parse --verify "$ref^{commit}" | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or $tagged -notmatch '^[0-9a-f]{40}$') { throw "Invalid release tag $ref." }
     return $tagged

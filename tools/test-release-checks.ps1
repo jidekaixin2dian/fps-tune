@@ -109,6 +109,14 @@ try {
     [IO.File]::WriteAllText((Join-Path $repo 'notes.txt'), 'ignored outside build inputs')
     $clean = Get-ReleaseSourceIdentity $repo
     if ($clean -cne (git -C $repo rev-parse HEAD)) { throw 'Wrong clean identity.' }
+    Assert-ReleaseTagAvailable $repo '1.2.3' $clean
+    # A shallow checkout can omit a tag pointing to an older commit. It may
+    # still build a candidate, but cannot prove a formal version is unused.
+    $shallow = Join-Path $repo 'shallow'
+    git clone --quiet --no-local --depth=1 $repo $shallow
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot create shallow Git fixture.' }
+    Assert-ReleaseTagAvailable $shallow '1.2.3' $clean -Candidate
+    Assert-Fails { Assert-ReleaseTagAvailable $shallow '1.2.3' $clean } 'shallow'
     $original = Get-ReleaseSourceIdentity $repo -Candidate -VerifyCandidate
     $extra = Join-Path $source '本地测试.cs'
     [IO.File]::WriteAllText($extra, '// untracked')
@@ -118,6 +126,6 @@ try {
     [IO.File]::Delete($extra)
     [IO.File]::WriteAllText((Join-Path $source 'App.cs'), '// modified')
     Assert-Fails { Get-ReleaseSourceIdentity $repo } 'clean tracked source'
-    Write-Host 'Verified clean source, Unicode inputs and local candidate identity.'
+    Write-Host 'Verified clean source, Unicode inputs, shallow checkout protection and local candidate identity.'
 }
 finally { if (Test-Path -LiteralPath $repo) { Remove-Item -LiteralPath $repo -Recurse -Force } }
