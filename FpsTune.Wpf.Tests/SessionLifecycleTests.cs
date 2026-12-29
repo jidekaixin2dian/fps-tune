@@ -638,6 +638,53 @@ public sealed class SessionLifecycleTests : IDisposable
     }
 
     [Theory]
+    [InlineData("{")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public void Damaged_original_history_preserves_both_files_and_does_not_block_new_sessions(string damaged)
+    {
+        var feed = new Feed();
+        using var service = new PerformanceSessionService((_, _) => feed, NoFps);
+        Assert.True(service.Start("recover once"));
+        for (var i = 0; i < 8; i++) feed.Publish();
+        var history = service.Stop()!;
+        PerformanceSessionStore.SaveActiveSnapshot(history);
+        var path = Path.Combine(_directory.FullName, PerformanceSessionStore.FileNameFor(history.Id));
+        File.WriteAllText(path, damaged);
+
+        var recovered = PerformanceSessionStore.RecoverInterruptedSession();
+        Assert.NotNull(recovered);
+        Assert.NotEqual(history.Id, recovered.Id);
+        Assert.Null(PerformanceSessionStore.RecoverInterruptedSession());
+        var promoted = Path.Combine(_directory.FullName, PerformanceSessionStore.FileNameFor(recovered.Id));
+        Assert.True(PerformanceSessionStore.TryLoadFile(promoted, out var saved, out _));
+        Assert.Equal(history.Samples, saved!.Samples);
+        Assert.Equal(damaged, File.ReadAllText(path));
+        Assert.Empty(_directory.EnumerateFiles("*.corrupt*"));
+        using var ready = PerformanceSessionStore.TryAcquireActiveSessionOwnership();
+        Assert.NotNull(ready);
+        Assert.True(ready.PrepareForNewSession());
+    }
+
+    [Theory]
+    [InlineData("""{"SchemaVersion":999}""")]
+    [InlineData("""{"SchemaVersion":999,"Samples":{}}""")]
+    public void Incompatible_future_history_cannot_be_treated_as_damaged(string future)
+    {
+        var feed = new Feed();
+        using var service = new PerformanceSessionService((_, _) => feed, NoFps);
+        Assert.True(service.Start("newer format"));
+        for (var i = 0; i < 8; i++) feed.Publish();
+        var history = service.Stop()!;
+        PerformanceSessionStore.SaveActiveSnapshot(history);
+        var path = Path.Combine(_directory.FullName, PerformanceSessionStore.FileNameFor(history.Id));
+        File.WriteAllText(path, future);
+        Assert.Null(PerformanceSessionStore.RecoverInterruptedSession());
+        Assert.Equal(future, File.ReadAllText(path));
+        Assert.Equal(history.Id, PerformanceSessionStore.LoadActiveSnapshot()!.Id);
+    }
+
+    [Theory]
     [InlineData("other-content")]
     [InlineData("invalid")]
     [InlineData("future")]

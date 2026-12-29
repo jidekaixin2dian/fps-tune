@@ -38,7 +38,10 @@ if ($Fast -and $Full) {
     [Console]::Error.WriteLine('FAIL: -Fast and -Full are mutually exclusive; -Full is already the default.')
     exit 1
 }
-$mode = if ($Fast) { 'fast' } else { 'full' }
+$mode = if ($Fast -and $Filter) { 'fast-filtered' }
+elseif ($Filter) { 'filtered' }
+elseif ($Fast) { 'fast' }
+else { 'full' }
 $effectiveFilter = if (-not $Fast) { $Filter }
 elseif ($Filter) { '(' + $Filter + ')&(' + $slowTraitFilter + ')' }
 else { $slowTraitFilter }

@@ -18,6 +18,7 @@ public enum FrameParseError
     TooManyFrames,
     TargetMismatch,
     AmbiguousSwapChain,
+    NoDisplayEvidence,
 }
 
 public sealed record FrameParseResult(
@@ -44,7 +45,7 @@ public static class FrameTimeStats
     internal const int MinActiveDisplayFrames = 3;
     internal const int MaxCsvLineChars = 16384;
     private static readonly string[] ColumnCandidates = ["msBetweenPresents", "FrameTime", "frame_time", "FPS"];
-    private const int MinFrames = 30;
+    internal const int MinFrames = 30;
 
     public static FrameParseResult Parse(IEnumerable<string> lines)
         => Parse(lines, CancellationToken.None, int.MaxValue);
@@ -64,13 +65,13 @@ public static class FrameTimeStats
         return new FrameParseResult(frame, null, frameTimes.Count, series.Header);
     }
 
+    // 最近秩 p99 的零基下标。样本量恰好是 100 的倍数时也要减一。
+    internal static int P99Index(int count) => (int)Math.Ceiling(count * 0.99) - 1;
+
     internal static FrameSummary Summarize(IReadOnlyList<double> frameTimes)
     {
         var sorted = frameTimes.OrderBy(v => v).ToList();
-        // 最近秩（nearest-rank）p99：第 ceil(0.99·N) 个值。旧式 floor(N·0.99) 在 N 恰为
-        // 100 的整倍数时多取一位（把第 99.99 位的值当 p99）；N<100 时 nearest-rank 本身
-        // 就是最差帧，这是秩百分位的小样本固有语义，不是实现问题。
-        var p99Ms = sorted[Math.Clamp((int)Math.Ceiling(sorted.Count * 0.99) - 1, 0, sorted.Count - 1)];
+        var p99Ms = sorted[P99Index(sorted.Count)];
         var avgMs = frameTimes.Average();
         var avgFps = 1000.0 / avgMs;
         var p1Fps = 1000.0 / p99Ms;

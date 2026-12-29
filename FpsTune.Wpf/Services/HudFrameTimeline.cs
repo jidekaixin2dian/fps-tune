@@ -74,7 +74,7 @@ public sealed class HudFrameTimeline
         var stutters = new List<int>();
         for (var i = 0; i < frames.Length; i++)
             if (frames[i] > threshold) stutters.Add(i);
-        var p99Ms = sorted[Math.Min((int)Math.Floor(sorted.Length * .99), sorted.Length - 1)];
+        var p99Ms = sorted[FrameTimeStats.P99Index(sorted.Length)];
         return new HudTimelineSnapshot(frames, median, stutters, 1000 / p99Ms);
     }
 }

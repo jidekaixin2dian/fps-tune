@@ -1,6 +1,4 @@
 using System.ComponentModel;
-using System.IO;
-using System.Text;
 using FpsTune.Wpf.Services;
 
 namespace FpsTune.Wpf.Core;
@@ -33,8 +31,8 @@ public static partial class BackupService
 
     // Only the in-memory proposal changes here. Confirmation rebuilds the proposal
     // from disk and from fresh probes, and archives the original receipt and journal.
-    private static (string Summary, string Active) ReviewPowerPlan(BackupRecord record, string created, bool marked, string file,
-        byte[] original, Func<IReadOnlyList<Guid>> powerPlans)
+    private static (string Summary, string Active) ReviewPowerPlan(BackupRecord record, string created, bool marked,
+        BackupDocument? document, Func<IReadOnlyList<Guid>> powerPlans)
     {
         var active = NativePowerSettings.RequireActiveGuid();
         var onOriginal = active.Equals(record.OldActiveGuid, StringComparison.OrdinalIgnoreCase);
@@ -66,9 +64,7 @@ public static partial class BackupService
         {
             // A recovery import or a legacy array cannot establish ownership of
             // an arbitrary plan by presenting its GUID. Require local evidence.
-            if (marked || !Path.GetFileName(file).StartsWith(V2BackupPrefix, StringComparison.OrdinalIgnoreCase)
-                || DecodeDocument(Encoding.UTF8.GetString(original).TrimStart('\uFEFF')).ImportedOriginId is not null
-                || !IsSha256(current))
+            if (marked || document is not { ImportedOriginId: null } || !IsSha256(current))
                 throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
             record.CreatedPlanFingerprint = current;
         }

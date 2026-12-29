@@ -511,6 +511,54 @@ public sealed class PowerPlanRecoveryTests : IDisposable
         Assert.Empty(_writes);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Unsealed_import_allows_unrelated_review_then_separate_archive_without_adoption(bool sameFile)
+    {
+        Assert.True(Apply().Ok);
+        _active = Original;
+        _writes.Clear();
+        var previous = RegistryHelper.SnapshotOverride;
+        try
+        {
+            var value = 1;
+            RegistryHelper.SnapshotOverride = (_, _, _) => new(true, value, Microsoft.Win32.RegistryValueKind.DWord);
+            var other = sameFile ? _file : BackupService.Capture([], null);
+            BackupService.AppendCapture(other, "transparency-off", null);
+            value = 0;
+            var document = JsonNode.Parse(File.ReadAllText(_file))!;
+            document["ImportedOriginId"] = Guid.NewGuid().ToString("N");
+            var row = document["Records"]![0]!;
+            row["MutationState"] = "uncertain";
+            row["CreatedPlanFingerprint"] = null;
+            File.WriteAllText(_file, document.ToJsonString());
+
+            var ordinary = BackupService.ReviewInterrupted(offerArchive: true);
+            Assert.False(ordinary.ArchiveOnly);
+            Assert.Equal(1, BackupService.ConfirmInterruptedReview(ordinary));
+            BackupService.EnsureNoPendingWrites(["transparency-off"]);
+            Assert.Throws<InvalidOperationException>(() => BackupService.EnsureNoPendingWrites(["cpu-epp-ac"]));
+            Assert.Null(BackupService.ReadRecords(_file)[0].CreatedPlanFingerprint);
+
+            var archive = BackupService.ReviewInterrupted(offerArchive: true);
+            Assert.True(archive.ArchiveOnly);
+            File.AppendAllText(_file, " ");
+            Assert.Throws<InvalidOperationException>(() => BackupService.ConfirmInterruptedReview(archive));
+            var before = File.ReadAllBytes(_file);
+            archive = BackupService.ReviewInterrupted(offerArchive: true);
+            Assert.Equal(1, BackupService.ConfirmInterruptedReview(archive));
+            Assert.Contains(Directory.EnumerateFiles(Path.Combine(_directory, "history"), Path.GetFileName(_file),
+                SearchOption.AllDirectories), path => File.ReadAllBytes(path).SequenceEqual(before));
+            Assert.Equal("transparency-off", Assert.Single(BackupService.ReadRecords(other)).Id);
+            Assert.DoesNotContain(BackupService.ReadRecords(_file), r => r.Kind == "power-plan");
+            BackupService.EnsureNoPendingWrites(["cpu-epp-ac", "power-ultimate"]);
+            Assert.True(_exists);
+            Assert.Empty(_writes);
+        }
+        finally { RegistryHelper.SnapshotOverride = previous; }
+    }
+
     [Fact]
     public void Older_local_uncertain_receipt_without_a_fingerprint_still_needs_explicit_review()
     {

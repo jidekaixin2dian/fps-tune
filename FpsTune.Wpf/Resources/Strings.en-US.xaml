@@ -709,6 +709,8 @@ Restart as administrator and restore afterwards?</s:String>
     <s:String x:Key="Str.FpsReasonNoGameProcess">No game process detected when recording started</s:String>
     <s:String x:Key="Str.FpsReasonParseFailed">PresentMon output could not be parsed</s:String>
     <s:String x:Key="Str.FpsReasonLimit">FPS capture reached its capacity limit; incomplete statistics are omitted. Hardware recording continues.</s:String>
+    <s:String x:Key="Str.FpsReasonNoDisplay">Too few usable frames. Keep the game in the foreground and try again. Hardware recording continues.</s:String>
+    <s:String x:Key="Str.CaptureAmbiguousSwapChain">Multiple active surfaces detected. Close in-game pop-ups and try again.</s:String>
     <s:String x:Key="Str.SessionHandledReceiptFailed">The history was saved, but its completion marker could not be written. The recovery snapshot was kept.</s:String>
     <s:String x:Key="Str.SessionCancelReceiptFailed">The cancellation marker could not be written. The session was not cancelled and its recovery snapshot was kept.</s:String>
     <s:String x:Key="Str.SessionSaving">Finishing capture and saving the session. Please wait…</s:String>
@@ -1444,6 +1446,10 @@ Restart as administrator and restore afterwards?</s:String>
     <s:String x:Key="Str.RecoveryReviewEmpty">No interrupted operation needs review.</s:String>
     <s:String x:Key="Str.RecoveryReviewBody">Compare the original and observed values below. Confirmation records the observed state, preserves the original receipts, and unlocks interrupted operations. Then restore the originals or apply your choices again.</s:String>
     <s:String x:Key="Str.RecoveryReviewConfirm">Confirm observed state</s:String>
+    <s:String x:Key="Str.RecoveryReviewDeferred">Kept {0} imported plan records without fingerprints. Review again to archive them separately.</s:String>
+    <s:String x:Key="Str.RecoveryArchiveBody">These imported records lack fingerprints, so plan ownership cannot be verified. Confirmation saves the original backups under history and removes the listed records from the restore queue. You will no longer be able to restore plans with these records. No power plan will be switched or deleted.</s:String>
+    <s:String x:Key="Str.RecoveryArchiveConfirm">Archive listed records only</s:String>
+    <s:String x:Key="Str.RecoveryArchiveDone">Archived {0} imported records. No power plans were changed.</s:String>
     <s:String x:Key="Str.RecoveryReviewDone">Reviewed {0} items and retained originals. Restore or reapply is now available.</s:String>
     <s:String x:Key="Str.BundleIdentityUnavailable">Cannot identify this computer and Windows user. No migration bundle was created.</s:String>
     <s:String x:Key="Str.BundleLinkedPath">Backup paths contain filesystem links. Remove the links before retrying.</s:String>

@@ -11,8 +11,8 @@ try {
     $valid = @'
 <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
   <Results>
-    <UnitTestResult testName="Tests.Slow(value: PRIVATE)" duration="00:00:03.015" outcome="Passed" />
-    <UnitTestResult testName="Tests.Fast" duration="00:00:00.125" outcome="Passed" />
+    <UnitTestResult testName="Tests.Slow(value: PRIVATE)" executionId="11111111-1111-1111-1111-111111111111" duration="00:00:03.015" outcome="Passed" />
+    <UnitTestResult testName="Tests.Fast" executionId="22222222-2222-2222-2222-222222222222" duration="00:00:00.125" outcome="Passed" />
   </Results>
   <ResultSummary outcome="Completed">
     <Counters total="2" executed="2" passed="2" failed="0" notExecuted="0" />
@@ -44,6 +44,11 @@ try {
     $null = Check-Report $partial 0 'incomplete'
     $null = Check-Report ($partial -replace '<UnitTestResult testName="Tests.Fast"[^>]*/>', '') 0 'incomplete'
     $null = Check-Report ($valid.Replace('UnitTestResult', 'MissingRow')) 0 'incomplete'
+    $second = '22222222-2222-2222-2222-222222222222'
+    $null = Check-Report ($valid.Replace($second, '11111111-1111-1111-1111-111111111111')) 0 'incomplete'
+    $null = Check-Report ($valid.Replace($second, 'invalid')) 0 'incomplete'
+    $null = Check-Report ($valid.Replace('executionId=', 'unrelated=')) 0 'incomplete'
+    $null = Check-Report ($valid.Replace('Tests.Fast', 'Tests.Slow(value: PRIVATE)')) 0 'passed'
     $null = Check-Report ($valid.Replace('outcome="Passed"', 'outcome="Failed"')) 0 'failed-tests'
     $null = Check-Report '<TestRun/>' 0 'invalid-trx'
     $null = Check-Report '<TestRun' 0 'invalid-trx'

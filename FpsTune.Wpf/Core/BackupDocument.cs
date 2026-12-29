@@ -73,17 +73,28 @@ public static partial class BackupService
 
     private static List<BackupRecord> ReadSnapshotRecords(string file, bool requireLocalOrigin, out DateTime? createdAt)
     {
-        createdAt = null;
+        CheckSnapshotSize(file);
+        var records = DecodeSnapshotRecords(file, File.ReadAllText(file, Encoding.UTF8), requireLocalOrigin, out var document);
+        createdAt = document?.CreatedAt.LocalDateTime;
+        return records;
+    }
+
+    private static void CheckSnapshotSize(string file)
+    {
         if (new FileInfo(file).Length > 10 * 1024 * 1024) throw new InvalidDataException(Str.T("Str.BackupImportLimit"));
-        var json = File.ReadAllText(file, Encoding.UTF8);
+    }
+
+    private static List<BackupRecord> DecodeSnapshotRecords(string file, string json, bool requireLocalOrigin,
+        out BackupDocument? document)
+    {
+        document = null;
         if (!Path.GetFileName(file).StartsWith(V2BackupPrefix, StringComparison.OrdinalIgnoreCase))
             return DecodeRecords(json);
 
-        var document = DecodeDocument(json);
+        document = DecodeDocument(json);
         if (requireLocalOrigin && document.OriginId != GetOriginId())
             throw new BackupCompatibilityException(Str.T("Str.BackupOtherOrigin"));
         if (document.Records.Count > 10000) throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
-        createdAt = document.CreatedAt.LocalDateTime;
         return document.Records;
     }
 
@@ -107,9 +118,15 @@ public static partial class BackupService
 
     private static string SerializeRecords(string file, IReadOnlyList<BackupRecord> records)
     {
-        if (!Path.GetFileName(file).StartsWith(V2BackupPrefix, StringComparison.OrdinalIgnoreCase))
-            return RecoveryValueGuard.Check(JsonSerializer.Serialize(records, BackupJsonOptions));
-        var document = File.Exists(file) ? DecodeDocument(File.ReadAllText(file)) : new BackupDocument { OriginId = GetOriginId() };
+        BackupDocument? document = null;
+        if (Path.GetFileName(file).StartsWith(V2BackupPrefix, StringComparison.OrdinalIgnoreCase))
+            document = File.Exists(file) ? DecodeDocument(File.ReadAllText(file)) : new BackupDocument { OriginId = GetOriginId() };
+        return SerializeSnapshotRecords(document, records);
+    }
+
+    private static string SerializeSnapshotRecords(BackupDocument? document, IReadOnlyList<BackupRecord> records)
+    {
+        if (document is null) return RecoveryValueGuard.Check(JsonSerializer.Serialize(records, BackupJsonOptions));
         document.Records = records.ToList();
         return RecoveryValueGuard.Check(JsonSerializer.Serialize(document, BackupJsonOptions));
     }

@@ -8,7 +8,7 @@ public sealed record LiveFpsSnapshot(int Samples, double WindowSeconds, double F
 internal sealed class LiveFrameWindow(Func<long>? milliseconds = null)
 {
     internal const int FreshMilliseconds = 3000;
-    internal const int MinFrames = 30;
+    internal const int MinFrames = FrameTimeStats.MinFrames;
     private const int Capacity = 32768;
     private readonly object _gate = new();
     private readonly Func<long> _milliseconds = milliseconds ?? (() => Environment.TickCount64);
@@ -96,7 +96,7 @@ internal sealed class LiveFrameWindow(Func<long>? milliseconds = null)
             // Sorting must not hold up the frame reader. Never cache a result across a reset or append.
             Array.Sort(values, 0, count);
             var snapshot = new LiveFpsSnapshot(count, total / 1000, count * 1000 / total,
-                1000 / values[Math.Min((int)Math.Floor(count * .99), count - 1)]);
+                1000 / values[FrameTimeStats.P99Index(count)]);
             lock (_gate)
                 if (revision == _revision) _snapshot = snapshot;
             return snapshot;

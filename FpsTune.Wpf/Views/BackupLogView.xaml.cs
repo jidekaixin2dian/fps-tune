@@ -237,12 +237,14 @@ public partial class BackupLogView : UserControl
         IsEnabled = false;
         try
         {
-            var review = await Task.Run(BackupService.ReviewInterrupted);
+            var review = await Task.Run(() => BackupService.ReviewInterrupted(offerArchive: true));
             if (review.Count == 0) { StatusText.Text = Str.T("Str.RecoveryReviewEmpty"); return; }
-            if (!DialogService.Confirm(Str.T("Str.RecoveryReviewTitle"), Str.T("Str.RecoveryReviewBody") + "\n\n" + review.Summary,
-                confirmText: Str.T("Str.RecoveryReviewConfirm"))) return;
+            var body = review.ArchiveOnly ? Str.T("Str.RecoveryArchiveBody") : Str.T("Str.RecoveryReviewBody");
+            var confirm = review.ArchiveOnly ? Str.T("Str.RecoveryArchiveConfirm") : Str.T("Str.RecoveryReviewConfirm");
+            if (!DialogService.Confirm(Str.T("Str.RecoveryReviewTitle"), body + "\n\n" + review.Summary,
+                confirmText: confirm)) return;
             var count = await Task.Run(() => BackupService.ConfirmInterruptedReview(review));
-            StatusText.Text = Str.T("Str.RecoveryReviewDone", count);
+            StatusText.Text = review.ArchiveOnly ? Str.T("Str.RecoveryArchiveDone", count) : Str.T("Str.RecoveryReviewDone", count);
             await RefreshBackupListAsync();
             await RefreshAuditAsync();
         }

@@ -32,6 +32,7 @@ function Get-TestResultReport {
     catch { return $report }
 
     $passedRows = $skippedRows = 0
+    $executions = [Collections.Generic.HashSet[guid]]::new()
     $rows = foreach ($row in $trx.SelectNodes('/*/*[local-name()="Results"]/*[local-name()="UnitTestResult"]')) {
         $name = [regex]::Match($row.GetAttribute('testName'), '^[A-Za-z0-9_.+]{1,160}').Value
         if (!$name) { $name = 'unnamed' }
@@ -39,7 +40,14 @@ function Get-TestResultReport {
         $null = [TimeSpan]::TryParse($row.GetAttribute('duration'), [cultureinfo]::InvariantCulture, [ref]$duration)
         $elapsed = [math]::Round($duration.TotalSeconds, 3)
         $outcome = $row.GetAttribute('outcome')
-        if ($outcome -eq 'Passed') { $passedRows++ }
+        if ($outcome -eq 'Passed') {
+            $passedRows++
+            # Display names can repeat for parameterized cases. Execution IDs must not.
+            $id = [guid]::Empty
+            if ([guid]::TryParse($row.GetAttribute('executionId'), [ref]$id) -and $id -ne [guid]::Empty) {
+                [void]$executions.Add($id)
+            }
+        }
         elseif ($outcome -eq 'NotExecuted') { $skippedRows++ }
         else {
             $detail = $row.SelectSingleNode('./*[local-name()="Output"]/*[local-name()="ErrorInfo"]/*[local-name()="Message"]')
@@ -66,6 +74,7 @@ function Get-TestResultReport {
     # that selection is never a complete pass, even if dotnet test exits zero.
     elseif ($report.skipped -ne 0 -or $skippedRows -ne 0 -or $report.total -ne $report.executed -or
         $report.passed -ne $report.executed -or $passedRows -ne $report.passed -or
+        $executions.Count -ne $passedRows -or
         $summaries[0].GetAttribute('outcome') -notin @('Completed', 'Passed')) {
         'incomplete'
     }

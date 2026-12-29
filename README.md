@@ -143,6 +143,10 @@ AI 助手操作流程见 [SKILL.md](SKILL.md)。
 
 详细版本变化见 [CHANGELOG.md](CHANGELOG.md)。
 
+## 本地验证
+
+在 Windows 的仓库根目录用 PowerShell 7.2+ 和 `global.json` 指定的 .NET SDK 运行 `pwsh -NoProfile -File ./tools/ci.ps1`。这与 GitHub 构建共用脚本检查、锁定依赖还原、Release 编译和全量测试。平时可加 `-Fast` 跳过慢测，合并前跑全量。每次测试的摘要和原始结果保存在 `work/test-results/`。打包、安装和发布另行执行。
+
 ## 社区交流与反馈
 
 欢迎加入 **FPS 帧律开发者交流群**，交流软件使用经验、反馈问题、提出功能建议，也可以讨论开发者的其他开源软件项目。

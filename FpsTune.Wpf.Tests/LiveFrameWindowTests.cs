@@ -118,6 +118,39 @@ public sealed class LiveFrameWindowTests
         Assert.Equal(new double[] { 8, 8, 8 }, recorded);
     }
 
+    [Theory]
+    [InlineData(120, 0)]
+    [InlineData(2049, 120)]
+    public async Task Single_surface_with_missing_display_times_keeps_all_render_times(int unknown, int displayed)
+    {
+        var csv = "SwapChainAddress,FrameTime,DisplayedTime\n"
+            + string.Concat(Enumerable.Repeat("A,10,NA\n", unknown))
+            + string.Concat(Enumerable.Repeat("A,10,10\n", displayed));
+        using var storage = new MemoryStream();
+        var frames = new List<double>();
+        await SessionFpsRecorder.CaptureOutputAsync(new StringReader(csv), storage, 65536, 4096,
+            () => Assert.Fail("Unexpected limit"), frames.Add);
+        Assert.Equal(unknown + displayed, frames.Count);
+        Assert.Equal(FrameTimeStats.Parse(csv.Split('\n')).Frame,
+            FrameTimeStats.Parse(System.Text.Encoding.UTF8.GetString(storage.ToArray()).Split('\n')).Frame);
+        Assert.All(frames, ms => Assert.Equal(10, ms));
+    }
+
+    [Fact]
+    public async Task Render_fallback_cannot_mix_a_later_surface_or_promote_only_dropped_frames()
+    {
+        var csv = "SwapChainAddress,FrameTime,DisplayedTime\n"
+            + string.Concat(Enumerable.Repeat("A,10,NA\n", 2049)) + "B,30,30\nB,30,30\nB,30,30";
+        Assert.Equal(FrameParseError.AmbiguousSwapChain,
+            await LiveFrameStream.ReadAsync(new StringReader(csv), ms => { Assert.Equal(10, ms); return true; }));
+        var dropped = "SwapChainAddress,FrameTime,Dropped\n" + string.Concat(Enumerable.Repeat("A,10,1\n", 2049));
+        using var storage = new MemoryStream();
+        var rejected = 0;
+        await SessionFpsRecorder.CaptureOutputAsync(new StringReader(dropped), storage, 65536, 4096,
+            () => Assert.Fail("Unexpected limit"), _ => Assert.Fail("Dropped surface"), noDisplay: () => rejected++);
+        Assert.Equal(1, rejected);
+    }
+
     [Fact]
     public async Task Live_frames_share_the_recording_parser_and_remain_bounded_to_five_seconds()
     {
@@ -153,6 +186,10 @@ public sealed class LiveFrameWindowTests
         live.SetEnabled(false); live.SetEnabled(true);
         for (var i = 0; i < 99; i++) live.Add(8);
         live.Add(60);
-        Assert.Equal(1000d / 60, live.Read()!.P1Low);
+        var samples = Enumerable.Repeat(8d, 99).Append(60d).ToArray();
+        var expected = FrameTimeStats.Summarize(samples).P1Low;
+        Assert.Equal(125, expected);
+        Assert.Equal(expected, live.Read()!.P1Low);
+        Assert.Equal(expected, HudFrameTimeline.Analyze(samples)!.P1Low);
     }
 }

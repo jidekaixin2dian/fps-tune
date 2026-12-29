@@ -144,6 +144,10 @@ Diagnostic exports are manual and may contain device, setting and operation reco
 
 Detailed version changes are in [CHANGELOG.md](CHANGELOG.md).
 
+## Local verification
+
+On Windows, run `pwsh -NoProfile -File ./tools/ci.ps1` from the repository root with PowerShell 7.2+ and the .NET SDK specified by `global.json`. This runs the same script checks, locked restore, Release build and full tests as the GitHub build. Add `-Fast` to skip slow tests during development. Run the full suite before merging. Each run saves its summary and raw test results under `work/test-results/`. Packaging, installation and publication are separate steps.
+
 ## Community and feedback
 
 Join the **FPS 帧律 developer community** to discuss usage, report issues, suggest features and discuss the developer's other open-source projects.

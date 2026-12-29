@@ -100,11 +100,16 @@ public sealed class OperationReceiptTests : IDisposable
         var reads = new List<(RegistryHive Hive, string Name)>();
         RegistryHelper.SnapshotOverride = (hive, _, name) =>
         {
+            // Trace.Dispose reads optional GPU metadata on machines with a display driver.
+            // Keep the injected failure and the single-read assertion scoped to the backup.
+            if (hive == RegistryHive.LocalMachine && name == "DriverVersion")
+                return new(true, "31.0.0.1", RegistryValueKind.String);
             reads.Add((hive, name));
             throw new IOException("injected read failure");
         };
         var writes = 0;
         RegistryHelper.SetOverride = (_, _, _, _, _) => writes++;
+        RegistryHelper.DeleteOverride = (_, _, _) => writes++;
         var run = await NativeOptimizationEngine.ApplyItemsWithReceiptAsync(new[] { "transparency-off" }, null);
         Assert.Equal(1, run.FailedCount); Assert.Equal(0, writes);
         Assert.False(Assert.Single(run.Results).StateUncertain);

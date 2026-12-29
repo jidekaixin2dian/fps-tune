@@ -50,7 +50,7 @@ internal static class FrameCaptureSeriesReader
     private readonly record struct Row(double? Time, double Frame, double? Cpu, double? Gpu,
         double? DisplayedTime, CapturedFrameKind Kind, bool? IsDisplayed);
     private readonly record struct Chain(int? Pid, string? Address);
-    private const int MinFrames = 30;
+    private const int MinFrames = FrameTimeStats.MinFrames;
     // The real bundled 2.5.1 export uses the InMs suffix. Legacy v1 names the unit explicitly.
     private static readonly (string Name, double Scale, bool AbsoluteQpc)[] TimeColumns =
         [("CPUStartQPCTimeInMs", 1, true), ("CPUStartQPCTime", 1, true), ("CPUStartTimeInMs", 1, false),

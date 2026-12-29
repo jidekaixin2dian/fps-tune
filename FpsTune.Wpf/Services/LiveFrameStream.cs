@@ -53,7 +53,8 @@ internal static class LiveFrameStream
                 }
             }
         }
-        return line.Length > 0 ? ReadRecord() : null;
+        if (line.Length > 0 && ReadRecord() is { } lastError) return lastError;
+        return selector?.Finish();
 
         FrameParseError? ReadRecord()
         {
@@ -70,6 +71,9 @@ internal static class LiveFrameStream
     private sealed class Candidate
     {
         internal int Active;
+        internal int Count;
+        internal bool HasNonDropped;
+        internal bool CanUseRenderTimes => Count >= FrameTimeStats.MinFrames && HasNonDropped;
         internal readonly List<double> Pending = [];
     }
 
@@ -87,7 +91,7 @@ internal static class LiveFrameStream
         private readonly int _qpc = admit is null ? -1 : FrameTimeStats.FindColumn(header,
             "CPUStartQPCTimeInMs", "CPUStartQPCTime");
         private readonly Dictionary<string, Candidate> _chains = new(StringComparer.OrdinalIgnoreCase);
-        private string? _primary;
+        private Candidate? _primary;
         private int _pending;
 
         internal FrameParseError? Read(string line)
@@ -114,7 +118,6 @@ internal static class LiveFrameStream
             if (!matches || duration is not { } ms || admit?.Invoke(qpc) == false) return null;
             if (_chain < 0) return Emit(ms);
             if (chain.IsEmpty) return null;
-            if (chain.Equals(_primary, StringComparison.OrdinalIgnoreCase)) return Emit(ms);
 
             var lookup = _chains.GetAlternateLookup<ReadOnlySpan<char>>();
             if (!lookup.TryGetValue(chain, out var candidate))
@@ -122,16 +125,42 @@ internal static class LiveFrameStream
                 if (_chains.Count >= MaxChains) return FrameParseError.AmbiguousSwapChain;
                 _chains.Add(chain.ToString(), candidate = new());
             }
-            if (_primary is null)
-            {
-                if (++_pending > MaxPending) return FrameParseError.AmbiguousSwapChain;
-                candidate.Pending.Add(ms);
-            }
             // Dropped frames still belong to the render stream, but cannot establish a displayed surface.
-            if (!(dropped.HasValue ? !dropped.Value : displayed)
-                || ++candidate.Active < FrameTimeStats.MinActiveDisplayFrames) return null;
-            if (_primary is not null) return FrameParseError.AmbiguousSwapChain;
-            _primary = chain.ToString();
+            candidate.Count++;
+            candidate.HasNonDropped |= dropped != true;
+            if (dropped.HasValue ? !dropped.Value : displayed) candidate.Active++;
+            if (candidate == _primary) return Emit(ms);
+            if (_primary is not null)
+            {
+                // Never switch streams after publishing any part of the recording.
+                if (candidate.Active >= FrameTimeStats.MinActiveDisplayFrames ||
+                    _primary.Active < FrameTimeStats.MinActiveDisplayFrames && candidate.CanUseRenderTimes)
+                    return FrameParseError.AmbiguousSwapChain;
+                return null;
+            }
+
+            candidate.Pending.Add(ms);
+            if (candidate.Active >= FrameTimeStats.MinActiveDisplayFrames) return Select(candidate);
+            return ++_pending >= MaxPending ? Finish() : null;
+        }
+
+        internal FrameParseError? Finish()
+        {
+            if (_primary is not null || _pending < FrameTimeStats.MinFrames) return null;
+            // At EOF or the prefix limit use the offline reader's render-time fallback.
+            // DisplayedTime can stay NA on an otherwise valid single chain.
+            var eligible = _chains.Values.Where(c => c.CanUseRenderTimes).Take(2).ToArray();
+            return eligible.Length switch
+            {
+                1 => Select(eligible[0]),
+                0 => FrameParseError.NoDisplayEvidence,
+                _ => FrameParseError.AmbiguousSwapChain
+            };
+        }
+
+        private FrameParseError? Select(Candidate candidate)
+        {
+            _primary = candidate;
             foreach (var value in candidate.Pending)
                 if (!write(value)) return FrameParseError.TooManyFrames;
             foreach (var item in _chains.Values) item.Pending.Clear();

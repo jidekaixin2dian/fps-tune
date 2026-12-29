@@ -275,7 +275,8 @@ public sealed class SessionFpsRecorder
                     }
                     await CaptureOutputAsync(process.StandardOutput, output, MaxOutputBytes, MaxOutputLines,
                         () => Abort("Str.FpsReasonLimit"), ms => ObserveFrame(run, ms),
-                        () => Abort("Str.CaptureAmbiguousSwapChain"), gameId, run.Admit).ConfigureAwait(false);
+                        () => Abort("Str.CaptureAmbiguousSwapChain"), gameId, run.Admit,
+                        () => Abort("Str.FpsReasonNoDisplay")).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -367,7 +368,12 @@ public sealed class SessionFpsRecorder
 
         if (Volatile.Read(ref run.Aborted) is { } reason)
         {
-            run.ParseError = reason == "Str.FpsReasonLimit" ? "output-limit" : "ambiguous-swap-chain";
+            run.ParseError = reason switch
+            {
+                "Str.FpsReasonLimit" => "output-limit",
+                "Str.FpsReasonNoDisplay" => "no-display-evidence",
+                _ => "ambiguous-swap-chain"
+            };
             return null;
         }
         if (parsed.Frame is null)
@@ -393,7 +399,7 @@ public sealed class SessionFpsRecorder
 
     internal static async Task CaptureOutputAsync(TextReader input, Stream output, long maxBytes, int maxLines,
         Action limitReached, Action<double>? frameReceived = null, Action? ambiguous = null, int? targetPid = null,
-        Func<double?, bool>? admit = null)
+        Func<double?, bool>? admit = null, Action? noDisplay = null)
     {
         // Keep only round-trip frame times. A rejected row never reaches the HUD or the recording.
         using var writer = new StreamWriter(output, new UTF8Encoding(false), 65536, leaveOpen: true) { NewLine = "\n" };
@@ -403,6 +409,7 @@ public sealed class SessionFpsRecorder
             .ConfigureAwait(false);
         if (error == FrameParseError.TooManyFrames) limitReached();
         else if (error == FrameParseError.AmbiguousSwapChain && ambiguous is not null) ambiguous();
+        else if (error == FrameParseError.NoDisplayEvidence && noDisplay is not null) noDisplay();
         else if (error.HasValue) throw new InvalidDataException($"Invalid PresentMon frame stream: {error}.");
 
         bool WriteFrame(double ms)

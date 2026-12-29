@@ -134,7 +134,7 @@ public static class PerformanceSessionStore
         var unreadable = 0;
         foreach (var file in files.Where(IsManagedSessionFile))
         {
-            if (!TryLoadFileCore(file, preserveCorrupt: false, out var session, out _) || session is null)
+            if (!TryLoadFileCore(file, preserveCorrupt: false, out var session, out _, out _) || session is null)
             {
                 unreadable++;
                 continue;
@@ -149,12 +149,15 @@ public static class PerformanceSessionStore
 
     /// <summary>读取单个会话文件。schemaVersion 不兼容时 error 说明且不删除；损坏时留档 .corrupt。</summary>
     public static bool TryLoadFile(string path, out PerformanceSession? session, out string? error)
-        => TryLoadFileCore(path, preserveCorrupt: true, out session, out error);
+        => TryLoadFileCore(path, preserveCorrupt: true, out session, out error, out _);
 
-    private static bool TryLoadFileCore(string path, bool preserveCorrupt, out PerformanceSession? session, out string? error)
+    private static bool TryLoadFileCore(string path, bool preserveCorrupt, out PerformanceSession? session,
+        out string? error, out bool invalidData)
     {
         session = null;
         error = null;
+        invalidData = false;
+        string? json = null;
         try
         {
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
@@ -162,10 +165,11 @@ public static class PerformanceSessionStore
                 error = "文件不存在";
                 return false;
             }
-            var json = File.ReadAllText(path, Encoding.UTF8);
+            json = File.ReadAllText(path, Encoding.UTF8);
             var parsed = JsonSerializer.Deserialize<PerformanceSession>(json, JsonOpts);
             if (parsed is null)
             {
+                invalidData = true;
                 error = "会话数据不完整";
                 if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
                 return false;
@@ -177,18 +181,21 @@ public static class PerformanceSessionStore
             }
             if (parsed.SchemaVersion < CurrentSchemaVersion)
             {
+                invalidData = string.IsNullOrWhiteSpace(parsed.Id) && !HasFutureSchema(json);
                 error = $"会话格式版本过旧（v{parsed.SchemaVersion}，当前支持 v{CurrentSchemaVersion}）";
                 if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
                 return false;
             }
             if (string.IsNullOrWhiteSpace(parsed.Id))
             {
+                invalidData = true;
                 error = "会话数据不完整";
                 if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
                 return false;
             }
             if (!TryValidateSession(parsed, allowActiveId: false, out error))
             {
+                invalidData = true;
                 if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
                 return false;
             }
@@ -197,6 +204,8 @@ public static class PerformanceSessionStore
         }
         catch (Exception ex)
         {
+            // A newer schema may also have an incompatible shape for a known field.
+            invalidData = ex is JsonException && json is not null && !HasFutureSchema(json);
             if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
             error = preserveCorrupt ? "会话文件损坏，已留档 .corrupt：" + ex.Message : ex.GetType().Name;
             return false;
@@ -456,7 +465,16 @@ public static class PerformanceSessionStore
         {
             if (!File.Exists(ActiveSessionPath))
                 return false;
-            using var document = JsonDocument.Parse(File.ReadAllText(ActiveSessionPath, Encoding.UTF8));
+            return HasFutureSchema(File.ReadAllText(ActiveSessionPath, Encoding.UTF8));
+        }
+        catch { return false; }
+    }
+
+    private static bool HasFutureSchema(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
                 return false;
             if (!document.RootElement.TryGetProperty("SchemaVersion", out var schema) &&
@@ -466,7 +484,7 @@ public static class PerformanceSessionStore
                 schema.TryGetInt32(out var version) &&
                 version > CurrentSchemaVersion;
         }
-        catch
+        catch (JsonException)
         {
             return false;
         }
@@ -577,8 +595,8 @@ public static class PerformanceSessionStore
         var path = Path.Combine(SessionsDir, FileNameFor(snapshot.Id));
         try
         {
-            // File.Exists also returns false on access errors. Only confirmed absence
-            // allows promotion. A read-only probe must not quarantine a locked file.
+            // File.Exists also returns false on access errors. A read-only probe must
+            // distinguish confirmed absence, damaged data and a temporary lock.
             if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
                 return HistoryStatus.Unreadable;
         }
@@ -587,8 +605,10 @@ public static class PerformanceSessionStore
         {
             return HistoryStatus.Unreadable;
         }
-        if (!TryLoadFileCore(path, preserveCorrupt: false, out var history, out _) || history is null)
-            return HistoryStatus.Unreadable;
+        if (!TryLoadFileCore(path, preserveCorrupt: false, out var history, out _, out var invalidData) || history is null)
+            // Conflicting data at the original ID allows a separate recovery ID.
+            // At the recovery ID, Different still blocks publication and cleanup.
+            return invalidData ? HistoryStatus.Different : HistoryStatus.Unreadable;
 
         // Only FPS and its reason can arrive after the frozen hardware samples. Compare every
         // other field and each sample by value, including any FPS data already in the snapshot.
