@@ -13,6 +13,9 @@ internal sealed record FrameCaptureSeries(
     int? ProcessId, string? SwapChainAddress)
 {
     internal double? QpcOriginMs { get; init; }
+    // Sparse measured waits, not the on-screen duration (DisplayedTime). Collected only
+    // for latency budgets so ordinary capture and comparison carry no extra per-frame data.
+    internal IReadOnlyList<double> DisplayLatenciesMs { get; init; } = [];
 
     internal bool HasFrameKinds => Frames.All(frame => frame.Kind != CapturedFrameKind.Unknown);
     internal bool GeneratedFrameObserved { get; init; }
@@ -33,8 +36,10 @@ internal sealed record FrameCaptureSeries(
            elapsedMs is >= 55_000 and <= 65_000 && SpanMs is >= 45_000 and <= 65_000 &&
            SpanMs <= elapsedMs + 1000 && DisplayedFrameCount >= 100 ? DisplayedFps : null;
 
-    internal IEnumerable<CapturedFrame> AppFrames =>
-        Frames.Where(frame => frame.Kind is CapturedFrameKind.Application or CapturedFrameKind.Unknown);
+    internal static bool IsAppFrame(CapturedFrameKind kind) =>
+        kind is CapturedFrameKind.Application or CapturedFrameKind.Unknown;
+
+    internal IEnumerable<CapturedFrame> AppFrames => Frames.Where(frame => IsAppFrame(frame.Kind));
 }
 
 internal sealed record FrameCaptureParseResult(
@@ -51,7 +56,8 @@ internal static class FrameCaptureSeriesReader
         [("CPUStartQPCTimeInMs", 1, true), ("CPUStartQPCTime", 1, true), ("CPUStartTimeInMs", 1, false),
             ("CPUStartTime", 1, false), ("TimeInMs", 1, false), ("TimeInSeconds", 1000, false)];
 
-    internal static FrameCaptureParseResult Read(IEnumerable<string> lines, CancellationToken token, int maxFrames, int? targetPid)
+    internal static FrameCaptureParseResult Read(IEnumerable<string> lines, CancellationToken token, int maxFrames, int? targetPid,
+        bool collectLatency = false)
     {
         token.ThrowIfCancellationRequested();
         using var rows = lines.GetEnumerator();
@@ -71,6 +77,8 @@ internal static class FrameCaptureSeriesReader
         var cpuColumn = FrameTimeStats.FindColumn(header, "MsCPUBusy", "CPUBusy");
         var gpuColumn = FrameTimeStats.FindColumn(header, "MsGPUBusy", "GPUBusy", "msGPUActive");
         var displayedColumn = FrameTimeStats.FindColumn(header, "DisplayedTime", "MsBetweenDisplayChange");
+        var latencyColumn = collectLatency ? FrameTimeStats.FindColumn(header, "DisplayLatency", "msUntilDisplayed") : -1;
+        var waits = latencyColumn < 0 ? null : new Dictionary<Chain, List<double>>();
         var kindColumn = FrameTimeStats.FindColumn(header, "FrameType");
         var dropColumn = FrameTimeStats.FindColumn(header, "Dropped");
 
@@ -83,7 +91,7 @@ internal static class FrameCaptureSeriesReader
             var line = rows.Current;
             if (line.Length > FrameTimeStats.MaxCsvLineChars) continue;
             var position = 0;
-            double? frame = null, timestamp = null, cpu = null, gpu = null, displayed = null;
+            double? frame = null, timestamp = null, cpu = null, gpu = null, displayed = null, latency = null;
             int? pid = null;
             string? chain = null;
             var kind = CapturedFrameKind.Unknown;
@@ -95,6 +103,7 @@ internal static class FrameCaptureSeriesReader
                 if (i == cpuColumn) cpu = FrameTimeStats.Number(field);
                 if (i == gpuColumn) gpu = FrameTimeStats.Number(field);
                 if (i == displayedColumn) displayed = FrameTimeStats.Number(field, positive: true);
+                if (i == latencyColumn) latency = FrameTimeStats.Number(field, positive: true);
                 if (i == pidColumn && int.TryParse(field, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0)
                     pid = id;
                 if (i == chainColumn && !field.IsEmpty) chain = field.ToString();
@@ -112,6 +121,11 @@ internal static class FrameCaptureSeriesReader
             if (!chains.TryGetValue(key, out var frames)) chains[key] = frames = [];
             bool? isDisplayed = dropped.HasValue ? !dropped : displayed is > 0 ? true : null;
             frames.Add(new(timestamp, ms, cpu, gpu, dropped == true ? null : displayed, kind, isDisplayed));
+            if (waits is not null && latency is { } wait && dropped != true && FrameCaptureSeries.IsAppFrame(kind))
+            {
+                if (!waits.TryGetValue(key, out var values)) waits[key] = values = [];
+                values.Add(wait);
+            }
         } while (rows.MoveNext());
 
         var displayedChains = chains.Where(chain => chain.Value.Count(row =>
@@ -142,6 +156,7 @@ internal static class FrameCaptureSeriesReader
         {
             GeneratedFrameObserved = generatedChains.Contains(chosen.Key),
             QpcOriginMs = !estimated && time.AbsoluteQpc ? origin : null,
+            DisplayLatenciesMs = waits?.GetValueOrDefault(chosen.Key) ?? [],
         };
         return new(series, null, result.Count, header);
     }

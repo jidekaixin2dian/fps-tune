@@ -42,7 +42,7 @@ public static class CliHost
 
     public static int Run(string[] args)
     {
-        if (args.Length > 0 && ParseVerb(args[0]) is "Detect" or "Apply")
+        if (args.Length > 0 && ParseVerb(args[0]) is "Detect" or "Apply" or "Capture")
             SettingsService.Load(readOnly: true);
         var output = CreateStdoutWriter();
         Str.HeadlessChinese = true;
@@ -397,13 +397,10 @@ public static class CliHost
         {
             try
             {
-                SettingsService.Load();
-                var polling = SettingsService.Current.MousePollingRate;
-                var series = FrameTimeColumns.Read(File.ReadLines(run.CsvPath));
-                budget = LatencyBudget.Evaluate(series, polling,
-                    InputQueuePolicy.RecommendedDepth(polling), LatencyBudget.ReadRefreshHz());
+                if (LatencyBudgetCapture.FromRun(run) is { } capture)
+                    budget = LatencyBudget.Evaluate(capture.Columns, BudgetInput.Current, LatencyBudget.ReadRefreshHz());
             }
-            catch { budget = null; }
+            catch (Exception ex) { FailureLog.Record("capture.latency-budget", ex); }
         }
         var json = JsonSerializer.Serialize(
             new { run, latencyBudget = budget }, CaptureOrchestrator.JsonOpts);

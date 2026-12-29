@@ -23,6 +23,18 @@ public sealed record LatencyBudgetResult(
     bool RefreshMeasured,
     IReadOnlyList<string> AdviceKeys);
 
+// A queue setting estimates burst coverage, not measured device-to-screen latency.
+// Never substitute a recommended value when the configured input cannot be established.
+internal readonly record struct BudgetInput(int? PollingRateHz, int? MouseQueueDepth)
+{
+    internal static BudgetInput Current => From(SettingsService.SettingsFileUnreadable || SettingsService.SettingsFileCorrupt
+        ? null : SettingsService.Current);
+
+    internal static BudgetInput From(AppSettings? settings) => settings is null ? default : new(
+        InputQueuePolicy.IsPollingRate(settings.MousePollingRate) ? settings.MousePollingRate : null,
+        InputQueuePolicy.IsValidDepth(settings.MouseQueueDepth) ? settings.MouseQueueDepth : null);
+}
+
 /// <summary>
 /// 端到端延迟预算（0.5.0 M5，纯逻辑）：输入（报告率 × 队列深度）→ 帧生成（帧时间与 GPU 忙的
 /// p50/p99）→ 显示（显示等待与刷新率）。
@@ -33,18 +45,31 @@ public static class LatencyBudget
 {
     public static LatencyBudgetResult Evaluate(FrameColumnSeries? series, int pollingRateHz, int queueDepth, double? refreshHz)
     {
-        var advice = new List<string>();
         var rate = pollingRateHz > 0 ? pollingRateHz : 1000;
-        var interval = 1000.0 / rate;
         var depth = queueDepth > 0 ? queueDepth : InputQueuePolicy.RecommendedDepth(rate);
-        var inputInterval = LatencyBudgetItem.Derived(Math.Round(interval, 3));
-        var inputQueue = LatencyBudgetItem.Derived(Math.Round(depth * interval, 2));
+        return Evaluate(series, new BudgetInput(rate, depth), refreshHz);
+    }
 
-        // 输入段建议：缓冲深度低于推荐值时直接给跳转口径。
-        if (InputQueuePolicy.IsBelowRecommended(depth, rate))
-            advice.Add("Str.BudgetAdviceQueueDepth");
-        if (rate <= 500)
-            advice.Add("Str.BudgetAdvicePollingRate");
+    internal static LatencyBudgetResult Evaluate(FrameColumnSeries? series, BudgetInput input, double? refreshHz,
+        CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        var advice = new List<string>();
+        var inputInterval = LatencyBudgetItem.Unavailable;
+        var inputQueue = LatencyBudgetItem.Unavailable;
+        if (input.PollingRateHz is > 0 and var rate)
+        {
+            var interval = 1000.0 / rate;
+            inputInterval = LatencyBudgetItem.Derived(Math.Round(interval, 3));
+            if (input.MouseQueueDepth is > 0 and var depth)
+            {
+                inputQueue = LatencyBudgetItem.Derived(Math.Round(depth * interval, 2));
+                if (InputQueuePolicy.IsBelowRecommended(depth, rate))
+                    advice.Add("Str.BudgetAdviceQueueDepth");
+            }
+            if (rate <= 500)
+                advice.Add("Str.BudgetAdvicePollingRate");
+        }
 
         // 帧生成段：全部来自采样列（实测）。
         double? frameP50 = null, frameP99 = null, gpuP50 = null, displayP50 = null, displayP99 = null;
@@ -54,8 +79,10 @@ public static class LatencyBudget
             frameP50 = Percentile(sorted, 0.50);
             frameP99 = Percentile(sorted, 0.99);
         }
+        token.ThrowIfCancellationRequested();
         if (series is { } d2 && d2.GpuBusyMs.Count > 0)
             gpuP50 = Percentile(d2.GpuBusyMs.OrderBy(v => v).ToList(), 0.50);
+        token.ThrowIfCancellationRequested();
         if (series is { } d3 && d3.DisplayLatencyMs.Count > 0)
         {
             var sortedDisplay = d3.DisplayLatencyMs.OrderBy(v => v).ToList();
@@ -71,6 +98,8 @@ public static class LatencyBudget
         if (displayP99 is { } p99 && displayP50 is { } p50 && p50 > 0 && p99 >= p50 * 2)
             advice.Add("Str.BudgetAdviceDisplayQueue");
 
+        token.ThrowIfCancellationRequested();
+        if (refreshHz is not > 0 || !double.IsFinite(refreshHz.Value)) refreshHz = null;
         return new LatencyBudgetResult(
             inputInterval, inputQueue,
             frameP50 is { } f50 ? LatencyBudgetItem.Measured(Math.Round(f50, 2)) : LatencyBudgetItem.Unavailable,

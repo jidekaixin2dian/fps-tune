@@ -76,11 +76,15 @@ public sealed class SessionBudgetUiTests
 
                 // 2) CSV 与成功回执配对后，刷新才会出现三段数值。
                 WriteCaptureCsv(root);
+                SettingsService.Current.MouseQueueDepth = 64;
                 main.Dispatcher.Invoke(() => { ((Button)page.FindName("BudgetRefreshButton")!).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); });
                 DlssFeedbackTests.PumpUntil(() => summary.Text.Contains("输入段"));
                 Assert.Contains("帧生成段", summary.Text);
                 Assert.Contains("显示段", summary.Text);
                 Assert.Contains("GPU 忙", summary.Text);
+                Assert.Contains("缓冲深度 64", summary.Text);
+                Assert.Contains("应用帧 120 帧", summary.Text);
+                Assert.Equal(64, SettingsService.Current.MouseQueueDepth);
                 foreach (var theme in new[] { "light", "dark" })
                 {
                     ThemeManager.SetMode(theme); main.UpdateLayout();
