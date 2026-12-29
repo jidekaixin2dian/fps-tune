@@ -37,6 +37,12 @@ try {
     $null = Check-Report ($valid.Replace('executed="2"', 'executed="0"')) 0 'no-tests'
     $null = Check-Report ($valid.Replace('passed="2"', 'passed="1"')) 0 'incomplete'
     $null = Check-Report ($valid.Replace('failed="0"', '')) 0 'invalid-trx'
+    $null = Check-Report ($valid.Replace('total="2"', 'total="3"')) 0 'incomplete'
+    $null = Check-Report ($valid.Replace('notExecuted="0"', 'notExecuted="1"')) 0 'incomplete'
+    $partial = $valid.Replace('executed="2" passed="2"', 'executed="1" passed="1"').Replace('notExecuted="0"', 'notExecuted="1"')
+    $partial = $partial.Replace('00.125" outcome="Passed"', '00.125" outcome="NotExecuted"')
+    $null = Check-Report $partial 0 'incomplete'
+    $null = Check-Report ($partial -replace '<UnitTestResult testName="Tests.Fast"[^>]*/>', '') 0 'incomplete'
     $null = Check-Report ($valid.Replace('UnitTestResult', 'MissingRow')) 0 'incomplete'
     $null = Check-Report ($valid.Replace('outcome="Passed"', 'outcome="Failed"')) 0 'failed-tests'
     $null = Check-Report '<TestRun/>' 0 'invalid-trx'
@@ -45,7 +51,13 @@ try {
     $bad = $valid.Replace('passed="2" failed="0"', 'passed="1" failed="1"').Replace('outcome="Completed"', 'outcome="Failed"')
     $bad = $bad.Replace('03.015" outcome="Passed" />', '03.015" outcome="Failed"><Output><ErrorInfo><Message>System.TimeoutException: PRIVATE</Message></ErrorInfo></Output></UnitTestResult>')
     $failed = Check-Report $bad 1 'failed-tests'
-    if ($failed.failures[0].category -ne 'timeout' -or $failed.failed -ne 1) { throw 'Missing failure classification.' }
+    if ($failed.failures[0].category -ne 'timeout' -or $failed.failed -ne 1 -or
+        $failed.failureCounts.timeout -ne 1) { throw 'Missing failure classification.' }
+    $many = $bad.Replace('<Results>', '<Results>' + ('<UnitTestResult testName="Tests.Sample" outcome="Failed" />' * 25))
+    $all = Check-Report $many 1 'failed-tests'
+    if ($all.failures.Count -ne 20 -or $all.failureCounts.timeout -ne 1 -or $all.failureCounts['test-error'] -ne 25) {
+        throw 'Failure statistics cannot be limited to the displayed examples.'
+    }
     Write-TestResultReport -Report $failed -Directory $temp -StepSummary $summaryPath
     $json = [IO.File]::ReadAllText((Join-Path $temp 'summary.json'))
     $markdown = [IO.File]::ReadAllText($summaryPath)
