@@ -1,6 +1,7 @@
 #Requires -Version 5.1
 <#
 Runs the project tests with a loopback preflight and checks the TRX result.
+Each run keeps results.trx, vstest.log and a compact summary.json under work/test-results/.
 No elevation, firewall changes, permission changes, or automatic retries.
 Examples:
   powershell -NoProfile -ExecutionPolicy Bypass -File tools/test.ps1
@@ -75,14 +76,21 @@ function Assert-TestTransport {
     }
 }
 
+. (Join-Path $PSScriptRoot 'test-results.ps1')
 $summaryLine = $null
 try {
-    Assert-TestTransport
     $runName = [DateTime]::UtcNow.ToString('yyyyMMdd-HHmmss-fff') + '-' + [Guid]::NewGuid().ToString('N')
     $resultDir = Join-Path $repoRoot ('work\test-results\' + $runName)
     [void][System.IO.Directory]::CreateDirectory($resultDir)
     $trxPath = Join-Path $resultDir 'results.trx'
     $diagPath = Join-Path $resultDir 'vstest.log'
+    try { Assert-TestTransport }
+    catch {
+        $report = Get-TestResultReport -Path $trxPath -ExitCode -1 -Mode $mode -Seconds 0
+        $report.reason = 'transport'
+        Write-TestResultReport -Report $report -Directory $resultDir -StepSummary $env:GITHUB_STEP_SUMMARY
+        throw
+    }
     $testArgs = @('test', $projectPath, '-c', $Configuration, '-p:UseSharedCompilation=false',
         '--logger', 'trx;LogFileName=results.trx', '--results-directory', $resultDir, '--diag', $diagPath)
     if ($NoBuild) { $testArgs += '--no-build' }
@@ -93,28 +101,14 @@ try {
     & dotnet @testArgs
     $testExitCode = $LASTEXITCODE
     $clock.Stop()
-    $elapsed = [math]::Round($clock.Elapsed.TotalSeconds, 1)
     Write-Host ('Test evidence: ' + $resultDir)
-    if (-not [System.IO.File]::Exists($trxPath)) {
-        throw ('No TRX result was produced (dotnet test exit code ' + $testExitCode +
-            '). Exit code 0 alone is not a successful test run.')
+    $report = Get-TestResultReport -Path $trxPath -ExitCode $testExitCode -Mode $mode -Seconds $clock.Elapsed.TotalSeconds
+    $summaryLine = "mode=$mode executed=$($report.executed) passed=$($report.passed) failed=$($report.failed) skipped=$($report.skipped) seconds=$($report.seconds)"
+    Write-TestResultReport -Report $report -Directory $resultDir -StepSummary $env:GITHUB_STEP_SUMMARY
+    if ($report.reason -ne 'passed') {
+        throw "Test gate failed ($($report.reason), dotnet test exit code $testExitCode). Inspect results.trx and vstest.log."
     }
-    [xml]$trx = [System.IO.File]::ReadAllText($trxPath)
-    $summary = $trx.SelectSingleNode('//*[local-name()="ResultSummary"]')
-    $counters = $trx.SelectSingleNode('//*[local-name()="ResultSummary"]/*[local-name()="Counters"]')
-    if ($null -eq $summary -or $null -eq $counters) { throw 'The TRX result has no test summary.' }
-    $executed = [int]$counters.GetAttribute('executed')
-    $passed = [int]$counters.GetAttribute('passed')
-    $failed = [int]$counters.GetAttribute('failed')
-    $skipped = [int]$counters.GetAttribute('notExecuted')
-    $summaryLine = "mode=$mode executed=$executed passed=$passed failed=$failed skipped=$skipped seconds=$elapsed"
-    if ($testExitCode -ne 0) { throw ('dotnet test failed with exit code ' + $testExitCode + '.') }
-    if ($executed -le 0 -or $passed -ne $executed -or $failed -ne 0 -or
-        $summary.GetAttribute('outcome') -notin @('Completed', 'Passed')) {
-        throw ('Test result is not a complete pass: executed=' + $executed +
-            ', passed=' + $passed + ', failed=' + $failed + ', outcome=' + $summary.GetAttribute('outcome'))
-    }
-    Write-Host ('VERIFIED: ' + $passed + '/' + $executed + ' executed tests passed (TRX checked).')
+    Write-Host ('VERIFIED: ' + $report.passed + '/' + $report.executed + ' executed tests passed (TRX checked).')
     Write-Host $summaryLine
     exit 0
 }
