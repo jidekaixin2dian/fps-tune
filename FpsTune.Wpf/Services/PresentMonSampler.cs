@@ -45,6 +45,7 @@ internal static class PresentMonSampler
 
     /// <summary>采样窗口之外的固定预算：进程启动、ETW 会话收尾、CSV 落盘。</summary>
     private const int NonSamplingBudgetSeconds = 45;
+    internal static TimeSpan CaptureBudget(int seconds) => TimeSpan.FromSeconds(seconds + NonSamplingBudgetSeconds);
 
     /// <summary>采样器参数族：v2 用 <c>--timed</c>，v1（如 FrameView 自带 1.9）用 <c>--duration</c>。</summary>
     internal enum ArgsFamily { V2, V1 }
@@ -108,7 +109,7 @@ internal static class PresentMonSampler
         string presentMon, int? pid, string processName, int seconds, string csvOut, CancellationToken ct,
         bool requirePid = false, bool trackFrameTypes = false, bool useQpcTime = false)
     {
-        var budget = TimeSpan.FromSeconds(seconds + NonSamplingBudgetSeconds);
+        var budget = CaptureBudget(seconds);
         var clock = Stopwatch.StartNew();
 
         var family = await Task.Run(() => DetectFamily(presentMon), ct).ConfigureAwait(false);

@@ -666,6 +666,77 @@ public sealed class CaptureOrchestratorTests : IDisposable
     }
 
     [Fact]
+    public async Task Gpu_probes_continue_into_a_successful_retry_after_the_requested_duration()
+    {
+        UseReplay("retry.exe");
+        var second = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int probes = 0;
+        _sources = _sources with
+        {
+            GpuDurationSeconds = null,
+            UnboundGpu = () =>
+            {
+                var number = Interlocked.Increment(ref probes);
+                if (number == 2) second.TrySetResult(Stopwatch.GetTimestamp() * (1000d / Stopwatch.Frequency));
+                var snapshot = GpuSnapshot();
+                return snapshot with { Reading = snapshot.Reading! with { UtilizationPercent = number * 10 } };
+            },
+            CaptureFrames = async (_, _, _, _, csv, ct) =>
+            {
+                // One second was spent on an empty first attempt. Only the second read is in the retry.
+                var at = await second.Task.WaitAsync(TimeSpan.FromSeconds(6), ct);
+                WriteFrameCsv(csv);
+                return new(true) { AttemptStartQpcMs = at - 200, SampleElapsedMs = 500 };
+            }
+        };
+
+        var run = await CaptureAsync(new("retry", DurationSec: 1,
+            IncludeBackground: false, IncludeResourceTimeline: true), default);
+        Assert.Null(run.Error);
+        var sample = Assert.Single(run.GpuTimeline!);
+        Assert.Equal(20, sample.UtilizationPercent);
+        Assert.InRange(sample.OffsetMs, 150, 250);
+        Assert.Null(run.ResourceTimelineAligned);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Csv_origin_tolerance_must_not_admit_probes_outside_the_successful_attempt(bool before)
+    {
+        UseReplay("clip.exe");
+        var read = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int probes = 0;
+        _sources = _sources with
+        {
+            UnboundGpu = () =>
+            {
+                Interlocked.Increment(ref probes);
+                read.TrySetResult(Stopwatch.GetTimestamp() * (1000d / Stopwatch.Frequency));
+                return GpuSnapshot();
+            },
+            CaptureFrames = async (_, pid, _, _, csv, ct) =>
+            {
+                var at = await read.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+                var origin = Math.Round(at) - 80;
+                var frames = new[] { "ProcessID,SwapChainAddress,CPUStartQPCTimeInMs,MsBetweenPresents,DisplayedTime" }
+                    .Concat(Enumerable.Range(1, 60).Select(i =>
+                        FormattableString.Invariant($"{pid},0x20,{origin + i * 2},2,2")));
+                await File.WriteAllLinesAsync(csv, frames, ct);
+                await Task.Delay(100, ct);
+                return new(true) { AttemptStartQpcMs = before ? at + 30 : at - 100, SampleElapsedMs = 60 };
+            }
+        };
+        var run = await CaptureAsync(new("clip", DurationSec: 1,
+            IncludeBackground: false, IncludeResourceTimeline: true), default);
+        Assert.Null(run.Error);
+        Assert.Equal(1, probes); // A 40 ms probe budget is shorter than the two-second cadence.
+        Assert.Null(run.GpuTimeline);
+        Assert.Null(run.Gpu);
+        Assert.Null(run.ResourceTimelineAligned);
+    }
+
+    [Fact]
     public async Task Relative_trace_uses_the_successful_attempt_clock_without_claiming_frame_alignment()
     {
         UseReplay("fixture.exe");

@@ -353,7 +353,8 @@ public static class CaptureOrchestrator
                     outcome.AttemptStartQpcMs);
                 if (request.IncludeResourceTimeline && series is { QpcOriginMs: { } origin, SpanMs: var span }
                     && origin >= (outcome.AttemptStartQpcMs ?? traceStartMs) - 1000 && origin + span <= traceEndMs + 50)
-                    window = new(sampleStarted, span, origin, FrameAligned: true);
+                    window = new(sampleStarted, span, origin, FrameAligned: true,
+                        AttemptStartedMs: outcome.AttemptStartQpcMs, AttemptElapsedMs: sampleElapsed);
                 var gpuCapture = telemetryTask is null ? null : await telemetryTask.ConfigureAwait(false);
                 if (background is not null) await background.FinishAsync().ConfigureAwait(false);
                 if (gpuCapture is { MatchesTarget: true } && !StillSameTarget()) return LostTarget();
@@ -505,10 +506,15 @@ public static class CaptureOrchestrator
         }
     }
 
-    private readonly record struct ProbeWindow(DateTimeOffset StartedAt, double SpanMs, double? QpcOriginMs, bool FrameAligned = false)
+    private readonly record struct ProbeWindow(DateTimeOffset StartedAt, double SpanMs, double? QpcOriginMs,
+        bool FrameAligned = false, double? AttemptStartedMs = null, double AttemptElapsedMs = 0)
     {
         public double? Offset(ProbeTime reading)
         {
+            // A CSV origin can precede the launch by the duration of its first frame.
+            // Its validation tolerance must never import probes from an earlier attempt.
+            if (AttemptStartedMs is { } start &&
+                !(reading.QpcMs >= start && reading.QpcMs <= start + AttemptElapsedMs)) return null;
             var offset = QpcOriginMs is { } origin ? reading.QpcMs - origin : (reading.At - StartedAt).TotalMilliseconds;
             return offset is >= 0 && offset <= SpanMs ? offset : null;
         }
@@ -536,7 +542,9 @@ public static class CaptureOrchestrator
     private static async Task<GpuCapture> ProbeGpuAsync(Sources sources, int seconds, int targetPid,
         string? adapter, Task traceFinished, CancellationToken ct)
     {
-        var windowSeconds = sources.GpuDurationSeconds ?? seconds;
+        // The requested duration starts again on retry. Follow traceFinished up to
+        // the same total budget as PresentMon, then keep only the successful attempt.
+        var windowSeconds = sources.GpuDurationSeconds ?? PresentMonSampler.CaptureBudget(seconds).TotalSeconds;
         var readings = new List<TimedGpuReading>();
         var sw = Stopwatch.StartNew();
         do
@@ -547,10 +555,11 @@ public static class CaptureOrchestrator
                 ? GpuTelemetryService.ReadCounters() : GpuTelemetryService.Read(allowCache: false, adapter: adapter));
             if (snapshot.Reading is { } reading)
                 readings.Add(new(ProbeTime.ReadCompleted(snapshot.At, startedAtMs), reading));
-            var remaining = windowSeconds - sw.Elapsed.TotalSeconds;
-            if (remaining <= 0 || traceFinished.IsCompleted) break;
-            await Task.WhenAny(Task.Delay(TimeSpan.FromSeconds(Math.Min(2, remaining)), ct), traceFinished)
-                .ConfigureAwait(false);
+            // A fractional final delay can truncate to zero and spin on the sensor.
+            // There is no next reading unless a full polling interval fits.
+            const int intervalSeconds = 2;
+            if (traceFinished.IsCompleted || sw.Elapsed.TotalSeconds + intervalSeconds >= windowSeconds) break;
+            await Task.WhenAny(Task.Delay(TimeSpan.FromSeconds(intervalSeconds), ct), traceFinished).ConfigureAwait(false);
         } while (!traceFinished.IsCompleted && sw.Elapsed.TotalSeconds < windowSeconds);
 
         // The sampler may take longer than its requested window. The last probe belongs
