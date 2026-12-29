@@ -32,7 +32,7 @@ public sealed class MetricsSampler : ISessionSampler
     private readonly object _counterGate = new();
     private readonly object _publicationGate = new();
     // Capture/diagnostics call SampleOnce on pooled threads. Only a UI consumer needs a dispatcher.
-    private Dispatcher? _dispatcher = OperatingSystem.IsWindows() ? Dispatcher.FromThread(Thread.CurrentThread) : null;
+    private Dispatcher? _dispatcher = CurrentUiDispatcher();
     private readonly Func<MetricSample>? _readOverride;
     private Func<DateTime>? _sessionTimestamp;
     private int _sampling;
@@ -45,6 +45,16 @@ public sealed class MetricsSampler : ISessionSampler
     private double? _vramTotalBytes;
     private bool _vramTotalQueried;
     private int _disposed;
+
+    private static Dispatcher? CurrentUiDispatcher()
+    {
+        if (!OperatingSystem.IsWindows() || Dispatcher.FromThread(Thread.CurrentThread) is not { } current)
+            return null;
+        // A DispatcherObject can create a dispatcher on a worker that never pumps.
+        // Only a WPF synchronization context, Application or explicit Start owns publication.
+        return SynchronizationContext.Current is DispatcherSynchronizationContext ||
+            ReferenceEquals(current, System.Windows.Application.Current?.Dispatcher) ? current : null;
+    }
 
     /// <summary>定时采样和有所属 Dispatcher 的异步采样在其上发布。独立后台读取不创建消息循环。</summary>
     public event Action<MetricSample>? Sampled;
@@ -137,8 +147,7 @@ public sealed class MetricsSampler : ISessionSampler
         {
             // CurrentDispatcher creates a dispatcher if none exists. A standalone worker
             // has no message pump and would wait forever for its own queued callback.
-            if (_dispatcher is null && OperatingSystem.IsWindows()
-                && Dispatcher.FromThread(Thread.CurrentThread) is { } owner)
+            if (_dispatcher is null && CurrentUiDispatcher() is { } owner)
                 Interlocked.CompareExchange(ref _dispatcher, owner, null);
             var result = await Task.Run(() =>
             {

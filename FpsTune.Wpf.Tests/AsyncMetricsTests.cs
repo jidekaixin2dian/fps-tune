@@ -26,6 +26,30 @@ public sealed class AsyncMetricsTests
     }
 
     [Fact]
+    public async Task A_worker_with_no_message_loop_can_receive_a_sample_before_returning_to_its_caller()
+    {
+        var pending = Task.Factory.StartNew(() =>
+        {
+            // Accessing a WPF object can create an idle dispatcher on Windows.
+            // This worker has no Dispatcher.Run or UI synchronization context.
+            SynchronizationContext.SetSynchronizationContext(null);
+            var idle = OperatingSystem.IsWindows() ? Dispatcher.CurrentDispatcher : null;
+            try
+            {
+                using var observed = new ManualResetEventSlim();
+                using var sampler = new MetricsSampler(null, 2, Sample);
+                sampler.Sampled += _ => observed.Set();
+                var once = sampler.SampleOnceAsync();
+                Assert.True(observed.Wait(TimeSpan.FromSeconds(5)));
+                Assert.Single(sampler.Buffer);
+                return once;
+            }
+            finally { idle?.InvokeShutdown(); }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+        await pending.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
     public async Task Standalone_stop_discards_the_pending_read_and_leaves_the_next_call_available()
     {
         var pending = Task.Factory.StartNew(async () =>
