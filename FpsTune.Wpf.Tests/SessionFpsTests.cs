@@ -40,6 +40,21 @@ public sealed class SessionFpsTests
     }
 
     [Fact]
+    public async Task During_drain_only_pre_cutoff_QPC_rows_can_affect_saved_frames_or_chain_selection()
+    {
+        var text = string.Join('\n', new[] { "FrameTime,SwapChainAddress,CPUStartQPCTimeInMs" }
+            .Concat(Enumerable.Range(1, 40).Select(i => $"8,0x1,{i * 8}"))
+            .Concat(["250,0x1,321", "90,0x1,NA", "80,0x2,330", "80,0x2,410", "80,0x2,490"]));
+        using var output = new MemoryStream();
+        await SessionFpsRecorder.CaptureOutputAsync(new StringReader(text), output, 8192, 100,
+            () => Assert.Fail("unexpected limit"), ambiguous: () => Assert.Fail("late chain"),
+            admit: qpc => qpc is > 0 and <= 320);
+        var stats = FrameTimeStats.Parse(System.Text.Encoding.UTF8.GetString(output.ToArray()).Split('\n')).Frame;
+        Assert.Equal(40, stats!.Samples);
+        Assert.Equal(125, stats.AvgFps);
+    }
+
+    [Fact]
     public async Task Compact_capture_rejects_unknown_columns_and_accepts_exact_limit_and_final_record()
     {
         using var invalid = new MemoryStream();

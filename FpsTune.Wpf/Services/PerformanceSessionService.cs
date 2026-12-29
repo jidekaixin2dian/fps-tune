@@ -328,6 +328,7 @@ public sealed class PerformanceSessionService : IDisposable
 
             // Publish the joinable task before any teardown callback can re-enter StopAsync.
             _stopElapsed = _time.GetElapsedTime(_startedTimestamp);
+            _fpsRecorder?.Freeze();
             pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Volatile.Write(ref _stopTask, pending.Task);
         }

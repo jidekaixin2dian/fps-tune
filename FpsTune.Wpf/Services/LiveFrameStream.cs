@@ -31,7 +31,7 @@ internal static class LiveFrameStream
     }
 
     internal static async Task<FrameParseError?> ReadAsync(TextReader input, Func<double, bool> write,
-        Func<bool>? begin = null, int? targetPid = null)
+        Func<bool>? begin = null, int? targetPid = null, Func<double?, bool>? admit = null)
     {
         var buffer = new char[4096];
         var line = new StringBuilder();
@@ -62,7 +62,7 @@ internal static class LiveFrameStream
             var header = FrameTimeStats.ReadHeader(text);
             var column = FrameTimeStats.FindColumn(header);
             if (column < 0) return FrameParseError.UnknownColumns;
-            selector = new(header, column, targetPid, write);
+            selector = new(header, column, targetPid, write, admit);
             return begin?.Invoke() == false ? FrameParseError.TooManyFrames : null;
         }
     }
@@ -73,7 +73,8 @@ internal static class LiveFrameStream
         internal readonly List<double> Pending = [];
     }
 
-    private sealed class Selector(string[] header, int frameColumn, int? targetPid, Func<double, bool> write)
+    private sealed class Selector(string[] header, int frameColumn, int? targetPid, Func<double, bool> write,
+        Func<double?, bool>? admit)
     {
         // Only the small undecided prefix needs storage. Fail closed on unbounded surface churn.
         private const int MaxChains = 64;
@@ -83,6 +84,8 @@ internal static class LiveFrameStream
         private readonly int _chain = FrameTimeStats.FindColumn(header, "SwapChainAddress");
         private readonly int _drop = FrameTimeStats.FindColumn(header, "Dropped");
         private readonly int _display = FrameTimeStats.FindColumn(header, "DisplayedTime", "MsBetweenDisplayChange");
+        private readonly int _qpc = admit is null ? -1 : FrameTimeStats.FindColumn(header,
+            "CPUStartQPCTimeInMs", "CPUStartQPCTime");
         private readonly Dictionary<string, Candidate> _chains = new(StringComparer.OrdinalIgnoreCase);
         private string? _primary;
         private int _pending;
@@ -92,7 +95,7 @@ internal static class LiveFrameStream
             var position = 0;
             scoped ReadOnlySpan<char> chain = default;
             var matches = _pid < 0 || targetPid is null;
-            double? duration = null;
+            double? duration = null, qpc = null;
             bool? dropped = null;
             var displayed = _display < 0;
             for (var i = 0; FrameTimeStats.NextField(line, ref position, out var field); i++)
@@ -103,9 +106,12 @@ internal static class LiveFrameStream
                 else if (i == _chain) chain = field;
                 else if (i == _drop) dropped = FrameTimeStats.Dropped(field);
                 else if (i == _display) displayed = FrameTimeStats.Number(field, positive: true).HasValue;
+                else if (i == _qpc) qpc = FrameTimeStats.Number(field, positive: true);
             }
 
-            if (!matches || duration is not { } ms) return null;
+            // Do not let a post-stop row establish a surface, invalidate the previous one
+            // or change saved statistics merely because the process was slow to exit.
+            if (!matches || duration is not { } ms || admit?.Invoke(qpc) == false) return null;
             if (_chain < 0) return Emit(ms);
             if (chain.IsEmpty) return null;
             if (chain.Equals(_primary, StringComparison.OrdinalIgnoreCase)) return Emit(ms);

@@ -275,7 +275,7 @@ internal static class PresentMonSampler
         return FamilyFromHelp(HelpCache.GetOrAdd(exe, path => RunHelp(path) ?? ""));
     }
 
-    private static bool SupportsV2Option(string exe, string option) =>
+    internal static bool SupportsV2Option(string exe, string option) =>
         string.Equals(exe, BundledToolExtract.PresentMonPath, StringComparison.OrdinalIgnoreCase)
         || (HelpProbeOverride is { } probe ? probe(exe) : HelpCache.GetOrAdd(exe, path => RunHelp(path) ?? ""))
             ?.Contains(option, StringComparison.OrdinalIgnoreCase) == true;

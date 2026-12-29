@@ -36,6 +36,23 @@ public sealed class SessionFpsRecorder
         internal FileStream? Output;
         internal string? Aborted, Reason, ParseError;
         internal volatile bool Stopping;
+        private readonly long _started = Stopwatch.GetTimestamp();
+        private long _cutoff = long.MaxValue;
+        internal void Freeze()
+        {
+            Interlocked.CompareExchange(ref _cutoff, Stopwatch.GetTimestamp(), long.MaxValue);
+            Stopping = true;
+        }
+
+        // A timestamped, buffered frame may still belong to the window. Without
+        // absolute QPC we only know whether the row arrived before the stop request.
+        internal bool Admit(double? qpcMs)
+        {
+            var cutoff = Volatile.Read(ref _cutoff);
+            if (cutoff == long.MaxValue) return true;
+            return qpcMs is { } ms && ms >= _started * 1000d / Stopwatch.Frequency &&
+                ms <= cutoff * 1000d / Stopwatch.Frequency;
+        }
         internal long FrameCount;
         internal readonly LiveFrameWindow Live = new();
         internal string? Unavailable => Volatile.Read(ref Aborted) ?? Volatile.Read(ref Reason);
@@ -76,6 +93,7 @@ public sealed class SessionFpsRecorder
     }
 
     internal bool IsAttached => _current.Process is not null;
+    internal void Freeze() => _current.Freeze();
     internal LiveFpsObservation ReadObservation(string? label, bool includeFrames)
     {
         var run = _current;
@@ -224,7 +242,8 @@ public sealed class SessionFpsRecorder
             run.Reason = "Str.FpsReasonIncompatible";
             return false;
         }
-        foreach (var arg in PresentMonSampler.BuildV2Arguments(SessionEtwName, gameId, "", lightLiveMode: true))
+        var qpc = _verifyExecutable && PresentMonSampler.SupportsV2Option(pm, "--qpc_time_ms");
+        foreach (var arg in PresentMonSampler.BuildV2Arguments(SessionEtwName, gameId, "", useQpcTime: qpc, lightLiveMode: true))
             psi.ArgumentList.Add(arg);
         using var verified = _verifyExecutable ? TrustedCaptureTool.OpenVerified(pm) : null;
         if (cancellation.IsCancellationRequested) return false;
@@ -256,7 +275,7 @@ public sealed class SessionFpsRecorder
                     }
                     await CaptureOutputAsync(process.StandardOutput, output, MaxOutputBytes, MaxOutputLines,
                         () => Abort("Str.FpsReasonLimit"), ms => ObserveFrame(run, ms),
-                        () => Abort("Str.CaptureAmbiguousSwapChain"), gameId).ConfigureAwait(false);
+                        () => Abort("Str.CaptureAmbiguousSwapChain"), gameId, run.Admit).ConfigureAwait(false);
                 }
                 catch
                 {
@@ -282,7 +301,7 @@ public sealed class SessionFpsRecorder
             if (_closing) return null;
             _closing = true;
             run = _current;
-            run.Stopping = true;
+            run.Freeze();
             SetLiveMonitoring(false);
         }
         try { return run.Process is null ? null : Finish(run, parse); }
@@ -373,13 +392,14 @@ public sealed class SessionFpsRecorder
     }
 
     internal static async Task CaptureOutputAsync(TextReader input, Stream output, long maxBytes, int maxLines,
-        Action limitReached, Action<double>? frameReceived = null, Action? ambiguous = null, int? targetPid = null)
+        Action limitReached, Action<double>? frameReceived = null, Action? ambiguous = null, int? targetPid = null,
+        Func<double?, bool>? admit = null)
     {
         // Keep only round-trip frame times. A rejected row never reaches the HUD or the recording.
         using var writer = new StreamWriter(output, new UTF8Encoding(false), 65536, leaveOpen: true) { NewLine = "\n" };
         long bytes = 0;
         var lines = 0;
-        var error = await LiveFrameStream.ReadAsync(input, WriteFrame, () => Write("FrameTime"), targetPid)
+        var error = await LiveFrameStream.ReadAsync(input, WriteFrame, () => Write("FrameTime"), targetPid, admit)
             .ConfigureAwait(false);
         if (error == FrameParseError.TooManyFrames) limitReached();
         else if (error == FrameParseError.AmbiguousSwapChain && ambiguous is not null) ambiguous();

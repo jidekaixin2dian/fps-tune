@@ -384,6 +384,36 @@ public sealed class SessionLifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task Stop_closes_frame_admission_before_disposing_metrics_or_notifying_saving_observers()
+    {
+        var feed = new Feed();
+        var clock = new Clock();
+        var rows = new List<string> { "FrameTime" };
+        var output = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var recorder = new SessionFpsRecorder(() => "fixture", _ => Process.GetCurrentProcess(), _ => new Process(),
+            _ => output.Task, _ => output.TrySetResult(rows.ToArray()));
+        recorder.FrameObserved += ms => rows.Add(ms.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        using var service = new PerformanceSessionService((_, _) => feed, () => recorder, null, false, clock);
+        Assert.True(service.Start("cutoff"));
+        feed.Publish();
+        for (int i = 0; i < 40; i++) recorder.ObserveFrame(8);
+        clock.Ticks = TimeSpan.FromSeconds(1);
+        feed.BeforeDispose = () => recorder.ObserveFrame(120);
+        service.StateChanged += () =>
+        {
+            if (!service.IsStopping) return;
+            clock.Ticks += TimeSpan.FromSeconds(5);
+            recorder.ObserveFrame(180);
+        };
+        var saved = await service.StopAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.NotNull(saved);
+        Assert.Equal(saved.StartedAt.AddSeconds(1), saved.EndedAt);
+        Assert.Equal(40, saved.Fps!.Samples);
+        Assert.Equal(125, saved.Fps.AvgFps);
+        Assert.Equal(0, saved.Fps.Stutters);
+    }
+
+    [Fact]
     public async Task Stop_is_joinable_before_teardown_and_dispose_during_drain_cannot_leak_the_monitor()
     {
         var feed = new Feed();
