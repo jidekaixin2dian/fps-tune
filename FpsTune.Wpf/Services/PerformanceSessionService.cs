@@ -1,8 +1,17 @@
 using System.IO;
-using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 
 namespace FpsTune.Wpf.Services;
+
+// The session owns the recording clock and the feed. Only the default feed needs a WPF timer.
+internal interface ISessionSampler : IDisposable
+{
+    event Action<MetricSample>? Sampled;
+    IReadOnlyList<MetricSample> Buffer { get; }
+    IReadOnlyDictionary<string, string> UnavailableReasons { get; }
+    void Start(Func<DateTime> timestamp);
+    void Stop();
+}
 
 /// <summary>
 /// 性能会话服务：应用级拥有，页面切换不影响运行中的会话。
@@ -15,8 +24,9 @@ public sealed class PerformanceSessionService : IDisposable
     public static int CurrentBufferCapacity => UiPerformance.LowSpec ? 4800 : 14400;
     public const int AutosaveEverySamples = 60;
 
-    private MetricsSampler? _sampler;
-    private readonly Func<TimeSpan, int, MetricsSampler> _createSampler;
+    private ISessionSampler? _sampler;
+    private readonly Func<TimeSpan, int, ISessionSampler> _createSampler;
+    private readonly TimeProvider _time;
     private readonly Func<SessionFpsRecorder> _createFpsRecorder;
     private readonly Func<ILiveHudFpsMonitor>? _createLiveMonitor;
     private readonly bool _autoAttachEnabled;
@@ -34,8 +44,13 @@ public sealed class PerformanceSessionService : IDisposable
     private int _sampleCount;
     private int _disposed;
     private PerformanceSessionStore.ActiveSessionLease? _activeOwner;
+    private readonly object _stopGate = new();
     private Task<PerformanceSession?>? _stopTask;
-    private readonly Stopwatch _clock = new();
+    private long _startedTimestamp;
+    private TimeSpan _stopElapsed;
+    private volatile bool _running;
+    private bool _starting;
+    private bool _standaloneRunning;
     private readonly HashSet<string> _sessionLiveSubscribers = new(StringComparer.Ordinal);
     private readonly HashSet<string> _standaloneLiveSubscribers = new(StringComparer.Ordinal);
     private bool HasSessionLiveSubscribers { get { lock (_attachGate) return _sessionLiveSubscribers.Count > 0; } }
@@ -59,9 +74,26 @@ public sealed class PerformanceSessionService : IDisposable
     /// <summary>Fires whenever the active live FPS source or target changes so HUD clears stale frame timelines.</summary>
     public event Action? LiveFpsReset;
 
-    private void ForwardFrame(double ms) => FrameObserved?.Invoke(ms);
-    private void NotifyLiveFpsReset() => LiveFpsReset?.Invoke();
-    private void NotifyStateChanged() => StateChanged?.Invoke();
+    private void ForwardFrame(double ms)
+    {
+        foreach (var observer in Delegate.EnumerateInvocationList(FrameObserved))
+        {
+            try { observer(ms); }
+            catch { /* A dropped HUD update must not interrupt the frame reader. */ }
+        }
+    }
+
+    private void NotifyLiveFpsReset() => Notify(LiveFpsReset);
+    private void NotifyStateChanged() => Notify(StateChanged);
+
+    private static void Notify(Action? observers)
+    {
+        foreach (var observer in Delegate.EnumerateInvocationList(observers))
+        {
+            try { observer(); }
+            catch (Exception ex) { ErrorLog.Write("session-observer", ex); }
+        }
+    }
 
     internal void RequestLiveFps(bool enabled) => SetLiveFpsSubscription("hud", enabled, includeStandalone: true);
 
@@ -74,6 +106,7 @@ public sealed class PerformanceSessionService : IDisposable
             {
                 _sessionLiveSubscribers.Add(subscriberKey);
                 if (includeStandalone) _standaloneLiveSubscribers.Add(subscriberKey);
+                else _standaloneLiveSubscribers.Remove(subscriberKey);
             }
             else
             {
@@ -105,9 +138,11 @@ public sealed class PerformanceSessionService : IDisposable
     {
         lock (_standaloneGate)
         {
-            var shouldRun = Volatile.Read(ref _disposed) == 0 && HasStandaloneLiveSubscribers && !IsRunning && !IsStopping;
+            var shouldRun = Volatile.Read(ref _disposed) == 0 && HasStandaloneLiveSubscribers && !_starting && !IsRunning && !IsStopping;
+            if (shouldRun == _standaloneRunning) return;
             if (!shouldRun)
             {
+                _standaloneRunning = false;
                 _liveMonitor?.Stop();
                 return;
             }
@@ -118,15 +153,14 @@ public sealed class PerformanceSessionService : IDisposable
                 _liveMonitor.SourceReset += NotifyLiveFpsReset;
                 _liveMonitor.StateChanged += NotifyStateChanged;
             }
-            _liveMonitor?.Start();
-        }
-    }
-
-    private void StopStandaloneMonitor()
-    {
-        lock (_standaloneGate)
-        {
-            _liveMonitor?.Stop();
+            if (_liveMonitor is null) return;
+            _standaloneRunning = true;
+            try { _liveMonitor.Start(); }
+            catch
+            {
+                _standaloneRunning = false;
+                throw;
+            }
         }
     }
 
@@ -137,6 +171,7 @@ public sealed class PerformanceSessionService : IDisposable
         {
             monitor = _liveMonitor;
             _liveMonitor = null;
+            _standaloneRunning = false;
         }
         if (monitor is null) return;
         monitor.FrameObserved -= ForwardFrame;
@@ -148,12 +183,16 @@ public sealed class PerformanceSessionService : IDisposable
     public SessionConditions? Conditions { get; private set; }
     public event Action<string>? AutomaticStopFailed;
 
-    public bool IsRunning { get; private set; }
-    public bool IsStopping { get; private set; }
+    public bool IsRunning => _running;
+    public bool IsStopping => Volatile.Read(ref _stopTask) is not null;
     public string SessionName => _name;
     public DateTime StartedAt => _startedAt;
     public MetricSample? LatestSample { get; private set; }
-    public TimeSpan Elapsed => IsRunning ? DateTime.Now - _startedAt : TimeSpan.Zero;
+    public TimeSpan Elapsed => !IsRunning ? TimeSpan.Zero
+        : IsStopping ? _stopElapsed : _time.GetElapsedTime(_startedTimestamp);
+
+    // Preserve schema-1 local timestamps, but measure every offset on the same monotonic clock.
+    private DateTime SessionTime() => _startedAt + _time.GetElapsedTime(_startedTimestamp);
 
     /// <summary>当前采样间隔（低配模式 3 秒，正常 1 秒）。</summary>
     public static TimeSpan CurrentInterval => TimeSpan.FromSeconds(UiPerformance.LowSpec ? 3 : 1);
@@ -170,16 +209,18 @@ public sealed class PerformanceSessionService : IDisposable
             autoAttachEnabled: true)
     { }
 
-    internal PerformanceSessionService(Func<TimeSpan, int, MetricsSampler> createSampler, Func<SessionFpsRecorder> createFpsRecorder)
+    internal PerformanceSessionService(Func<TimeSpan, int, ISessionSampler> createSampler, Func<SessionFpsRecorder> createFpsRecorder)
         : this(createSampler, createFpsRecorder, createLiveMonitor: null, autoAttachEnabled: false)
     { }
 
     internal PerformanceSessionService(
-        Func<TimeSpan, int, MetricsSampler> createSampler,
+        Func<TimeSpan, int, ISessionSampler> createSampler,
         Func<SessionFpsRecorder> createFpsRecorder,
         Func<ILiveHudFpsMonitor>? createLiveMonitor,
-        bool autoAttachEnabled)
+        bool autoAttachEnabled,
+        TimeProvider? time = null)
     {
+        _time = time ?? TimeProvider.System;
         _createSampler = createSampler;
         _createFpsRecorder = createFpsRecorder;
         _createLiveMonitor = createLiveMonitor;
@@ -211,7 +252,7 @@ public sealed class PerformanceSessionService : IDisposable
         if (GamePreparationService.IsRunning) throw new InvalidOperationException(Str.T("Str.PrepareBusy"));
         if (Volatile.Read(ref _disposed) != 0)
             throw new ObjectDisposedException(nameof(PerformanceSessionService));
-        if (IsRunning || IsStopping)
+        if (_starting || IsRunning || IsStopping)
             return false;
         var captured = SessionConditionRules.CaptureGame(gamePath, conditions);
         if (!SessionConditionRules.IsValid(captured))
@@ -232,18 +273,20 @@ public sealed class PerformanceSessionService : IDisposable
             }
 
             // Hand off from standalone HUD monitor cleanly before starting Session PresentMon (no duplicate sessions).
-            StopStandaloneMonitor();
+            _starting = true;
+            SyncStandaloneMonitor();
             NotifyLiveFpsReset();
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
 
             _name = string.IsNullOrWhiteSpace(name) ? DefaultSessionName() : name.Trim();
             _sessionGamePath = gamePath;
             _pinnedRun = run;
             _lastAutoAttachTick = Environment.TickCount64;
             RunId = Guid.NewGuid();
-            _startedAt = DateTime.Now;
+            _startedAt = _time.GetLocalNow().LocalDateTime;
             _fpsAttachedAt = null;
             Conditions = captured;
-            _clock.Restart();
+            _startedTimestamp = _time.GetTimestamp();
             _sampleCount = 0;
             var interval = CurrentInterval;
             SampleIntervalSeconds = interval.TotalSeconds;
@@ -255,68 +298,108 @@ public sealed class PerformanceSessionService : IDisposable
             _fpsRecorder.StateChanged += NotifyStateChanged;
             _fpsRecorder.SetLiveMonitoring(HasSessionLiveSubscribers);
             if (_fpsRecorder.Start(gamePath, run))
-                _fpsAttachedAt = _startedAt;
-            IsRunning = true;
-            _sampler.Start();
-            StateChanged?.Invoke();
+                _fpsAttachedAt = SessionTime();
+            _running = true;
+            _starting = false;
+            _sampler.Start(SessionTime);
+            NotifyStateChanged();
             return true;
         }
         catch
         {
-            IsRunning = false;
-            _clock.Stop();
-            if (_fpsRecorder is not null)
+            _starting = false;
+            _running = false;
+            try { DetachRecorder()?.Stop(parse: false); }
+            finally
             {
-                _fpsRecorder.FrameObserved -= ForwardFrame;
-                _fpsRecorder.StateChanged -= NotifyStateChanged;
-                _fpsRecorder.Stop();
+                try { ReleaseSampler(); }
+                finally
+                {
+                    ReleaseActiveOwner();
+                    SyncStandaloneMonitor();
+                }
             }
-            _fpsRecorder = null;
-            _sampler?.Dispose();
-            _sampler = null;
-            LatestSample = null;
-            ReleaseActiveOwner();
-            SyncStandaloneMonitor();
             throw;
         }
     }
 
     /// <summary>结束会话；save=false 等价取消（丢弃数据）。返回保存或构造出的会话，未保存时返回 null。</summary>
-    public PerformanceSession? Stop(bool save = true)
-    {
-        if (IsStopping) throw new InvalidOperationException(Str.T("Str.SessionSaving"));
-        if (!IsRunning) return null;
-        var (session, recorder) = BeginStop();
-        return CompleteStop(session, recorder, save);
-    }
+    public PerformanceSession? Stop(bool save = true) => RequestStop(save, background: false).GetAwaiter().GetResult();
 
     /// <summary>在创建线程冻结采样快照，后台结束 FPS 与写盘；重复请求等待同一次保存。</summary>
-    public Task<PerformanceSession?> StopAsync(bool save = true)
+    public Task<PerformanceSession?> StopAsync(bool save = true) => RequestStop(save, background: true);
+
+    private Task<PerformanceSession?> RequestStop(bool save, bool background)
     {
-        if (IsStopping) return _stopTask!;
-        if (!IsRunning) return Task.FromResult<PerformanceSession?>(null);
-        var (session, recorder) = BeginStop();
-        _stopTask = CompleteStopAsync(session, recorder, save);
-        StateChanged?.Invoke();
-        return _stopTask;
+        TaskCompletionSource<PerformanceSession?> pending;
+        lock (_stopGate)
+        {
+            if (_stopTask is { } existing)
+                return background ? existing : throw new InvalidOperationException(Str.T("Str.SessionSaving"));
+            if (!IsRunning) return Task.FromResult<PerformanceSession?>(null);
+
+            // Publish the joinable task before any teardown callback can re-enter StopAsync.
+            _stopElapsed = _time.GetElapsedTime(_startedTimestamp);
+            pending = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref _stopTask, pending.Task);
+        }
+
+        _ = FinishStopAsync(save, background, pending);
+        return pending.Task;
     }
 
-    private async Task<PerformanceSession?> CompleteStopAsync(PerformanceSession session, SessionFpsRecorder? recorder, bool save)
+    private async Task FinishStopAsync(bool save, bool background, TaskCompletionSource<PerformanceSession?> pending)
     {
-        try { return await Task.Run(() => CompleteStop(session, recorder, save, notify: false)); }
-        finally { StateChanged?.Invoke(); }
+        PerformanceSession? result = null;
+        Exception? failure = null;
+        var owner = _activeOwner!;
+        _activeOwner = null;
+        var recorder = DetachRecorder();
+        try
+        {
+            PerformanceSession session;
+            try
+            {
+                _sampler?.Stop();
+                session = ToSession(_startedAt + _stopElapsed);
+            }
+            finally { ReleaseSampler(); }
+
+            // Only the frozen session and its resources cross the thread boundary. The worker
+            // releases the lease even if the dispatcher shuts down before the continuation.
+            if (background) NotifyStateChanged();
+            result = background
+                ? await Task.Run(() => Persist(session, recorder, owner, save))
+                : Persist(session, recorder, owner, save);
+        }
+        catch (Exception ex)
+        {
+            failure = ex;
+            try { recorder?.Stop(parse: false); }
+            catch (Exception cleanup) { ErrorLog.Write("session-stop", cleanup); }
+        }
+        finally
+        {
+            owner.Dispose();
+            lock (_stopGate)
+            {
+                _running = false;
+                Volatile.Write(ref _stopTask, null);
+            }
+            NotifyLiveFpsReset();
+            try { SyncStandaloneMonitor(); }
+            catch (Exception ex) { ErrorLog.Write("session-monitor", ex); }
+            NotifyStateChanged();
+        }
+        if (failure is not null) pending.TrySetException(failure);
+        else pending.TrySetResult(result);
     }
 
-    private (PerformanceSession Session, SessionFpsRecorder? Recorder) BeginStop()
+    private SessionFpsRecorder? DetachRecorder()
     {
-        var sampler = _sampler;
-        sampler?.Stop();
-        if (sampler is not null) sampler.Sampled -= OnSample;
-        var session = ToSession(DateTime.Now);
         SessionFpsRecorder? recorder;
         lock (_attachGate)
         {
-            IsStopping = true;
             recorder = _fpsRecorder;
             _fpsRecorder = null;
             _sessionGamePath = null;
@@ -327,21 +410,28 @@ public sealed class PerformanceSessionService : IDisposable
             recorder.FrameObserved -= ForwardFrame;
             recorder.StateChanged -= NotifyStateChanged;
         }
-        _clock.Stop();
-        // Dispose only touches the timer on this thread; counter disposal is already deferred.
-        sampler?.Dispose();
-        _sampler = null;
-        LatestSample = null;
-        return (session, recorder);
+        return recorder;
     }
 
-    private PerformanceSession? CompleteStop(PerformanceSession session, SessionFpsRecorder? recorder, bool save, bool notify = true)
+    private void ReleaseSampler()
     {
+        var sampler = _sampler;
+        _sampler = null;
+        LatestSample = null;
+        if (sampler is null) return;
+        sampler.Sampled -= OnSample;
+        sampler.Dispose();
+    }
+
+    private static PerformanceSession? Persist(PerformanceSession session, SessionFpsRecorder? recorder,
+        PerformanceSessionStore.ActiveSessionLease owner, bool save)
+    {
+        using var lease = owner;
         Exception? failure = null;
         try
         {
             // Keep the final hardware samples recoverable even if FPS draining or saving is interrupted.
-            if (save) _activeOwner?.SaveSnapshot(session with { Id = "active-snapshot" });
+            if (save) owner.SaveSnapshot(session with { Id = "active-snapshot" });
             if (recorder is not null)
             {
                 var fps = recorder.Stop(parse: save);
@@ -364,14 +454,14 @@ public sealed class PerformanceSessionService : IDisposable
                 {
                     // The historical save is complete, so persist a durable
                     // "handled" tombstone before attempting active cleanup.
-                    if (_activeOwner?.MarkHandled() != true)
+                    if (owner.MarkHandled() != true)
                         throw new IOException("无法写入会话已处理标记；active 快照仍保留。");
-                    if (_activeOwner?.ClearSnapshot() == true)
-                        _activeOwner?.ClearTombstone();
+                    if (owner.ClearSnapshot() == true)
+                        owner.ClearTombstone();
                 }
                 else
                 {
-                    _activeOwner?.ClearTombstone();
+                    owner.ClearTombstone();
                 }
             }
             catch (Exception ex)
@@ -381,7 +471,7 @@ public sealed class PerformanceSessionService : IDisposable
                 {
                     // Keep a complete fallback snapshot for the next launch when
                     // the final historical write fails (for example, disk full).
-                    _activeOwner?.SaveSnapshot(session with { Id = "active-snapshot" });
+                    owner.SaveSnapshot(session with { Id = "active-snapshot" });
                 }
             }
         }
@@ -390,36 +480,19 @@ public sealed class PerformanceSessionService : IDisposable
             // Write the tombstone before deleting. If deletion fails, the next
             // process will honor the cancellation and only retry cleanup.
             if (PerformanceSessionStore.HasActiveSnapshot &&
-                _activeOwner?.MarkCancelled() != true)
+                owner.MarkCancelled() != true)
             {
                 failure ??= new IOException("无法写入取消标记；会话未取消，active 快照仍保留。");
             }
             else if (PerformanceSessionStore.HasActiveSnapshot &&
-                     _activeOwner?.ClearSnapshot() == true)
+                     owner.ClearSnapshot() == true)
             {
-                _activeOwner?.ClearTombstone();
+                owner.ClearTombstone();
             }
             else if (!PerformanceSessionStore.HasActiveSnapshot)
             {
-                _activeOwner?.ClearTombstone();
+                owner.ClearTombstone();
             }
-        }
-
-        try
-        {
-            IsRunning = false;
-            IsStopping = false;
-            NotifyLiveFpsReset();
-            SyncStandaloneMonitor();
-            if (notify) StateChanged?.Invoke();
-        }
-        catch (Exception ex)
-        {
-            failure ??= ex;
-        }
-        finally
-        {
-            ReleaseActiveOwner();
         }
 
         if (failure is not null)
@@ -434,8 +507,8 @@ public sealed class PerformanceSessionService : IDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
         // A normal window close awaits StopAsync. Never release its ownership underneath a pending save.
-        if (IsStopping) return;
-        if (IsRunning)
+        DisposeStandaloneMonitor();
+        if (!IsStopping && IsRunning)
         {
             try
             {
@@ -447,10 +520,6 @@ public sealed class PerformanceSessionService : IDisposable
                 // exit. Saving failures leave the active snapshot for startup recovery.
             }
         }
-        DisposeStandaloneMonitor();
-        _sampler?.Dispose();
-        _sampler = null;
-        ReleaseActiveOwner();
     }
 
     private PerformanceSession ToSession(DateTime endedAt, SessionFpsStats? fps = null, string? fpsNote = null)
@@ -484,26 +553,45 @@ public sealed class PerformanceSessionService : IDisposable
             _fpsAttachedAt);
     }
 
-    private async void OnSample(MetricSample sample)
+    private void OnSample(MetricSample sample)
     {
+        if (!IsRunning || IsStopping) return;
+        var runId = RunId;
         LatestSample = sample;
         _sampleCount++;
         TryDelayedAutoAttach();
         if (_sampleCount % AutosaveEverySamples == 0 && _sampler is not null)
         {
             // 快照不带 FPS（终值在 Stop 时统一解析）；FPS 不可用原因随快照落库，恢复会话可明示。
-            var snapshot = ToSession(DateTime.Now) with
+            var snapshot = ToSession(SessionTime()) with
             {
                 Id = "active-snapshot",
                 FpsNote = _fpsRecorder?.UnavailableReasonKey,
             };
             _activeOwner?.SaveSnapshot(snapshot);
         }
-        Sampled?.Invoke(sample);
-        if (IsRunning && !IsStopping && Conditions?.TargetSeconds is { } target && _clock.Elapsed.TotalSeconds >= target)
+        foreach (var observer in Delegate.EnumerateInvocationList(Sampled))
         {
-            try { await StopAsync(save: true); }
-            catch (Exception ex) { AutomaticStopFailed?.Invoke(ex.Message); }
+            if (RunId != runId || !IsRunning || IsStopping) return;
+            try { observer(sample); }
+            catch (Exception ex) { ErrorLog.Write("session-sample", ex); }
+        }
+        if (RunId == runId && IsRunning && !IsStopping
+            && Conditions?.TargetSeconds is { } target && Elapsed.TotalSeconds >= target)
+            _ = StopAutomaticallyAsync();
+    }
+
+    private async Task StopAutomaticallyAsync()
+    {
+        try { await StopAsync(save: true); }
+        catch (Exception ex)
+        {
+            ErrorLog.Write("session-autostop", ex);
+            foreach (var observer in Delegate.EnumerateInvocationList(AutomaticStopFailed))
+            {
+                try { observer(ex.Message); }
+                catch (Exception error) { ErrorLog.Write("session-observer", error); }
+            }
         }
     }
 
@@ -555,12 +643,12 @@ public sealed class PerformanceSessionService : IDisposable
                     attached = recorder.Start(gamePath, null);
                     if (attached)
                     {
-                        _fpsAttachedAt ??= DateTime.Now;
+                        _fpsAttachedAt ??= SessionTime();
                         recorder.SetLiveMonitoring(_sessionLiveSubscribers.Count > 0);
                     }
                 }
                 if (attached)
-                    StateChanged?.Invoke();
+                    NotifyStateChanged();
             }
             catch { }
             finally

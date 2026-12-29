@@ -21,7 +21,7 @@ public sealed record MetricSample(
 /// 生命周期归调用方所有：Start/Stop 可重复，Dispose 释放全部计数器与计时器；
 /// 缓冲区有界（capacity），不会无限增长。
 /// </summary>
-public sealed class MetricsSampler : IDisposable
+public sealed class MetricsSampler : ISessionSampler
 {
     private TimeSpan _interval;
     private readonly int _capacity;
@@ -34,6 +34,7 @@ public sealed class MetricsSampler : IDisposable
     // Capture/diagnostics call SampleOnce on pooled threads. Only a UI consumer needs a dispatcher.
     private Dispatcher? _dispatcher = OperatingSystem.IsWindows() ? Dispatcher.FromThread(Thread.CurrentThread) : null;
     private readonly Func<MetricSample>? _readOverride;
+    private Func<DateTime>? _sessionTimestamp;
     private int _sampling;
     private int _generation;
     private double? _publishedVramTotal;
@@ -85,6 +86,12 @@ public sealed class MetricsSampler : IDisposable
 
     /// <summary>GPU 专用显存容量（字节）；0 = 未能可靠取得。</summary>
     public double? VramTotalBytes => _publishedVramTotal;
+
+    void ISessionSampler.Start(Func<DateTime> timestamp)
+    {
+        _sessionTimestamp = timestamp;
+        Start();
+    }
 
     public void Start()
     {
@@ -166,7 +173,7 @@ public sealed class MetricsSampler : IDisposable
             var sample = _readOverride();
             return includeGpu ? sample : sample with { GpuPercent = null, VramUsedBytes = null, VramTotalBytes = null };
         }
-        var now = DateTime.Now;
+        var now = _sessionTimestamp?.Invoke() ?? DateTime.Now;
         var vramUsed = includeGpu ? ReadVramUsedBytes() : null;
 
         return new MetricSample(

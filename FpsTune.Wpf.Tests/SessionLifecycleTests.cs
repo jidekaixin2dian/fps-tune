@@ -1,0 +1,269 @@
+using System.Diagnostics;
+using FpsTune.Wpf.Services;
+using Xunit;
+
+namespace FpsTune.Wpf.Tests;
+
+[Collection("BackupService serial")]
+public sealed class SessionLifecycleTests : IDisposable
+{
+    private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("fpstune-session-");
+    private readonly string? _previous = PerformanceSessionStore.OverrideDir;
+
+    public SessionLifecycleTests() => PerformanceSessionStore.OverrideDir = _directory.FullName;
+
+    public void Dispose()
+    {
+        PerformanceSessionStore.OverrideDir = _previous;
+        PerformanceSessionStore.DeleteFileOverride = null;
+        PerformanceSessionStore.WriteActiveTombstoneOverride = null;
+        _directory.Delete(true);
+    }
+
+    private sealed class Clock : TimeProvider
+    {
+        public DateTimeOffset Wall = new(2026, 12, 1, 10, 0, 0, TimeSpan.Zero);
+        public TimeSpan Ticks;
+        public override DateTimeOffset GetUtcNow() => Wall;
+        public override long GetTimestamp() => Ticks.Ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+    }
+
+    private sealed class Feed : ISessionSampler
+    {
+        private Func<DateTime>? _timestamp;
+        private readonly List<MetricSample> _samples = [];
+        public event Action<MetricSample>? Sampled;
+        public IReadOnlyDictionary<string, string> UnavailableReasons { get; } = new Dictionary<string, string>();
+        public IReadOnlyList<MetricSample> Buffer => _samples;
+        public int Disposals;
+        public Action? BeforeDispose;
+        public Action? BeforeStart;
+
+        public void Start(Func<DateTime> timestamp) { BeforeStart?.Invoke(); _timestamp = timestamp; }
+        public void Stop() => _timestamp = null;
+        public void Dispose() { BeforeDispose?.Invoke(); Disposals++; _samples.Clear(); }
+        public void Publish()
+        {
+            var sample = new MetricSample(_timestamp!(), 42, 50, null, null, null);
+            _samples.Add(sample);
+            Sampled?.Invoke(sample);
+        }
+    }
+
+    private sealed class Monitor : ILiveHudFpsMonitor
+    {
+        public int Starts, Stops, Disposals;
+        public bool Running;
+        public LiveFpsSource Source => Running ? LiveFpsSource.DesktopPresent : LiveFpsSource.None;
+        public string? TargetName => null;
+        public string? UnavailableReasonKey => null;
+        public event Action<double>? FrameObserved;
+        public event Action? SourceReset;
+        public event Action? StateChanged;
+        public void Start() { Starts++; Running = true; }
+        public void Stop() { Stops++; Running = false; }
+        public LiveFpsSnapshot? ReadLive() => Running ? new(60, 0.5, 120, 0, false) : null;
+        public void Dispose() { Disposals++; Stop(); }
+        public bool HasSubscribers => FrameObserved is not null || SourceReset is not null || StateChanged is not null;
+    }
+
+    private static SessionFpsRecorder NoFps() => new(findPresentMon: () => null);
+
+    [Fact]
+    public void Subscription_changes_stop_only_the_last_standalone_consumer()
+    {
+        var monitor = new Monitor();
+        using var service = new PerformanceSessionService((_, _) => new Feed(), NoFps, () => monitor, false);
+        service.RequestLiveFps(true);
+        service.RequestLiveFps(true);
+        service.SetLiveFpsSubscription("preview", true, true);
+        service.RequestLiveFps(false);
+        Assert.True(monitor.Running);
+        Assert.Equal(1, monitor.Starts);
+        Assert.Equal(0, monitor.Stops);
+        service.SetLiveFpsSubscription("preview", true, false);
+        Assert.False(monitor.Running);
+        service.SetLiveFpsSubscription("preview", false, false);
+        Assert.Equal(1, monitor.Stops);
+        Assert.True(service.Start("start-stop"));
+        service.Cancel();
+        Assert.Equal(1, monitor.Starts);
+    }
+
+    [Fact]
+    public void Failed_start_disposes_feed_releases_ownership_and_restores_standalone_monitor()
+    {
+        var monitor = new Monitor();
+        var feed = new Feed { BeforeStart = () => throw new IOException("timer") };
+        using var service = new PerformanceSessionService((_, _) => feed, NoFps, () => monitor, false);
+        service.RequestLiveFps(true);
+        Assert.Throws<IOException>(() => service.Start("timer failed"));
+        Assert.False(service.IsRunning);
+        Assert.False(service.IsStopping);
+        Assert.Equal(1, feed.Disposals);
+        Assert.Equal(2, monitor.Starts);
+        Assert.True(monitor.Running);
+        Assert.False(PerformanceSessionStore.HasActiveSessionOwnership);
+        Assert.Empty(PerformanceSessionStore.LoadAll());
+    }
+
+    [Fact]
+    public async Task Automatic_stop_freezes_time_before_drain_and_ignores_broken_preview()
+    {
+        var clock = new Clock();
+        var feed = new Feed();
+        var output = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var service = new PerformanceSessionService((_, _) => feed, () =>
+            new SessionFpsRecorder(() => "fixture", _ => Process.GetCurrentProcess(), _ => new Process(),
+                _ => output.Task, _ => { }), null, false, clock);
+        var samples = 0;
+        service.Sampled += _ => throw new IOException("preview");
+        service.Sampled += _ => samples++;
+        Assert.True(service.Start("timer", new(TargetSeconds: 3)));
+        var start = service.StartedAt;
+        try
+        {
+            clock.Wall = clock.Wall.AddDays(1);
+            clock.Ticks = TimeSpan.FromSeconds(2);
+            feed.Publish();
+            Assert.False(service.IsStopping);
+            clock.Ticks = TimeSpan.FromSeconds(3);
+            feed.Publish();
+            Assert.True(service.IsStopping);
+            Assert.Equal(2, samples);
+            clock.Ticks = TimeSpan.FromSeconds(13);
+            Assert.Equal(TimeSpan.FromSeconds(3), service.Elapsed);
+            var pending = service.StopAsync();
+            output.SetResult(["FrameTime", .. Enumerable.Repeat("10", 40)]);
+            var saved = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(start.AddSeconds(3), saved!.EndedAt);
+            Assert.Equal(2, saved.Samples.Count);
+            Assert.False(service.IsRunning);
+        }
+        finally { output.TrySetResult([]); }
+    }
+
+    [Fact]
+    public void Clock_changes_cannot_reorder_samples_or_bend_the_recording_duration()
+    {
+        var clock = new Clock();
+        var feed = new Feed();
+        using var service = new PerformanceSessionService((_, _) => feed, NoFps, null, false, clock);
+        Assert.True(service.Start("clock"));
+        var start = service.StartedAt;
+        clock.Ticks = TimeSpan.FromSeconds(1);
+        feed.Publish();
+        clock.Wall = clock.Wall.AddHours(-1);
+        clock.Ticks = TimeSpan.FromSeconds(7);
+        feed.Publish();
+        Assert.Equal(clock.Ticks, service.Elapsed);
+        var saved = service.Stop()!;
+        Assert.Equal(start.AddSeconds(7), saved.EndedAt);
+        Assert.Equal(new[] { start.AddSeconds(1), start.AddSeconds(7) }, saved.Samples.Select(p => p.T));
+        Assert.Equal(saved.EndedAt, Assert.Single(PerformanceSessionStore.LoadAll()).EndedAt);
+        Assert.Equal(1, feed.Disposals);
+    }
+
+    [Fact]
+    public async Task Stop_is_joinable_before_teardown_and_dispose_during_drain_cannot_leak_the_monitor()
+    {
+        var feed = new Feed();
+        var monitor = new Monitor();
+        var output = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var service = new PerformanceSessionService((_, _) => feed, () =>
+            new SessionFpsRecorder(() => "fixture", _ => Process.GetCurrentProcess(), _ => new Process(),
+                _ => output.Task, _ => { }), () => monitor, false);
+        service.RequestLiveFps(true);
+        Assert.True(service.Start("save"));
+        feed.Publish();
+        Task<PerformanceSession?>? joined = null;
+        feed.BeforeDispose = () => joined = service.StopAsync(save: false);
+        var pending = service.StopAsync();
+        try
+        {
+            Assert.False(pending.IsCompleted);
+            Assert.True(service.IsStopping);
+            Assert.Same(pending, service.StopAsync());
+            service.Dispose();
+            Assert.True(PerformanceSessionStore.HasActiveSessionOwnership);
+        }
+        finally { output.TrySetResult(["FrameTime", .. Enumerable.Repeat("10", 40)]); }
+        var saved = await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(40, saved!.Fps!.Samples);
+        Assert.Single(saved.Samples);
+        Assert.Equal(1, monitor.Disposals);
+        Assert.Equal(1, monitor.Starts);
+        Assert.False(monitor.HasSubscribers);
+        Assert.Same(pending, joined);
+        Assert.False(PerformanceSessionStore.HasActiveSessionOwnership);
+        Assert.Single(PerformanceSessionStore.LoadAll());
+    }
+
+    [Fact]
+    public void Stopped_observers_can_start_the_next_recording_after_the_old_lease_is_released()
+    {
+        using var first = new PerformanceSessionService((_, _) => new Feed(), NoFps);
+        using var second = new PerformanceSessionService((_, _) => new Feed(), NoFps);
+        Assert.True(first.Start("first"));
+        var acquired = false;
+        first.StateChanged += () => { if (!first.IsRunning) acquired = second.Start("next"); };
+        first.Cancel();
+        Assert.True(acquired);
+        Assert.True(PerformanceSessionStore.HasActiveSessionOwnership);
+        second.Cancel();
+        Assert.False(PerformanceSessionStore.HasActiveSessionOwnership);
+    }
+
+    [Fact]
+    public void Failing_observer_cannot_cancel_a_session_or_starve_the_next_observer()
+    {
+        var feed = new Feed();
+        using var service = new PerformanceSessionService((_, _) => feed, NoFps);
+        var states = 0;
+        service.StateChanged += () => throw new InvalidOperationException("disconnected page");
+        service.StateChanged += () => states++;
+        Assert.True(service.Start("observers"));
+        feed.Publish();
+        Assert.NotNull(service.Stop());
+        Assert.Equal(2, states);
+        Assert.Single(PerformanceSessionStore.LoadAll());
+        Assert.False(PerformanceSessionStore.HasActiveSessionOwnership);
+    }
+
+    [Theory]
+    [InlineData(true, "handled\n")]
+    [InlineData(false, "cancelled\n")]
+    public async Task Autosave_and_durable_marker_prevent_recovery_after_cleanup_failure(bool save, string expected)
+    {
+        var feed = new Feed();
+        using var service = new PerformanceSessionService((_, _) => feed, NoFps);
+        Assert.True(service.Start("receipt"));
+        for (var i = 0; i < PerformanceSessionService.AutosaveEverySamples; i++) feed.Publish();
+        Assert.True(PerformanceSessionStore.HasActiveSnapshot);
+        PerformanceSessionStore.DeleteFileOverride = _ => throw new IOException("held");
+        try { await service.StopAsync(save).WaitAsync(TimeSpan.FromSeconds(5)); }
+        finally { PerformanceSessionStore.DeleteFileOverride = null; }
+        Assert.Equal(expected, File.ReadAllText(PerformanceSessionStore.ActiveCancellationPath));
+        Assert.Null(PerformanceSessionStore.RecoverInterruptedSession());
+        Assert.Equal(save ? 1 : 0, PerformanceSessionStore.LoadAll().Count);
+        Assert.False(PerformanceSessionStore.HasActiveSessionOwnership);
+    }
+
+    [Fact]
+    public async Task Failed_cancellation_keeps_the_snapshot_and_propagates_the_error_to_every_caller()
+    {
+        var feed = new Feed();
+        using var service = new PerformanceSessionService((_, _) => feed, NoFps);
+        Assert.True(service.Start("recovery"));
+        for (var i = 0; i < PerformanceSessionService.AutosaveEverySamples; i++) feed.Publish();
+        PerformanceSessionStore.WriteActiveTombstoneOverride = _ => throw new IOException("read-only");
+        try { await Assert.ThrowsAsync<IOException>(() => service.StopAsync(false)); }
+        finally { PerformanceSessionStore.WriteActiveTombstoneOverride = null; }
+        Assert.False(PerformanceSessionStore.HasActiveSessionOwnership);
+        Assert.True(PerformanceSessionStore.HasActiveSnapshot);
+        Assert.False(File.Exists(PerformanceSessionStore.ActiveCancellationPath));
+        Assert.NotNull(PerformanceSessionStore.RecoverInterruptedSession());
+        Assert.Equal(PerformanceSessionService.AutosaveEverySamples, Assert.Single(PerformanceSessionStore.LoadAll()).Samples.Count);
+    }
+}
