@@ -54,6 +54,7 @@ public sealed class SessionLifecycleTests : IDisposable
     private sealed class Monitor : ILiveHudFpsMonitor
     {
         public int Starts, Stops, Disposals;
+        public Task Drained { get; set; } = Task.CompletedTask;
         public bool Running;
         public LiveFpsSource Source => Running ? LiveFpsSource.DesktopPresent : LiveFpsSource.None;
         public string? TargetName => null;
@@ -69,6 +70,100 @@ public sealed class SessionLifecycleTests : IDisposable
     }
 
     private static SessionFpsRecorder NoFps() => new(findPresentMon: () => null);
+
+    [Fact]
+    public async Task Live_reader_drains_before_new_session_capture_and_attach_time_follows_the_session_clock()
+    {
+        var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var monitor = new Monitor { Drained = complete.Task };
+        var clock = new Clock();
+        var feed = new Feed();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var launches = 0;
+        using var service = new PerformanceSessionService((_, _) => feed, () =>
+            new SessionFpsRecorder(() => "fixture", _ => Process.GetCurrentProcess(),
+                _ => { Interlocked.Increment(ref launches); return new Process(); },
+                _ => Task.FromResult<string[]>(["FrameTime", .. Enumerable.Repeat("8", 40)]), _ => { }),
+            () => monitor, false, clock);
+        service.RequestLiveFps(true);
+        service.StateChanged += () =>
+        {
+            if (service.ReadObservation().Source == LiveFpsSource.SessionRender) started.TrySetResult();
+        };
+        Assert.True(service.Start("handoff"));
+        try
+        {
+            Assert.False(monitor.Running);
+            Assert.Equal(0, launches);
+            Assert.Equal("none", service.ResolveEvidenceAttribution().Source);
+            clock.Ticks = TimeSpan.FromSeconds(3);
+            clock.Wall = clock.Wall.AddDays(-1);
+            feed.Publish();
+        }
+        finally { complete.TrySetResult(); }
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, launches);
+        clock.Ticks = TimeSpan.FromSeconds(4);
+        var saved = await service.StopAsync();
+        Assert.Equal(saved!.StartedAt.AddSeconds(3), saved.FpsStartedAt);
+        Assert.Equal(40, saved.Fps!.Samples);
+        Assert.Single(saved.Samples);
+    }
+
+    [Fact]
+    public async Task Cancel_while_hud_is_draining_cannot_attach_a_late_process()
+    {
+        var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var monitor = new Monitor { Drained = complete.Task };
+        var probes = 0;
+        using var service = new PerformanceSessionService((_, _) => new Feed(), () =>
+            new SessionFpsRecorder(() => { Interlocked.Increment(ref probes); return null; }),
+            () => monitor, false);
+        service.RequestLiveFps(true);
+        Assert.True(service.Start("interrupt"));
+        try { await service.StopAsync(false).WaitAsync(TimeSpan.FromSeconds(5)); }
+        finally { complete.TrySetResult(); }
+        Assert.Equal(0, probes);
+        Assert.True(monitor.Running);
+        Assert.Empty(PerformanceSessionStore.LoadAll());
+        Assert.False(PerformanceSessionStore.HasActiveSessionOwnership);
+    }
+
+    [Fact]
+    public async Task Cancelling_a_slow_attach_does_not_hold_the_ui_lock_or_launch_presentmon_after_discovery()
+    {
+        var handoff = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var monitor = new Monitor { Drained = handoff.Task };
+        var probing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var launches = 0;
+        using var service = new PerformanceSessionService((_, _) => new Feed(), () =>
+            new SessionFpsRecorder(() => "fixture", _ =>
+            {
+                probing.TrySetResult();
+                if (!release.Wait(TimeSpan.FromSeconds(8))) return null;
+                return Process.GetCurrentProcess();
+            }, _ => { Interlocked.Increment(ref launches); return new Process(); },
+                _ => Task.FromResult<string[]>([]), _ => { }), () => monitor, false);
+        service.RequestLiveFps(true);
+        Assert.True(service.Start("probe"));
+        handoff.SetResult();
+        await probing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Task<PerformanceSession?> stop;
+        try
+        {
+            stop = service.StopAsync(save: false);
+            Assert.True(service.IsStopping);
+            Assert.False(stop.IsCompleted);
+            Assert.Same(stop, service.StopAsync());
+            Assert.True(PerformanceSessionStore.HasActiveSessionOwnership);
+        }
+        finally { release.Set(); }
+        Assert.Null(await stop.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(0, launches);
+        Assert.False(PerformanceSessionStore.HasActiveSessionOwnership);
+        Assert.True(monitor.Running);
+    }
 
     [Fact]
     public void Unattached_recording_does_not_claim_game_render_frames_or_a_target_process()

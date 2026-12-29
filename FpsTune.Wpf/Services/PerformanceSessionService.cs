@@ -35,7 +35,7 @@ public sealed class PerformanceSessionService : IDisposable
     private string? _sessionGamePath;
     private GameProcessRun? _pinnedRun;
     private long _lastAutoAttachTick;
-    private int _autoAttachProbing;
+    private PendingAttachment? _attaching;
     private readonly object _attachGate = new();
     private readonly object _standaloneGate = new();
     private DateTime _startedAt;
@@ -289,11 +289,14 @@ public sealed class PerformanceSessionService : IDisposable
             _fpsRecorder.FrameObserved += ForwardFrame;
             _fpsRecorder.StateChanged += NotifyStateChanged;
             _fpsRecorder.SetLiveMonitoring(HasSessionLiveSubscribers);
-            if (_fpsRecorder.Start(gamePath, run))
+            var handoff = _liveMonitor?.Drained ?? Task.CompletedTask;
+            var deferAttach = !handoff.IsCompletedSuccessfully;
+            if (!deferAttach && _fpsRecorder.Start(gamePath, run))
                 _fpsAttachedAt = SessionTime();
             _running = true;
             _starting = false;
             _sampler.Start(SessionTime);
+            if (deferAttach) QueueAttach(handoff, gamePath, run);
             NotifyStateChanged();
             return true;
         }
@@ -392,11 +395,26 @@ public sealed class PerformanceSessionService : IDisposable
         else pending.TrySetResult(result);
     }
 
-    private SessionFpsRecorder? DetachRecorder()
+    private sealed record DetachedRecorder(SessionFpsRecorder Reader, Task Pending, bool Attached)
+    {
+        internal SessionFpsStats? Stop(bool parse)
+        {
+            // No probe can publish or launch after Stop returns, including a probe that was
+            // still identifying the game when the UI froze this recording.
+            Pending.GetAwaiter().GetResult();
+            return Reader.Stop(parse && Attached);
+        }
+    }
+
+    private DetachedRecorder? DetachRecorder()
     {
         SessionFpsRecorder? recorder;
+        Task pending;
         lock (_attachGate)
         {
+            _attaching?.Cancellation.Cancel();
+            pending = _attaching?.Work ?? Task.CompletedTask;
+            _attaching = null;
             recorder = _fpsRecorder;
             _fpsRecorder = null;
             _sessionGamePath = null;
@@ -407,7 +425,7 @@ public sealed class PerformanceSessionService : IDisposable
             recorder.FrameObserved -= ForwardFrame;
             recorder.StateChanged -= NotifyStateChanged;
         }
-        return recorder;
+        return recorder is null ? null : new(recorder, pending, _fpsAttachedAt.HasValue);
     }
 
     private void ReleaseSampler()
@@ -420,7 +438,7 @@ public sealed class PerformanceSessionService : IDisposable
         sampler.Dispose();
     }
 
-    private sealed record FrozenRecording(PerformanceSession Session, SessionFpsRecorder? Recorder,
+    private sealed record FrozenRecording(PerformanceSession Session, DetachedRecorder? Recorder,
         PerformanceSessionStore.ActiveSessionLease Owner)
     {
         internal PerformanceSession? Finish(bool save)
@@ -437,7 +455,7 @@ public sealed class PerformanceSessionService : IDisposable
             // history but before marking it handled, recovery can verify that exact copy.
             lease.SaveSnapshot(Session);
             var fps = Recorder?.Stop(parse: true);
-            var completed = Session with { Fps = fps, FpsNote = fps is null ? Recorder?.UnavailableReasonKey : null };
+            var completed = Session with { Fps = fps, FpsNote = fps is null ? Recorder?.Reader.UnavailableReasonKey : null };
             lease.CommitRecording(completed);
             return completed;
         }
@@ -481,6 +499,8 @@ public sealed class PerformanceSessionService : IDisposable
         var vramTotalMib = vramTotalRaw is { } total
             ? Math.Round(total / 1024.0 / 1024.0, 1)
             : (double?)null;
+        DateTime? fpsAttachedAt;
+        lock (_attachGate) fpsAttachedAt = _fpsAttachedAt;
         return new PerformanceSession(
             PerformanceSessionStore.NewSessionId(),
             _name,
@@ -493,7 +513,7 @@ public sealed class PerformanceSessionService : IDisposable
             fps,
             fpsNote,
             Conditions,
-            _fpsAttachedAt);
+            fpsAttachedAt);
     }
 
     private void OnSample(MetricSample sample)
@@ -561,44 +581,58 @@ public sealed class PerformanceSessionService : IDisposable
         var now = Environment.TickCount64;
         if (!force && now - _lastAutoAttachTick < 2000)
             return;
-        if (Interlocked.Exchange(ref _autoAttachProbing, 1) != 0)
-            return;
+        var path = _sessionGamePath;
+        if (string.IsNullOrWhiteSpace(path)) return;
         _lastAutoAttachTick = now;
+        QueueAttach(Task.CompletedTask, path, null);
+    }
 
-        var runId = RunId;
-        var gamePath = _sessionGamePath;
-        if (string.IsNullOrWhiteSpace(gamePath))
-        {
-            Interlocked.Exchange(ref _autoAttachProbing, 0);
-            return;
-        }
+    private sealed class PendingAttachment
+    {
+        public readonly CancellationTokenSource Cancellation = new();
+        public Task Work = Task.CompletedTask;
+    }
 
-        _ = Task.Run(() =>
+    private void QueueAttach(Task previousReader, string? path, GameProcessRun? expected)
+    {
+        PendingAttachment pending;
+        lock (_attachGate)
         {
-            try
+            if (Volatile.Read(ref _disposed) != 0 || !IsRunning || IsStopping || _attaching is not null
+                || _fpsRecorder is not { IsAttached: false } recorder) return;
+            pending = _attaching = new();
+            var token = pending.Cancellation.Token;
+            pending.Work = Task.Run(async () =>
             {
-                bool attached = false;
-                lock (_attachGate)
+                try
                 {
-                    if (Volatile.Read(ref _disposed) != 0 || !IsRunning || IsStopping || RunId != runId
-                        || !ReferenceEquals(_fpsRecorder, recorder) || recorder.IsAttached)
-                        return;
-                    attached = recorder.Start(gamePath, null);
-                    if (attached)
+                    await previousReader.WaitAsync(token).ConfigureAwait(false);
+                    // Discovery and trust checks may block. Never hold the UI handoff lock here.
+                    if (!recorder.Start(path, expected, token)) return;
+                    lock (_attachGate)
                     {
+                        if (token.IsCancellationRequested || IsStopping || !ReferenceEquals(_fpsRecorder, recorder)) return;
                         _fpsAttachedAt ??= SessionTime();
                         recorder.SetLiveMonitoring(_sessionLiveSubscribers.Count > 0);
                     }
                 }
-                if (attached)
-                    NotifyStateChanged();
-            }
-            catch { }
-            finally
-            {
-                Interlocked.Exchange(ref _autoAttachProbing, 0);
-            }
-        });
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (Exception ex) { ErrorLog.Write("session-attach", ex); }
+            });
+        }
+        _ = NotifyAttachmentAsync(pending);
+    }
+
+    private async Task NotifyAttachmentAsync(PendingAttachment pending)
+    {
+        await pending.Work.ConfigureAwait(false);
+        lock (_attachGate)
+        {
+            pending.Cancellation.Dispose();
+            if (!ReferenceEquals(_attaching, pending)) return;
+            _attaching = null;
+        }
+        if (IsRunning && !IsStopping) NotifyStateChanged();
     }
 
     private void ReleaseActiveOwner()

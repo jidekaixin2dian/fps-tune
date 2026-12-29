@@ -47,7 +47,8 @@ internal sealed class DxgiScreenFpsMonitor : IDisposable
     {
         if (Volatile.Read(ref _disposed) != 0 || _worker is not null)
             return;
-        _worker = Task.Run(() => RunLoop(_cts.Token));
+        var token = _cts.Token;
+        _worker = Task.Run(() => RunLoop(token));
     }
 
     /// <summary>
@@ -302,7 +303,17 @@ internal sealed class DxgiScreenFpsMonitor : IDisposable
             return;
         try { _cts.Cancel(); } catch { }
         try { _worker?.Wait(TimeSpan.FromSeconds(1)); } catch { }
-        _cts.Dispose();
+        if (_worker is { IsCompleted: false } worker)
+        {
+            // A stalled native call may outlive the bounded wait. Keep the wait handle alive
+            // until that worker has released its COM objects and stopped using the token.
+            _ = worker.ContinueWith(completed =>
+            {
+                if (completed.Exception is { } error) ErrorLog.Write("hud-dxgi", error);
+                _cts.Dispose();
+            }, TaskScheduler.Default);
+        }
+        else _cts.Dispose();
     }
 
     private static void SafeRelease(ref nint comPtr)

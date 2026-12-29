@@ -101,9 +101,9 @@ public sealed class SessionFpsRecorder
     /// <summary>会话开始时调用。成功后 PresentMon 在后台持续采样；失败时记录降级原因并返回 false。</summary>
     public bool Start(string? gamePath) => Start(gamePath, null);
 
-    internal bool Start(string? gamePath, GameProcessRun? expected)
+    internal bool Start(string? gamePath, GameProcessRun? expected, CancellationToken cancellation = default)
     {
-        if (_proc is not null) return false;
+        if (cancellation.IsCancellationRequested || _proc is not null) return false;
         Volatile.Write(ref _unavailableReasonKey, null);
         _parseError = null;
         Volatile.Write(ref _abortReason, null);
@@ -116,6 +116,7 @@ public sealed class SessionFpsRecorder
             _unavailableReasonKey = "Str.FpsReasonNoPresentMon";
             return false;
         }
+        if (cancellation.IsCancellationRequested) return false;
         Process? target;
         try { target = expected is null ? _findGameProcess(gamePath) : Process.GetProcessById(expected.Pid); }
         catch { target = null; }
@@ -140,6 +141,7 @@ public sealed class SessionFpsRecorder
             return false;
         }
 
+        if (cancellation.IsCancellationRequested) return false;
         try { _targetProcessName = game.ProcessName; }
         catch { /* Never substitute the recording name for an unreadable process identity. */ }
 
@@ -164,6 +166,7 @@ public sealed class SessionFpsRecorder
             foreach (var arg in PresentMonSampler.BuildV2Arguments(SessionEtwName, gameId, "", lightLiveMode: true))
                 psi.ArgumentList.Add(arg);
             using var verified = _verifyExecutable ? TrustedCaptureTool.OpenVerified(pm) : null;
+            if (cancellation.IsCancellationRequested) return false;
             _proc = _start(psi);
             if (_proc is null)
             {
@@ -329,14 +332,10 @@ public sealed class SessionFpsRecorder
 
     private async Task<string?> DrainErrorsAsync(Process process)
     {
-        var buffer = new char[4096];
-        var line = new System.Text.StringBuilder();
         var permissionDenied = false;
         long lostEvents = 0;
-        void ClassifyLine()
+        void ClassifyLine(string message)
         {
-            if (line.Length == 0) return;
-            var message = line.ToString();
             var hadPermission = permissionDenied;
             var hadLoss = lostEvents > 0;
             permissionDenied |= PresentMonSampler.HasPermissionError(message);
@@ -351,20 +350,8 @@ public sealed class SessionFpsRecorder
                 Volatile.Write(ref _unavailableReasonKey, "Str.FpsReasonEventsLost");
                 StateChanged?.Invoke();
             }
-            line.Clear();
         }
-        int length;
-        while ((length = await process.StandardError.ReadAsync(buffer).ConfigureAwait(false)) > 0)
-        {
-            for (var i = 0; i < length; i++)
-            {
-                if (buffer[i] == '\n')
-                    ClassifyLine();
-                else if (line.Length < buffer.Length)
-                    line.Append(buffer[i]);
-            }
-        }
-        ClassifyLine();
+        await LiveFrameStream.ReadDiagnosticsAsync(process.StandardError, ClassifyLine).ConfigureAwait(false);
         var reason = permissionDenied ? CaptureGuidance.NoPermission : lostEvents > 0 ? CaptureGuidance.EventsLost : null;
         // Surface unexpected early PresentMon exit live so the HUD does not stay stuck on "waiting for frames".
         if (Volatile.Read(ref _stopping) == 0 && Volatile.Read(ref _framesObserved) == 0)

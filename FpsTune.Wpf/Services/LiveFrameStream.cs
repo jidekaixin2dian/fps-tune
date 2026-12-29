@@ -7,6 +7,29 @@ namespace FpsTune.Wpf.Services;
 /// <summary>One bounded PresentMon reader for the standalone HUD and the recording's live and saved frames.</summary>
 internal static class LiveFrameStream
 {
+    // Drain the entire diagnostic pipe, but keep at most one small line in memory.
+    internal static async Task ReadDiagnosticsAsync(TextReader input, Action<string> classify)
+    {
+        var buffer = new char[4096];
+        var line = new StringBuilder();
+        void Flush()
+        {
+            if (line.Length == 0) return;
+            classify(line.ToString());
+            line.Clear();
+        }
+        int count;
+        while ((count = await input.ReadAsync(buffer.AsMemory()).ConfigureAwait(false)) > 0)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                if (buffer[i] == '\n') Flush();
+                else if (line.Length < buffer.Length) line.Append(buffer[i]);
+            }
+        }
+        Flush();
+    }
+
     internal static async Task<FrameParseError?> ReadAsync(TextReader input, Func<double, bool> write,
         Func<bool>? begin = null, int? targetPid = null)
     {
