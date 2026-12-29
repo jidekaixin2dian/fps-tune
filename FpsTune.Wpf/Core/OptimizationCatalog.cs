@@ -52,7 +52,12 @@ public static class OptimizationCatalog
 
     // A backup's allowed registry address comes from the verified asset, independent of this machine.
     internal static SimpleRegistryTweak? RegistryTargetFor(string id)
-        => Ensure().Items.FirstOrDefault(i => i.Id == id)?.Targets?.Single();
+        => DefinitionFor(id)?.Targets?.Single();
+
+    internal static string? NameFor(string id) => DefinitionFor(id)?.Name;
+
+    private static OptimizationItemDefinition? DefinitionFor(string id)
+        => Ensure().Items.FirstOrDefault(i => i.Id == id);
 
     /// <summary>catalog 中定义的预设名（供 CLI 校验与帮助信息使用）。</summary>
     public static IReadOnlyList<string> PresetNames

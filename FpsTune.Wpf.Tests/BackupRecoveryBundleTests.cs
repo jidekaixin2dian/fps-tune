@@ -66,6 +66,39 @@ public sealed class BackupRecoveryBundleTests : IDisposable
     }
 
     [Fact]
+    public void Reviewing_an_interrupted_registry_write_only_probes_the_target_being_recovered()
+    {
+        var file = Pending();
+        var original = File.ReadAllBytes(file);
+        var before = NativePowerOverlay.SupportedOverride;
+        try
+        {
+            NativePowerOverlay.SupportedOverride = () => throw new IOException("unrelated power key changed");
+            OptimizationCatalog.Invalidate();
+            var review = BackupService.ReviewInterrupted();
+            Assert.Equal(1, review.Count);
+            Assert.Contains(Path.GetFileName(file), review.Summary);
+            Assert.Equal(original, File.ReadAllBytes(file));
+            Assert.Equal(0, _restores);
+
+            _value = 2;
+            Assert.Throws<InvalidOperationException>(() => BackupService.ConfirmInterruptedReview(review));
+            Assert.Equal(original, File.ReadAllBytes(file));
+            _value = 0;
+            Assert.Equal(1, BackupService.ConfirmInterruptedReview(review));
+            Assert.Equal(0, _restores);
+            Assert.Empty(BackupService.RestoreSystemBackups(null, file).Failures);
+            Assert.Equal(1, _restores);
+            Assert.Equal(1, _value);
+        }
+        finally
+        {
+            NativePowerOverlay.SupportedOverride = before;
+            OptimizationCatalog.Invalidate();
+        }
+    }
+
+    [Fact]
     public void Interrupted_review_keeps_original_and_unlocks_restore_only_after_confirmation()
     {
         var file = Pending(); var original = File.ReadAllBytes(file);
