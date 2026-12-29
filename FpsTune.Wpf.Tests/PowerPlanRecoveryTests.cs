@@ -459,6 +459,24 @@ public sealed class PowerPlanRecoveryTests : IDisposable
     }
 
     [Fact]
+    public void An_external_switch_after_journaling_but_before_dispatch_preserves_the_copy_without_locking_other_restores()
+    {
+        Assert.True(Apply().Ok);
+        _writes.Clear();
+        NativeSystem.RunOverride = (name, args) =>
+        {
+            if (File.Exists(Journal) && args[0] == "-getactivescheme") _active = Other;
+            return Simulate(name, args);
+        };
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(_file, ["power-ultimate"]).Failures);
+        Assert.Equal(Other, _active);
+        Assert.True(_exists);
+        Assert.Empty(_writes);
+        Assert.False(Record.Restored);
+        Assert.False(File.Exists(Journal));
+    }
+
+    [Fact]
     public void Legacy_uncertain_receipts_from_a_different_origin_cannot_claim_a_local_plan()
     {
         Assert.True(Apply().Ok);

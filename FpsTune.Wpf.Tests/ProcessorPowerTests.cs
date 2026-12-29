@@ -175,15 +175,21 @@ public sealed class ProcessorPowerTests : IDisposable
     {
         var value = 70;
         var writes = 0;
+        var journal = Path.Combine(_dir, ".restore-inflight.json");
+        var dispatched = false;
         NativePowerSettings.ReadOverride = (_, _, _) =>
         {
-            if (File.Exists(Path.Combine(_dir, ".restore-inflight.json"))) value = 83;
+            if (!dispatched && File.Exists(journal)) value = 83;
             return value;
         };
         NativeSystem.RunOverride = (_, args) =>
         {
             if (args[0] == "-getactivescheme") return new(0, Plan, "");
-            if (args[0] == "-setacvalueindex") { writes++; value = int.Parse(args[4]); }
+            if (args[0] == "-setacvalueindex")
+            {
+                writes++;
+                value = dispatched ? 83 : int.Parse(args[4]);
+            }
             return new(0, "", "");
         };
         var file = BackupService.Capture([], null);
@@ -195,7 +201,78 @@ public sealed class ProcessorPowerTests : IDisposable
         Assert.Equal(1, writes);
         Assert.Equal(83, value);
         Assert.False(Assert.Single(BackupService.ReadRecords(file)).Restored);
+        Assert.False(File.Exists(journal));
+        Assert.Equal(0, BackupService.ReviewInterrupted().Count);
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(file, ["cpu-max-ac"]).Failures);
+        Assert.Equal(1, writes);
+
+        // A conflict before dispatch must not block an unrelated, verifiable restore.
+        var epp = 55;
+        var key = PowerOption.For("cpu-epp-ac").Setting;
+        var probe = NativePowerSettings.ReadOverride;
+        var run = NativeSystem.RunOverride;
+        NativePowerSettings.ReadOverride = (p, g, s) => s == key ? epp : probe(p, g, s);
+        NativeSystem.RunOverride = (name, args) =>
+        {
+            if (args[0] != "-setacvalueindex" || args[3] != key) return run(name, args);
+            epp = int.Parse(args[4]);
+            return new(0, "", "");
+        };
+        var other = BackupService.Capture(["cpu-epp-ac"], null);
+        epp = 0;
+        var unrelated = BackupService.RestoreOperationBackup(other, ["cpu-epp-ac"]);
+        Assert.Empty(unrelated.Failures);
+        Assert.Single(unrelated.Restored);
+        Assert.Equal(55, epp);
+        Assert.Equal(83, value);
+        Assert.Equal(1, writes);
+
+        // Same external value observed after dispatch is uncertain. It must keep
+        // the matching marker, block a retry and remain ineligible for enrollment.
+        dispatched = true;
+        value = 100;
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(file, ["cpu-max-ac"]).Failures);
+        Assert.True(File.Exists(journal));
+        Assert.Equal(2, writes);
+        Assert.Equal(83, value);
         Assert.Throws<BackupCompatibilityException>(() => BackupService.ReviewInterrupted());
+        Assert.NotEmpty(BackupService.RestoreSystemBackups().Failures);
+        Assert.Equal(2, writes);
+        Assert.True(File.Exists(journal));
+    }
+
+    [Fact]
+    public void A_zero_write_conflict_cannot_clear_a_journal_that_changed_during_the_probe()
+    {
+        var journal = Path.Combine(_dir, ".restore-inflight.json");
+        string? replacement = null;
+        var value = 70;
+        var writes = 0;
+        NativePowerSettings.ReadOverride = (_, _, _) =>
+        {
+            if (File.Exists(journal) && replacement is null)
+            {
+                replacement = File.ReadAllText(journal) + "\n";
+                File.WriteAllText(journal, replacement);
+                value = 83;
+            }
+            return value;
+        };
+        NativeSystem.RunOverride = (_, args) =>
+        {
+            if (args[0] == "-getactivescheme") return new(0, Plan, "");
+            if (args[0] == "-setacvalueindex") { value = int.Parse(args[4]); writes++; }
+            return new(0, "", "");
+        };
+        var file = BackupService.Capture([], null);
+        Assert.True(Assert.Single(NativeOptimizationEngine.ApplyAll(["cpu-max-ac"], null,
+            id => BackupService.AppendCapture(file, id, null), r => BackupService.CompleteCapture(file, r))).Ok);
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(file, ["cpu-max-ac"]).Failures);
+        Assert.NotNull(replacement);
+        Assert.Equal(replacement, File.ReadAllText(journal));
+        Assert.Equal(1, writes);
+        Assert.Equal(83, value);
+        Assert.False(Assert.Single(BackupService.ReadRecords(file)).Restored);
     }
 
     [Fact]

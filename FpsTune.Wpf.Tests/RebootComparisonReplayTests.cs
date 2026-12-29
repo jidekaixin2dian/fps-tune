@@ -922,6 +922,51 @@ public sealed class RebootComparisonReplayTests : IDisposable
     }
 
     [Fact]
+    public async Task An_aspm_conflict_after_journaling_cannot_lock_other_restores_before_the_first_command()
+    {
+        var power = new PowerFixture();
+        var receipt = await NativeOptimizationEngine.ApplyItemsWithReceiptAsync(["pcie-aspm-off"], null);
+        Assert.True(Assert.Single(receipt.Results).Changed);
+        var journal = Path.Combine(Path.GetDirectoryName(receipt.BackupFile)!, ".restore-inflight.json");
+        var read = NativePowerSettings.ReadOverride!;
+        NativePowerSettings.ReadOverride = (plan, group, key) =>
+        {
+            if (File.Exists(journal)) power.Aspm = 1;
+            return read(plan, group, key);
+        };
+        power.Writes.Clear();
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(receipt.BackupFile, ["pcie-aspm-off"]).Failures);
+        Assert.Empty(power.Writes);
+        Assert.Equal(1, power.Aspm);
+        Assert.False(File.Exists(journal));
+        Assert.False(Assert.Single(BackupService.ReadRecords(receipt.BackupFile)).Restored);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_boost_conflict_keeps_the_journal_only_if_usb_was_already_written(bool wroteUsb)
+    {
+        var power = new PowerFixture { Usb = wroteUsb ? 1 : 0 };
+        var receipt = await NativeOptimizationEngine.ApplyItemsWithReceiptAsync(["power-tuning"], null);
+        Assert.True(Assert.Single(receipt.Results).Changed);
+        var journal = Path.Combine(Path.GetDirectoryName(receipt.BackupFile)!, ".restore-inflight.json");
+        var read = NativePowerSettings.ReadOverride!;
+        NativePowerSettings.ReadOverride = (plan, group, key) =>
+        {
+            if (File.Exists(journal) && key.StartsWith("be33", StringComparison.Ordinal)) power.Boost = 3;
+            return read(plan, group, key);
+        };
+        power.Writes.Clear();
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(receipt.BackupFile, ["power-tuning"]).Failures);
+        if (wroteUsb) Assert.Equal(["48e6=1"], power.Writes);
+        else Assert.Empty(power.Writes);
+        Assert.Equal(3, power.Boost);
+        Assert.Equal(wroteUsb, File.Exists(journal));
+        Assert.False(Assert.Single(BackupService.ReadRecords(receipt.BackupFile)).Restored);
+    }
+
+    [Fact]
     public void General_review_never_acquires_ownership_of_an_unattempted_power_field()
     {
         var power = new PowerFixture();
