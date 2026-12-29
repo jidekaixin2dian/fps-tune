@@ -45,6 +45,58 @@ public sealed class NativePowerOverlayFilterKeysTests : IDisposable
     }
 
     [Fact]
+    public void Reading_presets_and_order_does_not_probe_or_cache_machine_capabilities()
+    {
+        var calls = 0;
+        RegistryHelper.SnapshotOverride = (_, _, _) =>
+        {
+            calls++;
+            throw new IOException("power key changed");
+        };
+        OptimizationCatalog.Invalidate();
+        Assert.Contains("balanced", OptimizationCatalog.PresetNames);
+        Assert.NotEmpty(OptimizationCatalog.ResolvePreset("balanced"));
+        Assert.Contains("power-overlay-perf", OptimizationCatalog.ItemOrder);
+        Assert.True(OptimizationCatalog.CatalogVersion > 0);
+        Assert.Equal(0, calls);
+
+        // A real I/O error during a live precheck still stops it and can be retried.
+        Assert.Throws<IOException>(() => OptimizationCatalog.Items);
+        Assert.Equal(1, calls);
+        FakeRegistry();
+        Assert.True(OptimizationCatalog.Items.Single(i => i.Id == "power-overlay-perf").Available);
+    }
+
+    [Fact]
+    public void A_broken_power_probe_cannot_block_record_validation_or_authorize_a_different_target()
+    {
+        RegistryHelper.SnapshotOverride = (_, _, _) => throw new IOException("power key changed");
+        OptimizationCatalog.Invalidate();
+        var record = new BackupRecord
+        {
+            Id = "transparency-off", Kind = "registry", Hive = "CurrentUser",
+            Path = @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            Name = "EnableTransparency", ValueKind = "DWord", Existed = true, OldValue = 1
+        };
+        BackupService.ValidateRecord(record);
+        record.Name = "Unrelated";
+        Assert.Throws<InvalidOperationException>(() => BackupService.ValidateRecord(record));
+        record.Id = "not-in-catalog";
+        Assert.Throws<InvalidOperationException>(() => BackupService.ValidateRecord(record));
+        Assert.Empty(Directory.GetFiles(_dir, "*", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public void Unavailable_registry_keeps_the_overlay_disabled_and_other_definitions_intact()
+    {
+        RegistryHelper.SnapshotOverride = (_, _, _) => throw new PlatformNotSupportedException();
+        OptimizationCatalog.Invalidate();
+        Assert.False(OptimizationCatalog.Items.Single(i => i.Id == "power-overlay-perf").Available);
+        Assert.True(OptimizationCatalog.Items.Single(i => i.Id == "mouse-accel-off").Available);
+        Assert.Equal(OptimizationCatalog.ItemOrder, OptimizationCatalog.Items.Select(i => i.Id));
+    }
+
+    [Fact]
     public void Denied_overlay_probe_disables_only_this_capability()
     {
         RegistryHelper.SnapshotOverride = (_, _, _) => throw new System.Security.SecurityException();

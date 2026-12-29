@@ -54,7 +54,7 @@ public static partial class BackupService
             return;
         }
 
-        Reject(!OptimizationCatalog.Items.Any(item => string.Equals(item.Id, record.Id, StringComparison.Ordinal)),
+        Reject(!OptimizationCatalog.ItemOrder.Contains(record.Id, StringComparer.Ordinal),
             $"未知优化项: {record.Id}");
 
         switch (record.Id)

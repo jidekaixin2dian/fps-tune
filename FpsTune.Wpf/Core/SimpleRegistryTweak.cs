@@ -17,8 +17,7 @@ internal sealed record SimpleRegistryTweak(string Root, string Path, string Name
         _ => throw new InvalidDataException(Str.T("Str.AssetUntrusted"))
     };
 
-    internal static SimpleRegistryTweak? For(string id)
-        => OptimizationCatalog.Items.FirstOrDefault(i => i.Id == id)?.Targets?.Single();
+    internal static SimpleRegistryTweak? For(string id) => OptimizationCatalog.RegistryTargetFor(id);
 
     internal void Validate(OptimizationItemDefinition item, HashSet<string> seen)
     {
