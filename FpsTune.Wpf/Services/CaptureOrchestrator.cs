@@ -133,23 +133,37 @@ public static class CaptureOrchestrator
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    // 测试注入点：采样器路径 / 采样执行 / 目标进程 / 显卡遥测 / 后台采样（沿用项目既有注入习惯）。
-    internal static Func<string?>? PresentMonOverride;
-    internal static Func<string, int?, string, int, string, CancellationToken, Task<PresentMonSampler.CaptureOutcome>>? SamplerOverride;
-    internal static Func<string, string?, int?, Process?>? FindProcessOverride;
-    internal static Func<int, (string Path, long Started, uint Session)?>? TargetInstanceOverride;
-    internal static Func<string?>? FindFailureOverride;
-    internal static Func<GpuTelemetrySnapshot>? GpuReadOverride;
-    internal static Func<MetricsSampler>? MetricsFactoryOverride;
+    // All readers and the data root belong to one capture. Only the PresentMon exclusion gate
+    // is process-wide. A replay runs through the same identity checks and output path as a live run.
+    internal sealed record Sources(string Root)
+    {
+        internal Func<string?> LocateSampler { get; init; } = () => PresentMonLocator.Find();
+        internal Func<CaptureRequest, (Process? Process, string Failure)> FindTarget { get; init; } = FindTargetProcess;
+        internal Func<int, (string Path, long Started, uint Session)?> ReadInstance { get; init; } = ProcessIdentity.ReadInstance;
+        internal Func<int, bool> IsForeground { get; init; } = pid => Win32ForegroundProbe.ForegroundProcessId() == pid;
+        internal Func<string, int?, CaptureRequest, int, string, CancellationToken, Task<PresentMonSampler.CaptureOutcome>>
+            CaptureFrames { get; init; } = (path, pid, request, seconds, csv, ct) =>
+                PresentMonSampler.CaptureAsync(path, pid, request.ProcessName, seconds, csv, ct,
+                    requirePid: !string.IsNullOrWhiteSpace(request.GamePath) || request.ProcessId.HasValue,
+                    trackFrameTypes: request.TrackFrameTypes, useQpcTime: request.IncludeResourceTimeline);
+        internal Func<MetricsSampler> OpenMetrics { get; init; } = () => new(TimeSpan.FromSeconds(2), capacity: 1);
+        internal Func<int, string?> FindAdapter { get; init; } = GpuTelemetryService.FindGraphicsAdapter;
+        internal Func<GpuTelemetrySnapshot>? UnboundGpu { get; init; }
+        internal double? GpuDurationSeconds { get; init; }
+        internal string CapturesRoot => Path.Combine(Root, "captures");
+    }
 
     /// <summary>采样的统一输出目录（run.json + frames.csv 的父目录）。</summary>
     internal static string CapturesRoot => Path.Combine(UserDataPaths.Root, "captures");
 
-    public static async Task<CaptureRun> CaptureAsync(CaptureRequest request, CancellationToken ct)
+    public static Task<CaptureRun> CaptureAsync(CaptureRequest request, CancellationToken ct) =>
+        CaptureAsync(request, ct, new Sources(UserDataPaths.Root));
+
+    internal static async Task<CaptureRun> CaptureAsync(CaptureRequest request, CancellationToken ct, Sources sources)
     {
         var id = "capture-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)
             + "-" + Guid.NewGuid().ToString("N")[..6];
-        var directory = Path.Combine(CapturesRoot, id);
+        var directory = Path.Combine(sources.CapturesRoot, id);
         var csvPath = Path.Combine(directory, "frames.csv");
         var jsonPath = Path.Combine(directory, "run.json");
 
@@ -161,10 +175,10 @@ public static class CaptureOrchestrator
                 string.IsNullOrWhiteSpace(request.GamePath)
                     ? $"{request.ProcessName} · {request.DurationSec}s"
                     : $"{request.ProcessName} · {request.DurationSec}s · {Path.GetFileName(request.GamePath)}",
-                null);
+                sources.Root);
             try
             {
-                var run = await RunAsync(request, id, directory, csvPath, jsonPath, trace, ct).ConfigureAwait(false);
+                var run = await RunAsync(sources, request, id, directory, csvPath, jsonPath, trace, ct).ConfigureAwait(false);
                 trace.Settle(run.Error is null ? "succeeded" : "failed");
                 return run;
             }
@@ -182,14 +196,14 @@ public static class CaptureOrchestrator
         finally { RunGate.Release(); }
     }
 
-    private static async Task<CaptureRun> RunAsync(CaptureRequest request, string id, string directory,
+    private static async Task<CaptureRun> RunAsync(Sources sources, CaptureRequest request, string id, string directory,
         string csvPath, string jsonPath, OperationDiagnostics.Trace trace, CancellationToken ct)
     {
         // ---- prepare ----
         trace.Stage("prepare");
         Directory.CreateDirectory(directory);
 
-        var presentMon = PresentMonOverride is { } injected ? injected() : PresentMonLocator.Find();
+        var presentMon = sources.LocateSampler();
         if (presentMon is null)
         {
             trace.Item("presentmon", "failed", "内置与已装采样器都不可用");
@@ -199,7 +213,7 @@ public static class CaptureOrchestrator
         }
         trace.Item("presentmon", "succeeded", null);
 
-        var (target, findFailure) = FindTargetProcess(request);
+        var (target, findFailure) = sources.FindTarget(request);
         if (target is null)
         {
             trace.Item("process", "failed", "no-target");
@@ -208,14 +222,14 @@ public static class CaptureOrchestrator
         using (target)
         {
             var targetPid = target.Id;
-            var readInstance = TargetInstanceOverride ?? ProcessIdentity.ReadInstance;
+            var readInstance = sources.ReadInstance;
             var identity = readInstance(targetPid);
             bool StillSameTarget() => identity.HasValue && identity == readInstance(targetPid);
             CaptureRun LostTarget() => CaptureRun.Fail(request, directory, id,
                 Str.T("Str.ComparisonProcessChanged"), "process-changed");
             if (identity is null && (request.GamePath is { Length: > 0 } || request.RequireForeground || request.ProcessId.HasValue))
                 return LostTarget();
-            if (identity is { } actual && FindProcessOverride is null)
+            if (identity is { } actual)
             {
                 if (!string.IsNullOrWhiteSpace(request.GamePath) &&
                     !actual.Path.Equals(Path.GetFullPath(request.GamePath), StringComparison.OrdinalIgnoreCase))
@@ -224,17 +238,20 @@ public static class CaptureOrchestrator
                     !Path.GetFileNameWithoutExtension(actual.Path).Equals(request.ProcessName, StringComparison.OrdinalIgnoreCase))
                     return LostTarget();
             }
-            if (request.RequireForeground && !await WaitForForegroundAsync(targetPid, ct).ConfigureAwait(false))
+            if (request.RequireForeground && !await WaitForForegroundAsync(sources.IsForeground, targetPid, ct).ConfigureAwait(false))
             {
                 trace.Item("foreground", "failed", "target-not-foreground");
                 return CaptureRun.Fail(request, directory, id, Str.T("Str.ComparisonForegroundMissing"),
                     "target-not-foreground");
             }
 
-            var adapter = request.IncludeGpu && identity is not null &&
-                GpuReadOverride is null && GpuTelemetryService.ReadOverride is null
-                ? await Task.Run(() => GpuTelemetryService.FindGraphicsAdapter(targetPid), ct).ConfigureAwait(false)
-                : null;
+            string? adapter = null;
+            if (request.IncludeGpu && identity is not null && sources.UnboundGpu is null)
+            {
+                try { adapter = await Task.Run(() => sources.FindAdapter(targetPid), ct).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception) { trace.Item("adapter", "skipped", "probe-failed"); }
+            }
             if (identity is not null && !StillSameTarget()) return LostTarget();
 
             // ---- sample ----
@@ -245,29 +262,17 @@ public static class CaptureOrchestrator
             using var probes = CancellationTokenSource.CreateLinkedTokenSource(ct);
             var traceFinished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var foreground = request.RequireForeground ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
-            var foregroundTask = foreground is null ? null : TrackForegroundAsync(targetPid, foreground.Token);
-            await using var background = StartBackground(request, target);
-            var useSystemCounters = adapter is null && GpuReadOverride is null && GpuTelemetryService.ReadOverride is null;
+            var foregroundTask = foreground is null ? null : TrackForegroundAsync(sources.IsForeground, targetPid, foreground.Token);
+            await using var background = StartBackground(sources, request, target);
+            var useSystemCounters = adapter is null && sources.UnboundGpu is null;
             Task<GpuCapture>? telemetryTask = request.IncludeGpu && !(useSystemCounters && background is not null)
-                ? Task.Run(() => CollectGpuAsync(seconds, targetPid, adapter, useSystemCounters, traceFinished.Task, probes.Token), probes.Token)
+                ? Task.Run(() => CollectGpuAsync(sources, seconds, targetPid, adapter, traceFinished.Task, probes.Token), probes.Token)
                 : null;
             try
             {
                 var traceStartMs = QpcMilliseconds;
-                PresentMonSampler.CaptureOutcome outcome;
-                if (SamplerOverride is { } sampler)
-                {
-                    outcome = await sampler(presentMon, target.Id, request.ProcessName, seconds, csvPath, ct)
-                        .ConfigureAwait(false);
-                }
-                else
-                {
-                    outcome = await PresentMonSampler
-                        .CaptureAsync(presentMon, target.Id, request.ProcessName, seconds, csvPath, ct,
-                            requirePid: !string.IsNullOrWhiteSpace(request.GamePath) || request.ProcessId.HasValue,
-                            trackFrameTypes: request.TrackFrameTypes, useQpcTime: request.IncludeResourceTimeline)
-                        .ConfigureAwait(false);
-                }
+                var outcome = await sources.CaptureFrames(presentMon, targetPid, request, seconds, csvPath, ct)
+                    .ConfigureAwait(false);
                 var traceEndMs = QpcMilliseconds;
                 traceFinished.TrySetResult();
                 background?.Stop();
@@ -277,7 +282,7 @@ public static class CaptureOrchestrator
                 bool? foregroundInterrupted = null;
                 if (foregroundTask is not null)
                 {
-                    var lostFocus = !ForegroundStillPresent(targetPid);
+                    var lostFocus = !sources.IsForeground(targetPid);
                     foregroundInterrupted = (await foregroundTask.ConfigureAwait(false)) || lostFocus;
                 }
                 var sampleStarted = outcome.SampleStartedAt ?? launchAt;
@@ -359,7 +364,7 @@ public static class CaptureOrchestrator
                 // 归属不明或专用读数不足时只使用同窗整机样本，禁止混合两种来源求均值。
                 var gpu = SummarizeGpu(gpuReadings, seconds);
                 var gpuMatched = gpu is { SystemWide: false } && gpuCapture is { MatchesTarget: true };
-                if (request.IncludeGpu && !gpuMatched && GpuReadOverride is null && GpuTelemetryService.ReadOverride is null
+                if (request.IncludeGpu && !gpuMatched && sources.UnboundGpu is null
                     && background is not null)
                 {
                     gpuReadings = SystemReadings(resources);
@@ -433,9 +438,6 @@ public static class CaptureOrchestrator
     /// <summary>按 PID 或进程名定位目标；绑定游戏路径的采样还要求完整路径匹配。</summary>
     private static (Process? Process, string Failure) FindTargetProcess(CaptureRequest request)
     {
-        if (FindProcessOverride is { } injected)
-            return (injected(request.ProcessName, request.GamePath, request.ProcessId),
-                FindFailureOverride?.Invoke() ?? $"没有找到正在运行的 {request.ProcessName}。");
         try
         {
             if (request.ProcessId is { } pid)
@@ -467,31 +469,26 @@ public static class CaptureOrchestrator
         }
     }
 
-    internal static Func<int, bool>? ForegroundOverride;
-
-    private static bool ForegroundStillPresent(int pid) =>
-        ForegroundOverride?.Invoke(pid) ?? Win32ForegroundProbe.ForegroundProcessId() == pid;
-
     internal const int ForegroundPollIntervalMs = 200;
 
-    private static async Task<bool> WaitForForegroundAsync(int pid, CancellationToken ct)
+    private static async Task<bool> WaitForForegroundAsync(Func<int, bool> isForeground, int pid, CancellationToken ct)
     {
         var wait = Stopwatch.StartNew();
         while (wait.Elapsed < TimeSpan.FromSeconds(20))
         {
-            if (ForegroundStillPresent(pid)) return true;
+            if (isForeground(pid)) return true;
             await Task.Delay(ForegroundPollIntervalMs, ct).ConfigureAwait(false);
         }
         return false;
     }
 
-    private static async Task<bool> TrackForegroundAsync(int pid, CancellationToken ct)
+    private static async Task<bool> TrackForegroundAsync(Func<int, bool> isForeground, int pid, CancellationToken ct)
     {
         try
         {
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(ForegroundPollIntervalMs));
             while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
-                if (!ForegroundStillPresent(pid)) return true;
+                if (!isForeground(pid)) return true;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         return false;
@@ -521,14 +518,12 @@ public static class CaptureOrchestrator
 
     private sealed record GpuCapture(IReadOnlyList<TimedGpuReading> Readings, bool MatchesTarget, bool Failed = false);
 
-    internal static double? GpuDurationSecondsOverride { get; set; }
-
-    private static async Task<GpuCapture> CollectGpuAsync(int seconds, int targetPid, string? adapter,
-        bool useCounters, Task traceFinished, CancellationToken ct)
+    private static async Task<GpuCapture> CollectGpuAsync(Sources sources, int seconds, int targetPid,
+        string? adapter, Task traceFinished, CancellationToken ct)
     {
         try
         {
-            return await ProbeGpuAsync(seconds, targetPid, adapter, useCounters, traceFinished, ct).ConfigureAwait(false);
+            return await ProbeGpuAsync(sources, seconds, targetPid, adapter, traceFinished, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception)
@@ -538,17 +533,17 @@ public static class CaptureOrchestrator
         }
     }
 
-    private static async Task<GpuCapture> ProbeGpuAsync(int seconds, int targetPid, string? adapter,
-        bool useCounters, Task traceFinished, CancellationToken ct)
+    private static async Task<GpuCapture> ProbeGpuAsync(Sources sources, int seconds, int targetPid,
+        string? adapter, Task traceFinished, CancellationToken ct)
     {
-        var windowSeconds = GpuDurationSecondsOverride ?? seconds;
+        var windowSeconds = sources.GpuDurationSeconds ?? seconds;
         var readings = new List<TimedGpuReading>();
         var sw = Stopwatch.StartNew();
         do
         {
             ct.ThrowIfCancellationRequested();
             var startedAtMs = QpcMilliseconds;
-            var snapshot = GpuReadOverride?.Invoke() ?? (useCounters
+            var snapshot = sources.UnboundGpu?.Invoke() ?? (adapter is null
                 ? GpuTelemetryService.ReadCounters() : GpuTelemetryService.Read(allowCache: false, adapter: adapter));
             if (snapshot.Reading is { } reading)
                 readings.Add(new(ProbeTime.ReadCompleted(snapshot.At, startedAtMs), reading));
@@ -563,7 +558,7 @@ public static class CaptureOrchestrator
         if (adapter is null) return new(readings, false);
         await traceFinished.WaitAsync(ct).ConfigureAwait(false);
         ct.ThrowIfCancellationRequested();
-        return adapter.Equals(GpuTelemetryService.FindGraphicsAdapter(targetPid), StringComparison.Ordinal)
+        return adapter.Equals(sources.FindAdapter(targetPid), StringComparison.Ordinal)
             ? new(readings, true) : new([], false);
     }
 
@@ -732,12 +727,12 @@ public static class CaptureOrchestrator
         return Math.Clamp(total - gamePercent, 0, 100);
     }
 
-    private static BackgroundLoop? StartBackground(CaptureRequest request, Process target)
+    private static BackgroundLoop? StartBackground(Sources sources, CaptureRequest request, Process target)
     {
         if (!request.IncludeBackground) return null;
         try
         {
-            var sampler = MetricsFactoryOverride?.Invoke() ?? new MetricsSampler(TimeSpan.FromSeconds(2), capacity: 128);
+            var sampler = sources.OpenMetrics();
             return new BackgroundLoop(sampler, request.IncludeResourceTimeline, request.IncludeGpu, target);
         }
         catch { return null; }
