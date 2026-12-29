@@ -43,6 +43,7 @@ public sealed class LatencyBudgetCaptureTests : IDisposable
     [InlineData("""{"frames":40,"targetProcessId":1}""")]
     [InlineData("""{"frames":40,"targetProcessId":-2}""")]
     [InlineData("""{"frames":40,"eventsLost":3}""")]
+    [InlineData("""{"frames":40,"foregroundInterrupted":true}""")]
     [InlineData("""{"frames":40,"reasonCode":"events-lost"}""")]
     [InlineData("""{"frames":40,"error":true}""")]
     [InlineData("""{"frames":70,"error":null}""")]
@@ -88,6 +89,7 @@ public sealed class LatencyBudgetCaptureTests : IDisposable
         Assert.Equal(history.Columns.DisplayLatencyMs, cli.Columns.DisplayLatencyMs);
         Assert.Null(LatencyBudgetCapture.FromRun(run with { TargetProcessId = 8 }));
         Assert.Null(LatencyBudgetCapture.FromRun(run with { EventsLost = 1 }));
+        Assert.Null(LatencyBudgetCapture.FromRun(run with { ForegroundInterrupted = true }));
     }
 
     [Fact]

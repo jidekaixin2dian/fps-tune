@@ -12,10 +12,10 @@ namespace FpsTune.Wpf.Services;
 internal sealed record LatencyBudgetCapture(FrameColumnSeries Columns, DateTimeOffset? SampleStartedAt)
 {
     private sealed record Receipt(int Frames, int? TargetProcessId, string? Error, string? ReasonCode,
-        long? EventsLost, DateTimeOffset? SampleStartedAt, DateTimeOffset? StartedAt)
+        long? EventsLost, bool? ForegroundInterrupted, DateTimeOffset? SampleStartedAt, DateTimeOffset? StartedAt)
     {
         internal bool Successful => Frames is > 0 and <= FrameTimeStats.MaxFrameCount
-            && TargetProcessId is null or > 0 && EventsLost is null or 0
+            && TargetProcessId is null or > 0 && EventsLost is null or 0 && ForegroundInterrupted != true
             && string.IsNullOrWhiteSpace(Error) && string.IsNullOrWhiteSpace(ReasonCode);
     }
 
@@ -63,7 +63,7 @@ internal sealed record LatencyBudgetCapture(FrameColumnSeries Columns, DateTimeO
     internal static LatencyBudgetCapture? FromRun(CaptureRun run, CancellationToken token = default)
     {
         var receipt = new Receipt(run.Frames, run.TargetProcessId, run.Error, run.ReasonCode, run.EventsLost,
-            run.SampleStartedAt, run.StartedAt);
+            run.ForegroundInterrupted, run.SampleStartedAt, run.StartedAt);
         return receipt.Successful ? Read(run.CsvPath, receipt, token) : null;
     }
 
