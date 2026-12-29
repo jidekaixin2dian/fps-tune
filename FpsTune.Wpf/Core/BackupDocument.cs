@@ -169,10 +169,12 @@ public static partial class BackupService
     }
     internal static void EnsureNoPendingWrites(IReadOnlyList<string> ids)
     {
+        var targetsPlan = ids.Any(PowerOption.TargetsPlan);
         foreach (var file in ListBackups())
         {
             foreach (var record in ReadRecords(file))
-                if (!record.Restored && NeedsWriteReview(record) && ids.Contains(record.Id))
+                if (!record.Restored && NeedsWriteReview(record) &&
+                    (ids.Contains(record.Id) || targetsPlan && record.Kind == "power-plan"))
                     throw new InvalidOperationException(Str.T("Str.BackupPendingWrite"));
         }
     }
@@ -202,7 +204,8 @@ public static partial class BackupService
             if (record.Kind is not ("power-tuning" or "power-aspm")) CapturePostState(record);
             if (record.Kind == "power-plan" && record.CreatedPlanGuid is { } created &&
                 (!created.Equals(record.PostActiveGuid, StringComparison.OrdinalIgnoreCase) ||
-                 record.CreatedPlanFingerprint is null || NativePowerSettings.Fingerprint(created) != record.CreatedPlanFingerprint))
+                 record.CreatedPlanFingerprint is null || NativePowerSettings.Fingerprint(created) != record.CreatedPlanFingerprint ||
+                 !created.Equals(NativePowerSettings.RequireActiveGuid(), StringComparison.OrdinalIgnoreCase)))
                 throw new NativeOptimizationEngine.ReadbackFailure();
         }
         AtomicFile.WriteAllTextDurable(file, SerializeRecords(file, records), new UTF8Encoding(false));

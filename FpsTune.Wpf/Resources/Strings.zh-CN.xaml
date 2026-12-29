@@ -873,6 +873,7 @@
     <s:String x:Key="Str.BackupFormatInvalid">备份格式无法读取，文件已保留。</s:String>
     <s:String x:Key="Str.BackupOtherOrigin">这份备份来自另一安装环境，请先核对目标设置。</s:String>
     <s:String x:Key="Str.PowerBackupTargetInvalid">电源备份的目标或原值不完整。</s:String>
+    <s:String x:Key="Str.PowerPlanSwitchRequired">未能确认已切换到所选电源计划，已跳过这项设置。</s:String>
     <s:String x:Key="Str.PowerLegacyTargetUnknown">旧备份没有记录目标电源计划，请人工核查；其他设置仍可恢复。</s:String>
     <s:String x:Key="Str.PowerRestoreSetting">恢复电源设置</s:String>
     <s:String x:Key="Str.BackupPendingWrite">上次写入尚未完成确认，请在“备份与日志”中点击“核验未完成操作”。</s:String>

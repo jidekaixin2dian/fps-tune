@@ -46,6 +46,16 @@ public static partial class NativeOptimizationEngine
             ordered.RemoveAt(compression);
             ordered.Insert(service, MemoryCompression.Id);
         }
+        // CPU options can precede the plan switch in catalog order. Apply the
+        // switch first so reverse recovery restores every index before deletion.
+        var switchIndex = ordered.IndexOf("power-ultimate");
+        var firstOption = ordered.FindIndex(PowerOption.TargetsPlan);
+        if (firstOption >= 0 && switchIndex > firstOption)
+        {
+            ordered.RemoveAt(switchIndex);
+            ordered.Insert(firstOption, "power-ultimate");
+        }
+        string? batchPlan = null;
         foreach (var id in ordered)
         {
             var def = OptimizationCatalog.Items.FirstOrDefault(x => x.Id == id);
@@ -62,7 +72,14 @@ public static partial class NativeOptimizationEngine
                 continue;
             }
 
+            var planOption = PowerOption.TargetsPlan(id);
+            if (planOption && switchIndex >= 0 && batchPlan is null)
+            {
+                results.Add(new(id, def.Name, false, false, true, Str.T("Str.PowerPlanSwitchRequired")));
+                continue;
+            }
             var stage = "precheck";
+            string? createdPlan = null;
             OptimizationApplyResult result;
             try
             {
@@ -77,6 +94,14 @@ public static partial class NativeOptimizationEngine
                 stage = "capture";
                 var records = beforeApply?.Invoke(id);
                 stage = "apply";
+                if (id == "power-ultimate") createdPlan = records?.FirstOrDefault()?.CreatedPlanGuid;
+                if (planOption && records?.FirstOrDefault() is { } option)
+                {
+                    if (option.Id != id || option.TargetPlanGuid is null ||
+                        batchPlan is not null && !batchPlan.Equals(option.TargetPlanGuid, StringComparison.OrdinalIgnoreCase))
+                        throw new BeforeWriteConflict();
+                    batchPlan ??= option.TargetPlanGuid;
+                }
                 var (ok, changed, skipped, message) = ApplyOne(def, gamePath, records);
                 result = new(id, def.Name, ok, changed, skipped,
                     RecoveryValueGuard.ContainsCredential(message) ? Str.T("Str.OptFailUnknown") : message);
@@ -96,6 +121,10 @@ public static partial class NativeOptimizationEngine
                     result = Failure(def, ex, "finalize", result.Write != WriteState.None);
                 }
             }
+            // Do not let dependent items re-capture an unrelated plan after
+            // a failed, uncertain or unfinalized activation.
+            if (id == "power-ultimate")
+                batchPlan = result.Ok && !result.Skipped ? (result.Changed ? createdPlan : UltimatePowerGuid) : null;
             results.Add(result);
         }
 
