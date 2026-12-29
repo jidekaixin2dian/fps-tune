@@ -23,7 +23,7 @@ jobs:
         with:
           fetch-tags: true
 
-      - name: Reject tracked development documents
+      - name: Check tracked files and CI gates
         shell: pwsh
         run: |
           . ./tools/release-build-context.ps1
@@ -32,6 +32,7 @@ jobs:
           Assert-TrackedFiles -Paths $tracked
           ./tools/test-tracked-files.ps1
           ./tools/test-ci-report.ps1
+          ./tools/test-release-checks.ps1
 
       - name: Setup .NET
         id: dotnet
@@ -69,15 +70,7 @@ jobs:
         run: |
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           $language = Join-Path (Split-Path -Parent $iscc) 'Languages\ChineseSimplified.isl'
-          if (-not (Test-Path -LiteralPath $language -PathType Leaf)) {
-            # Inno Setup 6.7.1 ships without this upstream translation.
-            $translation = Join-Path $env:RUNNER_TEMP 'FpsTune-ChineseSimplified.isl'
-            Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/jrsoftware/issrc/cfdf48923178df4b4f040e038b423aa555a61ffc/Files/Languages/Unofficial/ChineseSimplified.isl' -OutFile $translation
-            if ((Get-FileHash -LiteralPath $translation -Algorithm SHA256).Hash -ne '7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278') {
-              throw 'Unexpected Inno Setup Simplified Chinese translation checksum.'
-            }
-            Copy-Item -LiteralPath $translation -Destination $language
-          }
+          ./tools/ci-inno-language.ps1 -Destination $language
           ./build-installer.ps1 -IsccPath $iscc
 
       - name: Install the offline package and open the main window
