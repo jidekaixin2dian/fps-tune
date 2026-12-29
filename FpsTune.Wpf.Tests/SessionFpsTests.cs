@@ -138,6 +138,51 @@ public sealed class SessionFpsTests
     }
 
     [Fact]
+    public async Task Recorder_cannot_launch_a_replacement_while_previous_stop_is_draining()
+    {
+        var stopping = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var starts = 0;
+        var kills = 0;
+        var recorder = new SessionFpsRecorder(() => "fixture", _ => Process.GetCurrentProcess(),
+            _ => { starts++; return new FakeProcess(); }, _ => Task.FromResult(MakeCsv(40)), _ =>
+            {
+                Interlocked.Increment(ref kills);
+                stopping.TrySetResult();
+                release.Wait(TimeSpan.FromSeconds(5));
+            });
+        Assert.True(recorder.Start("first"));
+        var pending = Task.Run(() => recorder.Stop());
+        try
+        {
+            await stopping.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.False(recorder.Start("too early"));
+            Assert.Equal(1, starts);
+        }
+        finally { release.Set(); }
+        Assert.Equal(40, (await pending.WaitAsync(TimeSpan.FromSeconds(5)))!.Samples);
+        Assert.True(recorder.Start("second"));
+        Assert.Equal(40, recorder.Stop()!.Samples);
+        Assert.Equal(2, starts);
+        Assert.Equal(2, kills);
+    }
+
+    [Fact]
+    public void Failed_output_setup_and_failed_termination_cannot_leave_a_stuck_recorder()
+    {
+        var attempts = 0;
+        var recorder = new SessionFpsRecorder(() => "fixture", _ => Process.GetCurrentProcess(),
+            _ => new FakeProcess(), _ => ++attempts == 1 ? throw new IOException("pipe") : Task.FromResult(MakeCsv(40)),
+            _ => { if (attempts == 1) throw new IOException("already stopped"); });
+        Assert.False(recorder.Start("failure"));
+        Assert.False(recorder.IsAttached);
+        Assert.NotNull(recorder.UnavailableReasonKey);
+        Assert.True(recorder.Start("retry"));
+        Assert.Equal(40, recorder.Stop()!.Samples);
+        Assert.Null(recorder.UnavailableReasonKey);
+    }
+
+    [Fact]
     public void Recorder_parses_stdout_frames_on_stop()
     {
         // 成功路径用注入的假进程验证解析链路（真实 PresentMon 链路随候选部署目检）。
