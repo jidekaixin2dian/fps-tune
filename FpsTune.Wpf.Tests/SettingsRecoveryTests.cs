@@ -218,6 +218,28 @@ public sealed class SettingsRecoveryTests : IDisposable
     }
 
     [Fact]
+    public void Accepting_a_measurement_rolls_back_both_values_when_persistence_throws()
+    {
+        File.WriteAllText(FilePath, "{lost inputs");
+        SettingsService.Load();
+        var settings = SettingsService.Current;
+        Assert.Equal(SettingsSaveDisposition.Saved, SettingsService.Save(settings));
+        var saved = FilePath + ".saved";
+        File.Move(FilePath, saved);
+        Directory.CreateDirectory(FilePath);
+        var error = Record.Exception(() => InputQueueWriter.RememberMeasuredRate(500));
+        Assert.True(error is IOException or UnauthorizedAccessException);
+        Assert.Equal(1000, settings.MousePollingRate);
+        Assert.False(settings.PollingRateConfirmedDuringRecovery);
+        Assert.True(settings.InputQueueNeedsConfirmation);
+        Assert.Equal(default, BudgetInput.Current);
+        Assert.Throws<InvalidDataException>(() => NativeOptimizationEngine.EnsureInputQueueSettings(InputQueueWriter.ItemIds));
+        Assert.Equal("{lost inputs", File.ReadAllText(FilePath + ".corrupt"));
+        Assert.True(File.Exists(saved));
+        Assert.Empty(_root.GetFiles("*.tmp"));
+    }
+
+    [Fact]
     public async Task Saving_an_unrelated_preference_cannot_authorize_queue_defaults_after_corruption()
     {
         File.WriteAllText(FilePath, "{lost inputs");
