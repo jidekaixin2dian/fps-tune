@@ -126,7 +126,9 @@ public partial class MaintenanceView : UserControl
             BgDiskTitle.Visibility = result.TopDisk.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             BgDiskList.Visibility = result.TopDisk.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             BgNetworkText.Visibility = Visibility.Visible;
-            BgNetworkText.Text = Str.T("Str.BgCheckNetwork", result.NetworkBytesPerSecond / 1024.0);
+            BgNetworkText.Text = result.NetworkAvailable
+                ? Str.T("Str.BgCheckNetwork", result.NetworkBytesPerSecond / 1024.0)
+                : Str.T("Str.BgCheckNetworkUnavailable");
             BgCheckStatus.Text = Str.T("Str.BgCheckDone", result.SampleSeconds, result.ProcessCount, result.Unavailable);
         }
         catch (Exception ex) { BgCheckStatus.Text = PrivacyScrub.Sanitize(ex.Message); }

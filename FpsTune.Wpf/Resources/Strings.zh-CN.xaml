@@ -1930,6 +1930,7 @@
     <s:String x:Key="Str.BgCheckDiskTitle">磁盘活动前 5</s:String>
     <s:String x:Key="Str.BgCheckCpuValue">{0:0.0}%</s:String>
     <s:String x:Key="Str.BgCheckDiskValue">{0:F0} KiB/s</s:String>
+    <s:String x:Key="Str.BgCheckNetworkUnavailable">系统网络吞吐不可用，可能是网络接口变化或计数器重置。</s:String>
     <s:String x:Key="Str.BgCheckNetwork">系统网络吞吐：{0:F0} KiB/s</s:String>
     <s:String x:Key="Str.GuardOtherOwner">另一窗口正在使用自动滤镜，请先在那里暂停护航。</s:String>
     <s:String x:Key="Str.GuardTitle">开局护航 · {0}</s:String>

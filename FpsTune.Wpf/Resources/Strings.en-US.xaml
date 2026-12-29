@@ -1812,6 +1812,7 @@ Restart as administrator and restore afterwards?</s:String>
     <s:String x:Key="Str.BgCheckDiskTitle">Top 5 by disk</s:String>
     <s:String x:Key="Str.BgCheckCpuValue">{0:0.0}%</s:String>
     <s:String x:Key="Str.BgCheckDiskValue">{0:F0} KiB/s</s:String>
+    <s:String x:Key="Str.BgCheckNetworkUnavailable">System network throughput unavailable. An interface may have changed or a counter may have reset.</s:String>
     <s:String x:Key="Str.BgCheckNetwork">System network throughput: {0:F0} KiB/s</s:String>
     <s:String x:Key="Str.AutoSessionTitle">Game automation</s:String>
     <s:String x:Key="Str.AutoSessionDesc">Runs the actions below when a library game launches and reverts them after all games exit. Edge-triggered once; no continuous intervention.</s:String>

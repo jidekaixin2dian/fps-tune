@@ -12,7 +12,11 @@ public sealed record BackgroundCheckResult(
     double NetworkBytesPerSecond,
     double SampleSeconds,
     int ProcessCount,
-    int Unavailable);
+    int Unavailable)
+{
+    // Preserve the original numeric API. Only display it when both interface sets are comparable.
+    public bool NetworkAvailable { get; init; } = true;
+}
 
 /// <summary>
 /// 只读后台资源采样：固定窗口内进程 CPU/磁盘增量 + 系统网络吞吐。
@@ -24,71 +28,89 @@ internal static class BackgroundResourceCheck
     private const double CpuNoiseFloorPercent = 0.1;   // 低于单核 0.1% 视为无活动
     private const double DiskNoiseFloorBytesPerSecond = 1024;
 
-    internal static Func<TimeSpan, CancellationToken, Task<double>>? DelayOverride { get; set; }
-    internal static Func<IReadOnlyList<Sample>>? SnapshotOverride { get; set; }
-    internal static Func<ulong>? NetworkTotalOverride { get; set; }
+    internal readonly record struct Sample(int Pid, string Name, TimeSpan TotalCpu, ulong? IoBytes,
+        long Started = 0, long? ObservedAt = null);
+    internal readonly record struct Traffic(long Received, long Sent);
+    internal sealed record Snapshot(long Timestamp, IReadOnlyList<Sample> Processes,
+        IReadOnlyDictionary<string, Traffic>? Network, int Unavailable = 0);
 
-    internal readonly record struct Sample(int Pid, string Name, TimeSpan TotalCpu, ulong? IoBytes);
+    public static Task<BackgroundCheckResult> RunAsync(CancellationToken cancellation)
+        => RunAsync(cancellation, Capture, Task.Delay);
 
-    public static async Task<BackgroundCheckResult> RunAsync(CancellationToken cancellation)
+    internal static async Task<BackgroundCheckResult> RunAsync(CancellationToken cancellation,
+        Func<Snapshot> capture, Func<TimeSpan, CancellationToken, Task> delay)
     {
-        var (first, firstUnavailable) = Capture();
-        var networkFirst = NetworkTotal();
-        double seconds;
-        if (DelayOverride is not null) seconds = await DelayOverride(Window, cancellation);
-        else
-        {
-            var watch = Stopwatch.StartNew();
-            await Task.Delay(Window, cancellation);
-            watch.Stop();
-            seconds = watch.Elapsed.TotalSeconds;
-        }
         cancellation.ThrowIfCancellationRequested();
-        var (second, secondUnavailable) = Capture();
-        var network = Math.Max(0, NetworkTotal() - networkFirst) / seconds;
+        var first = capture();
+        await delay(Window, cancellation).ConfigureAwait(false);
+        cancellation.ThrowIfCancellationRequested();
+        return Compare(first, capture());
+    }
 
+    internal static BackgroundCheckResult Compare(Snapshot first, Snapshot second)
+    {
+        var seconds = Stopwatch.GetElapsedTime(first.Timestamp, second.Timestamp).TotalSeconds;
+        if (seconds <= 0) throw new ArgumentException("Non-positive sampling interval.", nameof(second));
+        var network = NetworkRate(first.Network, second.Network, seconds);
+
+        var previous = new Dictionary<int, Sample>();
+        foreach (var sample in first.Processes) previous.TryAdd(sample.Pid, sample);
         var samples = new List<BackgroundProcessSample>();
-        foreach (var after in second.Values)
+        foreach (var after in second.Processes)
         {
-            // 窗口内新出现的进程没有完整前后快照，不计入（避免半窗口高估）。
-            if (!first.TryGetValue(after.Pid, out var before)) continue;
-            var cpu = Math.Max(0, (after.TotalCpu - before.TotalCpu).TotalSeconds) / (seconds * Environment.ProcessorCount) * 100;
-            double? disk = after.IoBytes is { } ioAfter && before.IoBytes is { } ioBefore
-                ? Math.Max(0, ioAfter - ioBefore) / seconds
+            // Windows can recycle a PID within this three-second window, even for the same exe.
+            if (!previous.Remove(after.Pid, out var before) || before.Started != after.Started
+                || !string.Equals(before.Name, after.Name, StringComparison.OrdinalIgnoreCase)
+                || after.TotalCpu < before.TotalCpu) continue;
+
+            var interval = before.ObservedAt is { } start && after.ObservedAt is { } end
+                ? Stopwatch.GetElapsedTime(start, end).TotalSeconds : seconds;
+            if (interval <= 0) continue;
+            var cpu = (after.TotalCpu - before.TotalCpu).TotalSeconds / (interval * Environment.ProcessorCount) * 100;
+            double? disk = after.IoBytes is { } ioAfter && before.IoBytes is { } ioBefore && ioAfter >= ioBefore
+                ? (ioAfter - ioBefore) / interval
                 : null;
             samples.Add(new(after.Pid, after.Name, cpu, disk));
         }
 
         var topCpu = samples.Where(s => s.CpuPercent >= CpuNoiseFloorPercent)
             .OrderByDescending(s => s.CpuPercent).Take(5).ToArray();
-        var topDisk = samples.Where(s => s.DiskBytesPerSecond is { } rate && rate >= DiskNoiseFloorBytesPerSecond)
+        var topDisk = samples.Where(s => s.DiskBytesPerSecond is >= DiskNoiseFloorBytesPerSecond)
             .OrderByDescending(s => s.DiskBytesPerSecond).Take(5).ToArray();
-        return new(topCpu, topDisk, network, seconds, second.Count, Math.Max(firstUnavailable, secondUnavailable));
+        return new(topCpu, topDisk, network ?? 0, seconds, second.Processes.Count, Math.Max(first.Unavailable, second.Unavailable))
+        { NetworkAvailable = network.HasValue };
     }
 
-    private static (Dictionary<int, Sample> Live, int Unavailable) Capture()
+    private static double? NetworkRate(IReadOnlyDictionary<string, Traffic>? first,
+        IReadOnlyDictionary<string, Traffic>? second, double seconds)
     {
-        if (SnapshotOverride is not null)
+        if (first is not { Count: > 0 } || first.Count != second?.Count) return null;
+        double total = 0;
+        foreach (var (id, before) in first)
         {
-            var live = new Dictionary<int, Sample>();
-            foreach (var sample in SnapshotOverride())
-                live.TryAdd(sample.Pid, sample);
-            return (live, 0);
+            if (!second.TryGetValue(id, out var after) || before.Received < 0 || before.Sent < 0
+                || after.Received < before.Received || after.Sent < before.Sent) return null;
+            total += after.Received - before.Received;
+            total += after.Sent - before.Sent;
         }
-        var result = new Dictionary<int, Sample>();
+        return total / seconds;
+    }
+
+    private static Snapshot Capture()
+    {
+        var result = new List<Sample>();
         var unavailable = 0;
         foreach (var process in Process.GetProcesses())
         {
             try
             {
                 if (process.Id <= 4) continue; // Idle/System 的 CPU 是内核空闲账目，进入榜单只会误导
-                TimeSpan cpu;
-                try { cpu = process.TotalProcessorTime; }
-                catch { unavailable++; continue; }
-                ulong? io = null;
+                var started = process.StartTime.ToUniversalTime().Ticks;
+                var cpu = process.TotalProcessorTime;
+                ulong? io;
                 try { io = NativeProcessIo.TotalBytes(process.Id); }
                 catch { io = null; }
-                result.TryAdd(process.Id, new Sample(process.Id, process.ProcessName, cpu, io));
+                result.Add(new(process.Id, process.ProcessName, cpu, io, started, Stopwatch.GetTimestamp()));
             }
             catch { unavailable++; }
             finally
@@ -96,23 +118,26 @@ internal static class BackgroundResourceCheck
                 try { process.Dispose(); } catch { /* 已退出时忽略 */ }
             }
         }
-        return (result, unavailable);
+        return new(Stopwatch.GetTimestamp(), result, NetworkSnapshot(), unavailable);
     }
 
-    private static ulong NetworkTotal()
+    private static Dictionary<string, Traffic>? NetworkSnapshot()
     {
-        if (NetworkTotalOverride is not null) return NetworkTotalOverride();
-        ulong total = 0;
-        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        try
         {
-            if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-            try
+            var traffic = new Dictionary<string, Traffic>(StringComparer.Ordinal);
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
             {
+                if (nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
                 var stats = nic.GetIPStatistics();
-                total += (ulong)stats.BytesSent + (ulong)stats.BytesReceived;
+                traffic.Add(nic.Id, new(stats.BytesReceived, stats.BytesSent));
             }
-            catch { /* 个别网卡统计不可读，跳过该接口 */ }
+            return traffic;
         }
-        return total;
+        catch (Exception ex) when (ex is NetworkInformationException or PlatformNotSupportedException
+            or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        {
+            return null; // A missing or partial interface inventory cannot yield a system-wide rate.
+        }
     }
 }
