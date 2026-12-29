@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace FpsTune.Wpf.Services;
@@ -113,17 +114,49 @@ internal static class AtomicFile
         }
     }
 
-    /// <summary>读取失败时把损坏文件留档为 .corrupt，便于用户找回线索而不是被静默覆盖。</summary>
-    public static void PreserveCorrupt(string path)
+    public static void PreserveCorrupt(string path) => TryPreserveCorrupt(path);
+
+    /// <summary>首份留档沿用 .corrupt。不同内容另存，重复读取同一份坏文件不会填满磁盘。</summary>
+    internal static string? TryPreserveCorrupt(string path)
     {
         try
         {
-            if (File.Exists(path))
-                File.Copy(path, path + ".corrupt", overwrite: true);
+            using var source = File.OpenRead(path);
+            var original = path + ".corrupt";
+            if (!File.Exists(original))
+            {
+                File.Copy(path, original, overwrite: false);
+                return original;
+            }
+
+            var digest = SHA256.HashData(source);
+            if (Matches(original, digest)) return original;
+            var alternative = path + "." + Convert.ToHexString(digest.AsSpan(0, 12)) + ".corrupt";
+            if (!File.Exists(alternative)) File.Copy(path, alternative, overwrite: false);
+            return Matches(alternative, digest) ? alternative : null;
         }
         catch
         {
-            // 留档失败不影响回退默认值
+            // The caller can still use defaults, but cannot assume an archive was saved.
+            return null;
         }
+    }
+
+    internal static bool MatchesArchive(string path, string? archive)
+    {
+        if (archive is null) return false;
+        try
+        {
+            using var source = File.OpenRead(path);
+            return Matches(archive, SHA256.HashData(source));
+        }
+        catch { return false; }
+    }
+
+    private static bool Matches(string path, byte[] digest)
+    {
+        if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return false;
+        using var existing = File.OpenRead(path);
+        return SHA256.HashData(existing).AsSpan().SequenceEqual(digest);
     }
 }

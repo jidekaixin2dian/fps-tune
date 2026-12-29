@@ -195,6 +195,10 @@ public static class SettingsService
 
     /// <summary>启动读取/解析失败时给界面用的一句话（null = 一切正常）。</summary>
     internal static string? LoadWarning { get; private set; }
+    internal static string? CorruptArchivePath { get; private set; }
+
+    // The startup warning remains meaningful even after the user saves a repair.
+    internal static bool UsingFallbackSettings { get; private set; }
 
     public static void Load() => Load(readOnly: false);
 
@@ -203,15 +207,17 @@ public static class SettingsService
         SettingsFileUnreadable = false;
         SettingsFileCorrupt = false;
         LoadWarning = null;
+        CorruptArchivePath = null;
+        UsingFallbackSettings = false;
         try
         {
-            if (!File.Exists(SettingsFile))
+            if (ReadWithRetry() is not { } loaded)
             {
                 Current = CreateDefault();
                 return;
             }
 
-            Current = ReadWithRetry();
+            Current = loaded;
             Current.TourSeenVersion ??= "";
             Current.DismissedPageTips ??= [];
             Current.AutoProfileBindings ??= new List<AutoProfileBinding>();
@@ -229,15 +235,16 @@ public static class SettingsService
             // 「读不出来」不等于「没有配置」：被杀毒软件占着、被别的进程锁着、权限不足都属这一类。
             // 这时既不要留档成损坏文件（会误导），也不能按默认值回写（会真的把用户设置覆盖掉）。
             Current = CreateDefault();
+            UsingFallbackSettings = true;
             SettingsFileUnreadable = true;
             LoadWarning = ex.Message;
         }
         catch (Exception ex)
         {
-            // 内容损坏（JSON 读不出来）：留档 .corrupt、原文件保留，按默认值启动。
-            // 与 IO 路径不同，这里允许回写——文件已经是坏的，覆盖它才能让用户重新保存设置；
-            // 旧内容仍可从 settings.json.corrupt 找回。损坏这事要明说，不能静默吞掉。
-            if (!readOnly) AtomicFile.PreserveCorrupt(SettingsFile);
+            // 只有留档成功且原文件未变化，才允许用修复后的设置覆盖损坏版本。
+            if (!readOnly) CorruptArchivePath = AtomicFile.TryPreserveCorrupt(SettingsFile);
+            SettingsFileUnreadable = CorruptArchivePath is null;
+            UsingFallbackSettings = true;
             SettingsFileCorrupt = true;
             LoadWarning = ex.Message;
             Current = CreateDefault();
@@ -245,7 +252,7 @@ public static class SettingsService
     }
 
     /// <summary>设置文件偶尔会被瞬时占用（杀软扫描/同步盘），读三次再判定失败。</summary>
-    private static AppSettings ReadWithRetry()
+    private static AppSettings? ReadWithRetry()
     {
         Exception? last = null;
         for (var attempt = 0; attempt < 3; attempt++)
@@ -253,8 +260,12 @@ public static class SettingsService
             try
             {
                 var json = File.ReadAllText(SettingsFile, Encoding.UTF8);
-                return JsonSerializer.Deserialize<AppSettings>(json) ?? CreateDefault();
+                return JsonSerializer.Deserialize<AppSettings>(json) ?? throw new JsonException("Expected a settings object.");
             }
+            // File.Exists reports false on access errors as well. Only a missing file
+            // on the first attempt indicates a new profile.
+            catch (FileNotFoundException) when (attempt == 0) { return null; }
+            catch (DirectoryNotFoundException) when (attempt == 0) { return null; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 last = ex;
@@ -264,7 +275,7 @@ public static class SettingsService
         throw last!;
     }
 
-    /// <summary>true = 这次启动发现配置文件内容损坏（已留档 .corrupt 并按默认值运行，允许回写）。</summary>
+    /// <summary>true = 这次启动发现配置文件内容损坏。留档状态和当前可用性单独记录。</summary>
     public static bool SettingsFileCorrupt { get; private set; }
 
     public static SettingsSaveDisposition Save(AppSettings settings)
@@ -280,9 +291,15 @@ public static class SettingsService
         // 启动时原始文件读不出来：这一轮只在内存里生效，绝不把默认值覆盖回磁盘。
         // （会话中用户仍能改，界面按新值工作；下次启动读到原文件时设置会「回退」，比丢配置好。）
         if (SettingsFileUnreadable) return SettingsSaveDisposition.MemoryOnly;
+        if (UsingFallbackSettings && SettingsFileCorrupt && !AtomicFile.MatchesArchive(SettingsFile, CorruptArchivePath))
+        {
+            SettingsFileUnreadable = true;
+            return SettingsSaveDisposition.MemoryOnly;
+        }
         Directory.CreateDirectory(BaseDir);
         var json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
         AtomicFile.WriteAllText(SettingsFile, json, new UTF8Encoding(false));
+        UsingFallbackSettings = false;
         return SettingsSaveDisposition.Saved;
     }
 }

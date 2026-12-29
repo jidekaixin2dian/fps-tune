@@ -27,8 +27,7 @@ public sealed record LatencyBudgetResult(
 // Never substitute a recommended value when the configured input cannot be established.
 internal readonly record struct BudgetInput(int? PollingRateHz, int? MouseQueueDepth)
 {
-    internal static BudgetInput Current => From(SettingsService.SettingsFileUnreadable || SettingsService.SettingsFileCorrupt
-        ? null : SettingsService.Current);
+    internal static BudgetInput Current => From(SettingsService.UsingFallbackSettings ? null : SettingsService.Current);
 
     internal static BudgetInput From(AppSettings? settings) => settings is null ? default : new(
         InputQueuePolicy.IsPollingRate(settings.MousePollingRate) ? settings.MousePollingRate : null,

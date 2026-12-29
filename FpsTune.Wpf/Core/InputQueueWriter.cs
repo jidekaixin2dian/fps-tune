@@ -29,7 +29,11 @@ internal static class InputQueueWriter
         settings.KeyboardQueueDepth = InputQueuePolicy.Normalize(keyboardDepth);
         settings.MouseQueueDepth = InputQueuePolicy.Normalize(mouseDepth);
         settings.MousePollingRate = pollingRate;
-        try { SettingsService.Save(settings); }
+        try
+        {
+            if (SettingsService.Save(settings) != SettingsSaveDisposition.Saved)
+                throw new System.IO.InvalidDataException(Str.T("Str.InputQueueSettingsUnreadable"));
+        }
         catch
         {
             (settings.KeyboardQueueDepth, settings.MouseQueueDepth, settings.MousePollingRate) = previous;
