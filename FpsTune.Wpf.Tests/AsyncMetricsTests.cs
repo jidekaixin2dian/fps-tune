@@ -8,6 +8,49 @@ namespace FpsTune.Wpf.Tests;
 public sealed class AsyncMetricsTests
 {
     [Fact]
+    public async Task Standalone_async_sample_does_not_create_an_unpumped_worker_dispatcher()
+    {
+        var pending = Task.Factory.StartNew(async () =>
+        {
+            if (OperatingSystem.IsWindows()) Assert.Null(Dispatcher.FromThread(Thread.CurrentThread));
+            using var sampler = new MetricsSampler(null, 2, Sample);
+            var callbacks = 0;
+            sampler.Sampled += _ => Interlocked.Increment(ref callbacks);
+            var sample = sampler.SampleOnceAsync();
+            if (OperatingSystem.IsWindows()) Assert.Null(Dispatcher.FromThread(Thread.CurrentThread));
+            await sample.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, callbacks);
+            Assert.Single(sampler.Buffer);
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+        await pending.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task Standalone_stop_discards_the_pending_read_and_leaves_the_next_call_available()
+    {
+        var pending = Task.Factory.StartNew(async () =>
+        {
+            Action? interrupt = null;
+            using var sampler = new MetricsSampler(null, 2, () =>
+            {
+                interrupt?.Invoke();
+                return Sample();
+            });
+            var callbacks = 0;
+            sampler.Sampled += _ => Interlocked.Increment(ref callbacks);
+            interrupt = sampler.Stop;
+            await sampler.SampleOnceAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Empty(sampler.Buffer);
+            Assert.Equal(0, callbacks);
+            interrupt = null;
+            await sampler.SampleOnceAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Single(sampler.Buffer);
+            Assert.Equal(1, callbacks);
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+        await pending.WaitAsync(TimeSpan.FromSeconds(15));
+    }
+
+    [Fact]
     public Task Slow_sample_does_not_block_dispatcher_or_dispose_and_never_publishes_after_dispose()
         => OnDispatcher(async () =>
         {

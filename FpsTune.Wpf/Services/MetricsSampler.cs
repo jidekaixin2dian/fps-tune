@@ -46,7 +46,7 @@ public sealed class MetricsSampler : ISessionSampler
     private bool _vramTotalQueried;
     private int _disposed;
 
-    /// <summary>新样本产生时触发（DispatcherTimer 保证在创建线程上回调）。</summary>
+    /// <summary>定时采样和有所属 Dispatcher 的异步采样在其上发布。独立后台读取不创建消息循环。</summary>
     public event Action<MetricSample>? Sampled;
     internal bool HasSubscribers => Sampled is not null;
 
@@ -101,7 +101,7 @@ public sealed class MetricsSampler : ISessionSampler
         if (_timer is null)
         {
             var timer = new DispatcherTimer { Interval = _interval };
-            _dispatcher = timer.Dispatcher;
+            Volatile.Write(ref _dispatcher, timer.Dispatcher);
             timer.Tick += async (_, _) => await SampleOnceAsync();
             _timer = timer;
         }
@@ -135,7 +135,11 @@ public sealed class MetricsSampler : ISessionSampler
         var generation = Volatile.Read(ref _generation);
         try
         {
-            var dispatcher = _dispatcher ??= Dispatcher.CurrentDispatcher;
+            // CurrentDispatcher creates a dispatcher if none exists. A standalone worker
+            // has no message pump and would wait forever for its own queued callback.
+            if (_dispatcher is null && OperatingSystem.IsWindows()
+                && Dispatcher.FromThread(Thread.CurrentThread) is { } owner)
+                Interlocked.CompareExchange(ref _dispatcher, owner, null);
             var result = await Task.Run(() =>
             {
                 lock (_counterGate)
@@ -145,12 +149,15 @@ public sealed class MetricsSampler : ISessionSampler
                     return ((MetricSample?)ReadSample(), new Dictionary<string, string>(_unavailable));
                 }
             }).ConfigureAwait(false);
-            if (result.Item1 is null || dispatcher.HasShutdownStarted) return;
-            await dispatcher.InvokeAsync(() =>
+            if (result.Item1 is null) return;
+            void Commit()
             {
                 if (Volatile.Read(ref _disposed) == 0 && generation == Volatile.Read(ref _generation))
                     Publish(result.Item1, result.Item2);
-            });
+            }
+            var dispatcher = Volatile.Read(ref _dispatcher);
+            if (dispatcher is null) Commit();
+            else if (!dispatcher.HasShutdownStarted) await dispatcher.InvokeAsync(Commit);
         }
         catch (OperationCanceledException) when (_dispatcher?.HasShutdownStarted == true) { }
         finally { Interlocked.Exchange(ref _sampling, 0); }
