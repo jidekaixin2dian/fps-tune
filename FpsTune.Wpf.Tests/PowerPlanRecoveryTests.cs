@@ -156,6 +156,96 @@ public sealed class PowerPlanRecoveryTests : IDisposable
     }
 
     [Fact]
+    public void A_new_journal_arriving_during_confirmation_is_never_unlocked_or_overwritten()
+    {
+        LoseDeleteReceipt();
+        var review = BackupService.ReviewInterrupted(PlanIds);
+        var original = File.ReadAllBytes(_file);
+        var newer = JsonNode.Parse(File.ReadAllBytes(Journal))!;
+        newer["RecordIndex"] = 3;
+        var bytes = System.Text.Encoding.UTF8.GetBytes(newer.ToJsonString());
+        IReadOnlyList<Guid> WhileConfirming()
+        {
+            File.WriteAllBytes(Journal, bytes);
+            return PlanIds();
+        }
+        Assert.Throws<InvalidOperationException>(() => BackupService.ConfirmInterruptedReview(review, WhileConfirming));
+        Assert.Equal(bytes, File.ReadAllBytes(Journal));
+        Assert.Equal(original, File.ReadAllBytes(_file));
+        Assert.Empty(_writes);
+    }
+
+    [Fact]
+    public void Confirming_a_matching_journal_retains_its_exact_original_bytes()
+    {
+        LoseDeleteReceipt();
+        var bytes = System.Text.Encoding.UTF8.GetPreamble().Concat(File.ReadAllBytes(Journal)).ToArray();
+        File.WriteAllBytes(Journal, bytes);
+        var review = BackupService.ReviewInterrupted(PlanIds);
+        Assert.Equal(1, BackupService.ConfirmInterruptedReview(review, PlanIds));
+        var archived = Directory.GetFiles(Path.Combine(_directory, "history"), Path.GetFileName(Journal),
+            SearchOption.AllDirectories).Single();
+        Assert.Equal(bytes, File.ReadAllBytes(archived));
+        Assert.False(File.Exists(Journal));
+        Assert.Empty(_writes);
+    }
+
+    [Fact]
+    public void Resolving_an_inflight_restore_does_not_enroll_an_unrelated_unverifiable_copy()
+    {
+        LoseDeleteReceipt();
+        var unrelated = BackupService.Capture(["power-ultimate"], null);
+        var doc = JsonNode.Parse(File.ReadAllBytes(unrelated))!;
+        var row = doc["Records"]![0]!;
+        row["MutationState"] = "uncertain";
+        var created = row["CreatedPlanGuid"]!.GetValue<string>();
+        doc["ImportedOriginId"] = Guid.NewGuid().ToString("N");
+        File.WriteAllText(unrelated, doc.ToJsonString());
+        var bytes = File.ReadAllBytes(unrelated);
+        var probes = 0;
+        NativePowerSettings.FingerprintOverride = plan =>
+        {
+            if (plan == _created) throw new Win32Exception(2);
+            Assert.Equal(created, plan);
+            probes++;
+            return _fingerprint;
+        };
+        var review = BackupService.ReviewInterrupted(PlanIds);
+        Assert.Equal(1, review.Count);
+        Assert.DoesNotContain(Path.GetFileName(unrelated), review.Summary);
+        Assert.Equal(1, BackupService.ConfirmInterruptedReview(review, PlanIds));
+        Assert.True(Record.Restored);
+        Assert.False(File.Exists(Journal));
+        Assert.Equal(0, probes);
+        Assert.Equal(bytes, File.ReadAllBytes(unrelated));
+        Assert.Throws<BackupCompatibilityException>(() => BackupService.ReviewInterrupted());
+        Assert.Empty(_writes);
+    }
+
+    [Fact]
+    public void A_journal_replaced_while_persisting_progress_is_left_for_review()
+    {
+        Assert.True(Apply().Ok);
+        byte[]? bytes = null;
+        BackupService.RestoreProgressWriteOverride = (file, json) =>
+        {
+            File.WriteAllText(file, json);
+            var newer = JsonNode.Parse(File.ReadAllBytes(Journal))!;
+            newer["RecordIndex"] = 9;
+            bytes = System.Text.Encoding.UTF8.GetBytes(newer.ToJsonString());
+            File.WriteAllBytes(Journal, bytes);
+        };
+        var result = BackupService.RestoreOperationBackup(_file, ["power-ultimate"]);
+        Assert.NotNull(bytes);
+        Assert.NotEmpty(result.Failures);
+        Assert.Equal(bytes, File.ReadAllBytes(Journal));
+        Assert.True(Record.Restored);
+        _writes.Clear();
+        Assert.NotEmpty(BackupService.RestoreSystemBackups().Failures);
+        Assert.Empty(_writes);
+    }
+
+    [Fact]
     public void A_completed_delete_with_a_lost_receipt_requires_confirmation_without_repeating_writes()
     {
         LoseDeleteReceipt();

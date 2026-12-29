@@ -207,7 +207,7 @@ public static partial class BackupService
             try
             {
                 // 只有 marker 指向的记录已经成功持久化 Restored，才允许清除 marker。
-                ClearRestoreJournal();
+                ClearRestoreJournal(marker.Original);
                 inFlight = null;
             }
             catch (Exception ex)
@@ -317,9 +317,10 @@ public static partial class BackupService
                 }
                 catch (Exception ex) { result.Failures.Add($"{fileName} / {record.Id}: {ex.Message}"); continue; }
                 var recordIndex = records.IndexOf(record);
+                byte[] journal;
                 try
                 {
-                    WriteRestoreJournal(file, recordIndex, record);
+                    journal = WriteRestoreJournal(file, recordIndex, record);
                 }
                 catch (Exception ex)
                 {
@@ -338,7 +339,7 @@ public static partial class BackupService
                     // 下次只报告人工核实，绝不再次覆盖系统值。
                     var json = SerializeRecords(file, records);
                     PersistRestoreProgress(file, json);
-                    ClearRestoreJournal();
+                    ClearRestoreJournal(journal);
                 }
                 catch (Exception ex)
                 {

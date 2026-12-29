@@ -10,7 +10,7 @@ public static partial class BackupService
 {
     internal sealed record InterruptedReview(string Fingerprint, string Summary, int Count);
     private sealed record ReviewedFile(string Path, byte[] Original, string Updated);
-    private sealed record ReviewPlan(List<ReviewedFile> Files, string? Journal, string Summary, int Count, string? JournalActivePlan)
+    private sealed record ReviewPlan(List<ReviewedFile> Files, byte[]? Journal, string Summary, int Count, string? JournalActivePlan)
     {
         internal string Fingerprint => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             JsonSerializer.Serialize(new { Files, Journal, JournalActivePlan }))));
@@ -32,15 +32,16 @@ public static partial class BackupService
         using var gate = SystemMutationGate.Acquire();
         var plan = PrepareInterruptedReview(powerPlans ?? NativePowerSettings.SchemeIds);
         if (plan.Fingerprint != review.Fingerprint) throw new InvalidOperationException(Str.T("Str.RecoveryReviewChanged"));
+        CheckRestoreJournal(plan.Journal);
         var history = Path.Combine(BackupDir, "history", "review-" + Guid.NewGuid().ToString("N"));
         foreach (var file in plan.Files)
             PublishImportedFile(Path.Combine(history, Path.GetFileName(file.Path)), file.Original);
         if (plan.Journal is not null)
         {
-            AtomicFile.WriteAllTextDurable(Path.Combine(history, RestoreJournalFileName), plan.Journal, new UTF8Encoding(false));
+            PublishImportedFile(Path.Combine(history, RestoreJournalFileName), plan.Journal);
             // General review can change post-values and invalidate the old marker.
             // A plan review preserves its fingerprint, so keep it until progress is durable.
-            if (plan.JournalActivePlan is null) ClearRestoreJournal();
+            if (plan.JournalActivePlan is null) ClearRestoreJournal(plan.Journal);
         }
         foreach (var file in plan.Files)
         {
@@ -49,18 +50,21 @@ public static partial class BackupService
             if (!file.Original.AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(file.Updated)))
                 PersistRestoreProgress(file.Path, file.Updated);
         }
-        if (plan.JournalActivePlan is not null) ClearRestoreJournal();
+        if (plan.JournalActivePlan is not null && plan.Journal is not null) ClearRestoreJournal(plan.Journal);
         return plan.Count;
     }
 
     private static ReviewPlan PrepareInterruptedReview(Func<IReadOnlyList<Guid>> powerPlans)
     {
         if (!TryLoadRestoreJournal(out var marker, out var error)) throw new InvalidDataException(error);
-        var journal = marker is null ? null : File.ReadAllText(RestoreJournalPath());
+        var journal = marker?.Original;
         string? journalActivePlan = null;
         var files = new List<ReviewedFile>(); var text = new StringBuilder(); var count = 0; var matchedMarker = marker is null;
         foreach (var file in ListBackups())
         {
+            // An in-flight restore blocks every other restore. Resolve only that
+            // exact row first, even if another receipt cannot be reviewed.
+            if (marker is not null && Path.GetFileName(file) != marker.BackupFile) continue;
             var records = ReadRecords(file, requireLocalOrigin: true);
             var original = File.ReadAllBytes(file);
             RecoveryValueGuard.Check(Encoding.UTF8.GetString(original).TrimStart('\uFEFF'));
@@ -68,7 +72,8 @@ public static partial class BackupService
             for (var index = 0; index < records.Count; index++)
             {
                 var record = records[index];
-                var marked = marker is not null && Path.GetFileName(file) == marker.BackupFile && index == marker.RecordIndex;
+                if (marker is not null && index != marker.RecordIndex) continue;
+                var marked = marker is not null;
                 if (marked)
                 {
                     if (record.Id != marker!.RecordId || RecordFingerprint(record) != marker.RecordFingerprint)

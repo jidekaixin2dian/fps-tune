@@ -96,6 +96,8 @@ public static partial class BackupService
 
     private sealed class RestoreInFlight
     {
+        // Exact bytes read from disk. This is not a member of the persisted schema.
+        internal byte[] Original { get; set; } = [];
         public string BackupFile { get; set; } = "";
         public int RecordIndex { get; set; }
         public string RecordId { get; set; } = "";
