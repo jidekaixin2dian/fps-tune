@@ -2930,6 +2930,7 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.DiagOpsCounts">{0} 项成功、{1} 项失败、{2} 项跳过</s:String>
     <s:String x:Key="Str.DiagOpsFailedItem">失败 {0}：{1}</s:String>
     <s:String x:Key="Str.DiagOpsReadFailed">（操作回执读取失败：{0}）</s:String>
+    <s:String x:Key="Str.DiagSessionsSkipped">有 {0} 份会话文件无法读取或版本不兼容，已跳过，原件和留档未改动。</s:String>
     <s:String x:Key="Str.DiagOutcomeOk">成功</s:String>
     <s:String x:Key="Str.DiagOutcomePartial">部分成功</s:String>
     <s:String x:Key="Str.DiagOutcomeFailed">失败</s:String>

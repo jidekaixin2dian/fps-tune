@@ -16,13 +16,11 @@ public sealed class OperationDiagnosticsTests : IDisposable
         Directory.CreateDirectory(_root);
         DisplayQualityService.ApiOverride = () => _api;
         DisplayQualityService.BackupDirOverride = _root;
-        DiagnosticReportExporter.BaseDirOverride = _root;
     }
     public void Dispose()
     {
         DisplayQualityService.ApiOverride = null;
         DisplayQualityService.BackupDirOverride = null;
-        DiagnosticReportExporter.BaseDirOverride = null;
         Directory.Delete(_root, true);
     }
     [Fact]
@@ -105,7 +103,7 @@ public sealed class OperationDiagnosticsTests : IDisposable
             trace.Stage("save-driver");
             trace.Fail(new NvdrsException(-175, @"C:\Users\Aether\Private\file; Bearer sensitive-token password=secret-value"));
         }
-        var zipPath = DiagnosticReportExporter.ExportTo(Path.Combine(_root, "diagnostic.zip"));
+        var zipPath = DiagnosticReportExporter.ExportTo(Path.Combine(_root, "diagnostic.zip"), new DiagnosticSources(_root));
         using var archive = ZipFile.OpenRead(zipPath);
         foreach (var name in new[] { "operation-diagnostics.json", "report.json" })
         {

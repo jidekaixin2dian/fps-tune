@@ -90,13 +90,34 @@ public static class GainArchiveService
         lock (ArchiveLock) return ReadArchiveCore(preserveMalformed);
     }
 
+    // 诊断不能覆盖旧的 .corrupt、创建 .future 副本，或把读失败说成零条记录。
+    internal static GainArchive ReadForDiagnostics(string path)
+    {
+        lock (ArchiveLock)
+        {
+            try
+            {
+                var archive = ReadFile(path);
+                return archive?.Entries is not null && archive.SchemaVersion <= GainArchive.CurrentSchemaVersion
+                    ? archive : throw new InvalidDataException("Unsupported or incomplete gain archive.");
+            }
+            catch (FileNotFoundException) { return new GainArchive(GainArchive.CurrentSchemaVersion, []); }
+            catch (DirectoryNotFoundException) { return new GainArchive(GainArchive.CurrentSchemaVersion, []); }
+        }
+    }
+
+    private static GainArchive? ReadFile(string path)
+    {
+        var archive = JsonSerializer.Deserialize<GainArchive>(File.ReadAllText(path, Encoding.UTF8), JsonOpts);
+        return archive?.Entries is null ? archive : archive with { Entries = archive.Entries.TakeLast(Capacity).ToList() };
+    }
+
     private static GainArchive ReadArchiveCore(bool preserveMalformed)
     {
         try
         {
             if (!File.Exists(FilePath)) return new GainArchive(GainArchive.CurrentSchemaVersion, []);
-            var json = File.ReadAllText(FilePath, Encoding.UTF8);
-            var archive = JsonSerializer.Deserialize<GainArchive>(json, JsonOpts);
+            var archive = ReadFile(FilePath);
             if (archive?.Entries is null)
             {
                 if (preserveMalformed) AtomicFile.PreserveCorrupt(FilePath);
@@ -108,7 +129,7 @@ public static class GainArchiveService
                 if (preserveMalformed) PreserveFuture(FilePath);
                 return new GainArchive(GainArchive.CurrentSchemaVersion, []);
             }
-            return archive with { Entries = archive.Entries.TakeLast(Capacity).ToList() };
+            return archive;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                                    or System.Text.Json.JsonException or InvalidOperationException)

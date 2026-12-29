@@ -2722,6 +2722,7 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.DiagOpsCounts">{0} succeeded, {1} failed, {2} skipped</s:String>
     <s:String x:Key="Str.DiagOpsFailedItem">Failed {0}: {1}</s:String>
     <s:String x:Key="Str.DiagOpsReadFailed">(Could not read receipts: {0})</s:String>
+    <s:String x:Key="Str.DiagSessionsSkipped">Skipped {0} unreadable or incompatible sessions. Original files and archived copies were left intact.</s:String>
     <s:String x:Key="Str.DiagOutcomeOk">succeeded</s:String>
     <s:String x:Key="Str.DiagOutcomePartial">partial</s:String>
     <s:String x:Key="Str.DiagOutcomeFailed">failed</s:String>

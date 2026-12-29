@@ -122,8 +122,36 @@ public static class PerformanceSessionStore
         }
     }
 
+    /// <summary>诊断只读：不触发损坏留档，不加载活动会话，也不长期持有所有历史的采样点。</summary>
+    internal static (IReadOnlyList<SessionHistoryEntry> Recent, int Unreadable) ReadForDiagnostics(string directory)
+    {
+        const int limit = 5;
+        string[] files;
+        try { files = Directory.GetFiles(directory, "*.json"); }
+        catch (DirectoryNotFoundException) { return ([], 0); }
+
+        var recent = new List<PerformanceSession>(limit + 1);
+        var unreadable = 0;
+        foreach (var file in files.Where(IsManagedSessionFile))
+        {
+            if (!TryLoadFileCore(file, preserveCorrupt: false, out var session, out _) || session is null)
+            {
+                unreadable++;
+                continue;
+            }
+            var index = recent.FindIndex(other => other.StartedAt < session.StartedAt);
+            recent.Insert(index < 0 ? recent.Count : index, session);
+            if (recent.Count > limit) recent.RemoveAt(limit);
+        }
+        return (recent.Select(s => new SessionHistoryEntry(
+            s with { Samples = [] }, SessionStatistics.Summarize(s))).ToArray(), unreadable);
+    }
+
     /// <summary>读取单个会话文件。schemaVersion 不兼容时 error 说明且不删除；损坏时留档 .corrupt。</summary>
     public static bool TryLoadFile(string path, out PerformanceSession? session, out string? error)
+        => TryLoadFileCore(path, preserveCorrupt: true, out session, out error);
+
+    private static bool TryLoadFileCore(string path, bool preserveCorrupt, out PerformanceSession? session, out string? error)
     {
         session = null;
         error = null;
@@ -139,7 +167,7 @@ public static class PerformanceSessionStore
             if (parsed is null)
             {
                 error = "会话数据不完整";
-                AtomicFile.PreserveCorrupt(path);
+                if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
                 return false;
             }
             if (parsed.SchemaVersion > CurrentSchemaVersion)
@@ -150,18 +178,18 @@ public static class PerformanceSessionStore
             if (parsed.SchemaVersion < CurrentSchemaVersion)
             {
                 error = $"会话格式版本过旧（v{parsed.SchemaVersion}，当前支持 v{CurrentSchemaVersion}）";
-                AtomicFile.PreserveCorrupt(path);
+                if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
                 return false;
             }
             if (string.IsNullOrWhiteSpace(parsed.Id))
             {
                 error = "会话数据不完整";
-                AtomicFile.PreserveCorrupt(path);
+                if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
                 return false;
             }
             if (!TryValidateSession(parsed, allowActiveId: false, out error))
             {
-                AtomicFile.PreserveCorrupt(path);
+                if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
                 return false;
             }
             session = parsed;
@@ -169,8 +197,8 @@ public static class PerformanceSessionStore
         }
         catch (Exception ex)
         {
-            AtomicFile.PreserveCorrupt(path);
-            error = "会话文件损坏，已留档 .corrupt：" + ex.Message;
+            if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
+            error = preserveCorrupt ? "会话文件损坏，已留档 .corrupt：" + ex.Message : ex.GetType().Name;
             return false;
         }
     }

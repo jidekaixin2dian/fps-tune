@@ -115,7 +115,7 @@ public sealed class InputQueueUiTests
                 settings.KeyboardQueueDepth = 200;
                 settings.MouseQueueDepth = 152;
                 settings.MousePollingRate = 2000;
-                DiagnosticReportExporter.BaseDirOverride = Path.Combine(root, "diagnostic");
+                DiagnosticReportExporter.FeedbackRootOverride = Path.Combine(root, "diagnostic");
                 DiagnosticReportExporter.DeviceProbeOverride = () => ("Fixture Keyboard", "Fixture Mouse");
                 var note = DiagnosticReportExporter.BuildInputFeedbackText();
                 Assert.Contains("200", note);
@@ -143,7 +143,7 @@ public sealed class InputQueueUiTests
                 InputQueueWriter.WriteOverride = null;
                 DialogService.PrepareWindowForTest = null;
                 DiagnosticReportExporter.DeviceProbeOverride = null;
-                DiagnosticReportExporter.BaseDirOverride = null;
+                DiagnosticReportExporter.FeedbackRootOverride = null;
                 settings.KeyboardQueueDepth = keyboard0;
                 settings.MouseQueueDepth = mouse0;
                 settings.MousePollingRate = rate0;

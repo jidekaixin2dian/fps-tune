@@ -65,7 +65,6 @@ public sealed class UpdateRecoveryTests : IDisposable, IClassFixture<WorkerFixtu
         UpdateRecovery.CurrentVersionOverride = null;
         UpdateRecovery.InstallDirectoryOverride = null;
         UserDataPaths.RootOverride = null;
-        DiagnosticReportExporter.BaseDirOverride = null;
         // The OS can briefly retain the worker's working directory after process exit.
         // Only retry a Windows sharing violation on this fixture. A persistent lock still fails the test.
         const int sharingViolation = 32;
@@ -384,11 +383,10 @@ public sealed class UpdateRecoveryTests : IDisposable, IClassFixture<WorkerFixtu
         Assert.DoesNotContain("Private", json);
         Assert.Contains("installer-exit", json);
         Assert.Contains("protectedCopyAvailable", json);
-        DiagnosticReportExporter.BaseDirOverride = _root;
         var report = Path.Combine(Path.GetTempPath(), "fpstune-update-report-" + Guid.NewGuid().ToString("N") + ".zip");
         try
         {
-            DiagnosticReportExporter.ExportTo(report);
+            DiagnosticReportExporter.ExportTo(report, new DiagnosticSources(_root));
             using var zip = ZipFile.OpenRead(report);
             Assert.NotNull(zip.GetEntry("update-recovery.json"));
             Assert.DoesNotContain(zip.Entries, e => e.FullName.Contains("launch.json") || e.FullName.Contains("settings-backups.zip") || e.FullName.EndsWith(".exe"));

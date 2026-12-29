@@ -18,11 +18,7 @@ namespace FpsTune.Wpf.Services;
 /// </summary>
 public static class DiagnosticReportExporter
 {
-    // 测试可注入；生产代码保持默认目录。
-    internal static string? BaseDirOverride { get; set; }
-    internal static Func<string, FileAttributes>? FileMetadataProbeOverride { get; set; }
-
-    private static string BaseDir => BaseDirOverride ?? UserDataPaths.Root;
+    internal static string? FeedbackRootOverride { get; set; }
 
     public static string? Export()
     {
@@ -51,7 +47,9 @@ public static class DiagnosticReportExporter
     /// 将报告先写入目标所在目录下的随机临时目录，再在同一卷内原子替换目标。
     /// 这样跨卷移动不会把导出降级成复制/删除，也不会在替换失败时丢失旧报告。
     /// </summary>
-    internal static string ExportTo(string target)
+    internal static string ExportTo(string target) => ExportTo(target, new DiagnosticSources(UserDataPaths.Root));
+
+    internal static string ExportTo(string target, DiagnosticSources sources)
     {
         if (string.IsNullOrWhiteSpace(target))
             throw new ArgumentException("导出目标不能为空。", nameof(target));
@@ -70,20 +68,21 @@ public static class DiagnosticReportExporter
             using (var fs = new FileStream(stagingZip, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
             using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
             {
+                var snapshot = new DiagnosticSnapshot(sources);
                 var inputStatuses = new List<object>();
-                AddMarkdownSummary(zip);
-                AddReportJson(zip);
-                AddSanitizedSettings(zip);
-                AddPrivacyMinimizedStatus(Path.Combine(BaseDir, "last-detect.json"), "last-detect.json", inputStatuses);
-                AddPrivacyMinimizedStatus(Path.Combine(BaseDir, "gain-archive.json"), "gain-archive.json", inputStatuses);
-                AddPrivacyMinimizedStatus(Path.Combine(BaseDir, "verdicts.json"), "verdicts.json（旧判定存储，已停止写入）", inputStatuses);
+                AddMarkdownSummary(zip, snapshot);
+                AddReportJson(zip, snapshot);
+                AddSanitizedSettings(zip, snapshot);
+                AddPrivacyMinimizedStatus(sources, "last-detect.json", "last-detect.json", inputStatuses);
+                AddPrivacyMinimizedStatus(sources, "gain-archive.json", "gain-archive.json", inputStatuses);
+                AddPrivacyMinimizedStatus(sources, "verdicts.json", "verdicts.json（旧判定存储，已停止写入）", inputStatuses);
                 AddText(zip, "diagnostic-input-status.json", JsonSerializer.Serialize(new
                 {
                     status = "complete",
                     files = inputStatuses
                 }, new JsonSerializerOptions { WriteIndented = true }));
-                AddSessionsSummary(zip);
-                AddAutoProfileEvents(zip);
+                AddSessionsSummary(zip, snapshot);
+                AddAutoProfileEvents(zip, snapshot);
                 AddText(zip, "display-audio-status.json", JsonSerializer.Serialize(TryGet(() => new
                 {
                     displays = DisplayTopology.GetDisplays().Take(16).Select((d, index) => new
@@ -101,11 +100,11 @@ public static class DiagnosticReportExporter
                     audioEngineInstalled = AudioEqualizerService.FindEngine() is not null,
                     audioConfigured = AudioEqualizerService.HasBackup
                 }), new JsonSerializerOptions { WriteIndented = true }));
-                AddErrorLogTail(zip);
-                AddBackupManifest(zip);
-                AddText(zip, "operation-diagnostics.json", JsonSerializer.Serialize(OperationDiagnostics.Read(BaseDir),
+                AddErrorLogTail(zip, snapshot.Root);
+                AddBackupManifest(zip, snapshot.Root);
+                AddText(zip, "operation-diagnostics.json", JsonSerializer.Serialize(snapshot.Operations.Value,
                     new JsonSerializerOptions { WriteIndented = true }));
-                AddText(zip, "update-recovery.json", JsonSerializer.Serialize(UpdateRecovery.DiagnosticSummary(BaseDir),
+                AddText(zip, "update-recovery.json", JsonSerializer.Serialize(snapshot.Update.Value,
                     new JsonSerializerOptions { WriteIndented = true }));
                 // 被降级处理的异常：这些地方不会弹窗，出问题时用户只能描述现象，
                 // 有了这份记录才能回答「到底哪一步静默失败了」。
@@ -141,7 +140,7 @@ public static class DiagnosticReportExporter
 
     // ---------- report.json（机器可读） ----------
 
-    private static void AddReportJson(ZipArchive zip)
+    private static void AddReportJson(ZipArchive zip, DiagnosticSnapshot snapshot)
     {
         try
         {
@@ -149,34 +148,35 @@ public static class DiagnosticReportExporter
             {
                 export = "fpstune-diagnostic-report",
                 schemaVersion = 1,
-                generatedAt = DateTime.Now.ToString("O"),
+                generatedAt = snapshot.GeneratedAt.ToString("O"),
                 appVersion = AppVersion,
                 sourceRevision = SourceRevision,
                 os = Environment.OSVersion.VersionString,
                 is64BitOs = Environment.Is64BitOperatingSystem,
-                isAdmin = AdminHelper.IsAdministrator(),
+                isAdmin = snapshot.IsAdmin,
                 hardware = TryGet(() =>
                 {
-                    var hw = HardwareInfoService.Get();
+                    var hw = snapshot.Hardware.Value;
                     return new { hw.Cpu, hw.Gpu, hw.RamGB, hw.Os, hw.IsLaptop };
                 }),
                 vram = TryGet(() =>
                 {
-                    using var sampler = new MetricsSampler();
-                    var s = sampler.SampleOnce();
+                    var s = snapshot.Metrics.Value.Sample;
                     return new
                     {
+                        sampledAt = s.Timestamp,
+                        source = "system-metrics",
                         vramUsedBytes = s.VramUsedBytes,
                         vramTotalBytes = s.VramTotalBytes,
                         gpuPercent = s.GpuPercent,
                         note = s.VramUsedBytes is null ? "显存用量不可用" : null
                     };
                 }),
-                sessions = TryGet(() => SessionsSnapshot()),
+                sessions = SessionsSnapshot(snapshot),
                 // 判定存储已并入收益档案（A/B 实验退休）：诊断包里只投影档案摘要，不再有 wizard 状态。
                 gainArchive = TryGet(() =>
                 {
-                    var archive = GainArchiveService.Load();
+                    var archive = snapshot.Gains.Value;
                     return new
                     {
                         count = archive.Entries.Count,
@@ -192,11 +192,11 @@ public static class DiagnosticReportExporter
                     bindings = (SettingsService.Current.AutoProfileBindings ?? [])
                         .Select(b => new { b.ProcessName, b.ProfileName, b.Enabled })
                         .ToList(),
-                    recentEvents = AutoProfileActivityStore.Load().Take(20).ToList()
+                    recentEvents = snapshot.Events.Value.Take(20).ToList()
                 }),
-                backup = TryGet(() => BackupHealth()),
-                operations = OperationDiagnostics.Read(BaseDir),
-                update = UpdateRecovery.DiagnosticSummary(BaseDir),
+                backup = TryGet(() => BackupHealth(snapshot.Root)),
+                operations = snapshot.Operations.Value,
+                update = snapshot.Update.Value,
                 settings = TryGet(() => new
                 {
                     SettingsService.Current.ThemeMode,
@@ -206,7 +206,7 @@ public static class DiagnosticReportExporter
                     SettingsService.Current.LowSpecMode,
                     SettingsService.Current.AutoProfileEnabled,
                     // 路径字段显式脱敏；AddText 仍作为新增字段的最后一道防线。
-                    gamePath = PrivacyScrub.Sanitize(StateStore.LoadGamePath() ?? "")
+                    gamePath = PrivacyScrub.Sanitize(snapshot.GamePath ?? "")
                 }),
                 notes = new[]
                 {
@@ -232,14 +232,14 @@ public static class DiagnosticReportExporter
     }
 
     /// <summary>会话摘要（最近 5 条）与失败原因。</summary>
-    private static object SessionsSnapshot()
+    private static object SessionsSnapshot(DiagnosticSnapshot snapshot)
     {
         try
         {
-            var sessions = PerformanceSessionStore.LoadAll().Take(5)
-                .Select(s =>
+            var (recent, unreadable) = snapshot.Sessions.Value;
+            var sessions = recent.Select(entry =>
                 {
-                    var sum = SessionStatistics.Summarize(s);
+                    var (s, sum) = entry;
                     return new
                     {
                         s.Id,
@@ -256,7 +256,7 @@ public static class DiagnosticReportExporter
                     };
                 })
                 .ToList();
-            return new { count = sessions.Count, recent = sessions };
+            return new { count = sessions.Count, recent = sessions, unreadable };
         }
         catch (Exception ex)
         {
@@ -264,11 +264,11 @@ public static class DiagnosticReportExporter
         }
     }
 
-    private static object BackupHealth()
+    private static object BackupHealth(string root)
     {
         try
         {
-            var dir = Path.Combine(BaseDir, "backup");
+            var dir = Path.Combine(root, "backup");
             if (!Directory.Exists(dir))
                 return new { exists = false, fileCount = 0 };
             var files = Directory.GetFiles(dir);
@@ -278,7 +278,7 @@ public static class DiagnosticReportExporter
                 exists = true,
                 fileCount = files.Length,
                 lastWriteTime = latestFile is not null ? File.GetLastWriteTime(latestFile) : (DateTime?)null,
-                corruptLeftovers = Directory.GetFiles(BaseDir, "*.corrupt", SearchOption.AllDirectories).Length
+                corruptLeftovers = Directory.GetFiles(root, "*.corrupt", SearchOption.AllDirectories).Length
             };
         }
         catch (Exception ex)
@@ -289,24 +289,24 @@ public static class DiagnosticReportExporter
 
     // ---------- 概览.md（人工阅读） ----------
 
-    private static void AddMarkdownSummary(ZipArchive zip)
+    private static void AddMarkdownSummary(ZipArchive zip, DiagnosticSnapshot snapshot)
     {
         var s = SettingsService.Current;
         var sb = new StringBuilder();
         sb.AppendLine("# FPS 帧律 诊断报告");
         sb.AppendLine();
-        sb.AppendLine($"- 生成时间：{DateTime.Now:yyyy-MM-dd HH:mm:ss}");
+        sb.AppendLine($"- 生成时间：{snapshot.GeneratedAt:yyyy-MM-dd HH:mm:ss}");
         sb.AppendLine($"- 程序版本：v{AppVersion}");
         sb.AppendLine($"- 源码标识：{SourceRevision}");
         sb.AppendLine($"- 操作系统：{Environment.OSVersion.VersionString}（{(Environment.Is64BitOperatingSystem ? "64 位" : "32 位")}）");
-        sb.AppendLine($"- 管理员权限：{(AdminHelper.IsAdministrator() ? "是" : "否")}");
+        sb.AppendLine($"- 管理员权限：{(snapshot.IsAdmin ? "是" : "否")}");
 
         sb.AppendLine();
         sb.AppendLine("## 硬件与显存可用性");
         sb.AppendLine();
         try
         {
-            var hw = HardwareInfoService.Get();
+            var hw = snapshot.Hardware.Value;
             sb.AppendLine($"- CPU：{hw.Cpu}");
             sb.AppendLine($"- GPU：{hw.Gpu}");
             sb.AppendLine($"- 内存：{hw.RamGB} GB");
@@ -319,14 +319,13 @@ public static class DiagnosticReportExporter
         }
         try
         {
-            using var sampler = new MetricsSampler();
-            var sample = sampler.SampleOnce();
+            var (sample, reasons) = snapshot.Metrics.Value;
             sb.AppendLine($"- GPU 利用率（单次采样）：{(sample.GpuPercent is { } g ? g.ToString("0") + "%" : "不可用")}");
             sb.AppendLine($"- 专用显存用量：{GpuCounterMath.FormatBytesMiB(sample.VramUsedBytes)}");
             sb.AppendLine($"- 专用显存容量：{(sample.VramTotalBytes is { } t ? GpuCounterMath.FormatBytesMiB(t) : "不可用（无法从注册表读取）")}");
-            if (sampler.UnavailableReasons.Count > 0)
+            if (reasons.Count > 0)
             {
-                sb.AppendLine($"- 不可用原因：{string.Join("；", sampler.UnavailableReasons.Select(kv => kv.Key + " — " + PrivacyScrub.Sanitize(kv.Value)))}");
+                sb.AppendLine($"- 不可用原因：{string.Join("；", reasons.Select(kv => kv.Key + " — " + PrivacyScrub.Sanitize(kv.Value)))}");
             }
         }
         catch (Exception ex)
@@ -339,18 +338,19 @@ public static class DiagnosticReportExporter
         sb.AppendLine();
         try
         {
-            var sessions = PerformanceSessionStore.LoadAll().Take(5).ToList();
-            if (sessions.Count == 0)
+            var (sessions, unreadable) = snapshot.Sessions.Value;
+            if (unreadable > 0)
+                sb.AppendLine(Str.T("Str.DiagSessionsSkipped", unreadable));
+            if (sessions.Count == 0 && unreadable == 0)
             {
                 sb.AppendLine("（无会话记录）");
             }
-            else
+            else if (sessions.Count > 0)
             {
                 sb.AppendLine("| 会话 | 开始 | 样本 | CPU 平均 | 内存平均 | GPU 平均 | 显存平均 |");
                 sb.AppendLine("|---|---|---|---|---|---|---|");
-                foreach (var ses in sessions)
+                foreach (var (ses, sum) in sessions)
                 {
-                    var sum = SessionStatistics.Summarize(ses);
                     sb.AppendLine(
                         $"| {ses.Name} | {ses.StartedAt:yyyy-MM-dd HH:mm} | {sum.SampleCount} | " +
                         $"{(sum.Cpu is { } c ? c.Avg + "%" : "不可用")} | {(sum.Mem is { } m ? m.Avg + "%" : "不可用")} | " +
@@ -368,7 +368,7 @@ public static class DiagnosticReportExporter
         sb.AppendLine();
         try
         {
-            var archive = GainArchiveService.Load();
+            var archive = snapshot.Gains.Value;
             var kept = archive.Entries.Count(e => e.Verdict == "keep");
             sb.AppendLine($"- 对照记录：{archive.Entries.Count} 条（保留判定 {kept} 条）");
             foreach (var e in archive.Entries.OrderByDescending(e => e.At).Take(5))
@@ -389,7 +389,7 @@ public static class DiagnosticReportExporter
             sb.AppendLine($"- 绑定数：{bindings.Count}（仅列进程名与方案名，不含路径）");
             foreach (var b in bindings)
                 sb.AppendLine($"  - {b.ProcessName} → {b.ProfileName}（{(b.Enabled ? "启用" : "停用")}）");
-            var events = AutoProfileActivityStore.Load().Take(10).ToList();
+            var events = snapshot.Events.Value.Take(10).ToList();
             sb.AppendLine($"- 近期事件（最多 10 条，共上限 {AutoProfileActivityStore.MaxEvents} 条）：");
             if (events.Count == 0)
                 sb.AppendLine("  - （无）");
@@ -406,7 +406,7 @@ public static class DiagnosticReportExporter
         sb.AppendLine();
         try
         {
-            var dir = Path.Combine(BaseDir, "backup");
+            var dir = Path.Combine(snapshot.Root, "backup");
             if (!Directory.Exists(dir))
                 sb.AppendLine("- 备份目录不存在（尚未执行过写系统操作）");
             else
@@ -435,7 +435,7 @@ public static class DiagnosticReportExporter
         // 只给一个 operations.json 等于把线索埋起来。
         try
         {
-            var report = OperationDiagnostics.Read(BaseDir);
+            var report = snapshot.Operations.Value;
             if (report.Operations.Count == 0)
             {
                 sb.AppendLine(report.Status switch
@@ -476,16 +476,19 @@ public static class DiagnosticReportExporter
         sb.AppendLine();
         sb.AppendLine($"- 主题：{s.ThemeMode} · 低配模式：{(s.LowSpecMode ? "开" : "关")}");
         sb.AppendLine($"- 托盘：{(s.MinimizeToTray ? "开" : "关")} · 热键：{(s.HotkeyEnabled ? "开" : "关")} · 通知：{(s.NotifyOnComplete ? "开" : "关")}");
-        var gamePathText = StateStore.LoadGamePath() is { } gp ? PrivacyScrub.Sanitize(gp) : "（自动检测）";
+        var gamePathText = snapshot.GamePath is { } gp ? PrivacyScrub.Sanitize(gp) : "（自动检测）";
         sb.AppendLine($"- 游戏路径：{gamePathText}");
-        sb.AppendLine($"- 优化项总数：{OptimizationCatalog.Items.Count}");
+        string catalogCount;
+        try { catalogCount = snapshot.CatalogCount.Value.ToString(); }
+        catch { catalogCount = Str.T("Str.Unavailable"); }
+        sb.AppendLine($"- 优化项总数：{catalogCount}");
 
         sb.AppendLine();
         sb.AppendLine("> 本报告仅保存在本地，默认不上传任何数据；不包含联系方式等个人信息。");
         AddText(zip, "概览.md", sb.ToString());
     }
 
-    private static void AddSanitizedSettings(ZipArchive zip)
+    private static void AddSanitizedSettings(ZipArchive zip, DiagnosticSnapshot snapshot)
     {
         try
         {
@@ -505,7 +508,7 @@ public static class DiagnosticReportExporter
                     b.Enabled
                     // ExePath 有意不导出：含用户目录路径
                 }),
-                GamePath = PrivacyScrub.Sanitize(StateStore.LoadGamePath() ?? "")
+                GamePath = PrivacyScrub.Sanitize(snapshot.GamePath ?? "")
             }, new JsonSerializerOptions { WriteIndented = true });
             AddText(zip, "settings-sanitized.json", json);
         }
@@ -515,18 +518,17 @@ public static class DiagnosticReportExporter
         }
     }
 
-    private static void AddErrorLogTail(ZipArchive zip)
+    private static void AddErrorLogTail(ZipArchive zip, string root)
     {
         try
         {
-            var log = Path.Combine(BaseDir, "logs", "error.log");
+            var log = Path.Combine(root, "logs", "error.log");
             if (!File.Exists(log))
             {
                 AddText(zip, "error-log.txt", "(无错误日志)");
                 return;
             }
-            var lines = File.ReadAllLines(log, Encoding.UTF8);
-            var tail = lines.Length <= 100 ? lines : lines[^100..];
+            var tail = File.ReadLines(log, Encoding.UTF8).TakeLast(100);
             AddText(zip, "error-log.txt", PrivacyScrub.Sanitize(string.Join('\n', tail)));
         }
         catch (Exception ex)
@@ -535,11 +537,11 @@ public static class DiagnosticReportExporter
         }
     }
 
-    private static void AddBackupManifest(ZipArchive zip)
+    private static void AddBackupManifest(ZipArchive zip, string root)
     {
         try
         {
-            var dir = Path.Combine(BaseDir, "backup");
+            var dir = Path.Combine(root, "backup");
             if (!Directory.Exists(dir))
             {
                 AddText(zip, "backup-manifest.txt", "(无备份目录)");
@@ -557,11 +559,11 @@ public static class DiagnosticReportExporter
         }
     }
 
-    private static void AddAutoProfileEvents(ZipArchive zip)
+    private static void AddAutoProfileEvents(ZipArchive zip, DiagnosticSnapshot snapshot)
     {
         try
         {
-            var events = AutoProfileActivityStore.Load();
+            var events = snapshot.Events.Value;
             if (events.Count == 0)
             {
                 AddText(zip, "auto-profile-events.jsonl", "(无事件)");
@@ -578,20 +580,20 @@ public static class DiagnosticReportExporter
         }
     }
 
-    private static void AddSessionsSummary(ZipArchive zip)
+    private static void AddSessionsSummary(ZipArchive zip, DiagnosticSnapshot snapshot)
     {
         try
         {
-            var sessions = PerformanceSessionStore.LoadAll().Take(5)
-                .Select(s => new
+            var sessions = snapshot.Sessions.Value.Recent
+                .Select(entry => new
                 {
-                    s.Id,
-                    s.Name,
-                    s.StartedAt,
-                    s.EndedAt,
-                    s.IntervalSeconds,
-                    Samples = s.Samples.Count,
-                    Summary = SessionStatistics.Summarize(s)
+                    entry.Header.Id,
+                    entry.Header.Name,
+                    entry.Header.StartedAt,
+                    entry.Header.EndedAt,
+                    entry.Header.IntervalSeconds,
+                    Samples = entry.Summary.SampleCount,
+                    entry.Summary
                 })
                 .ToList();
             AddText(zip, "sessions-summary.json", JsonSerializer.Serialize(sessions,
@@ -630,7 +632,7 @@ public static class DiagnosticReportExporter
     /// </summary>
     public static string ExportInputFeedback()
     {
-        var dir = Path.Combine(BaseDir, "feedback");
+        var dir = Path.Combine(FeedbackRootOverride ?? UserDataPaths.Root, "feedback");
         Directory.CreateDirectory(dir);
         var path = Path.Combine(dir, $"input-feedback-{DateTime.Now:yyyyMMdd-HHmmss}.txt");
         File.WriteAllText(path, BuildInputFeedbackText(), new UTF8Encoding(false));
@@ -826,7 +828,8 @@ public static class DiagnosticReportExporter
     }
 
     private static void AddPrivacyMinimizedStatus(
-        string path,
+        DiagnosticSources sources,
+        string fileName,
         string sourceName,
         ICollection<object> statuses)
     {
@@ -835,7 +838,7 @@ public static class DiagnosticReportExporter
             // File.Exists suppresses access/metadata errors and would turn an
             // unreadable source into a misleading "missing" status. Attributes
             // is a metadata-only query that preserves those exceptions.
-            _ = (FileMetadataProbeOverride?.Invoke(path) ?? File.GetAttributes(path));
+            _ = sources.ReadMetadata(Path.Combine(sources.Root, fileName));
             statuses.Add(new { source = sourceName, status = "source-present-but-omitted-by-privacy" });
         }
         catch (Exception ex)

@@ -15,13 +15,10 @@ public sealed class DiagnosticReportTests : IDisposable
     public DiagnosticReportTests()
     {
         Directory.CreateDirectory(_baseDir);
-        DiagnosticReportExporter.BaseDirOverride = _baseDir;
     }
 
     public void Dispose()
     {
-        DiagnosticReportExporter.BaseDirOverride = null;
-        DiagnosticReportExporter.FileMetadataProbeOverride = null;
         if (Directory.Exists(_baseDir))
             Directory.Delete(_baseDir, recursive: true);
     }
@@ -41,7 +38,7 @@ public sealed class DiagnosticReportTests : IDisposable
             Encoding.UTF8);
 
         var target = Path.Combine(_baseDir, "out", "diagnostic.zip");
-        var result = DiagnosticReportExporter.ExportTo(target);
+        var result = DiagnosticReportExporter.ExportTo(target, new DiagnosticSources(_baseDir));
 
         Assert.Equal(Path.GetFullPath(target), result);
         using var archive = ZipFile.OpenRead(result);
@@ -92,22 +89,15 @@ public sealed class DiagnosticReportTests : IDisposable
 
         File.WriteAllText(Path.Combine(_baseDir, "last-detect.json"), "{}", Encoding.UTF8);
         File.WriteAllText(Path.Combine(_baseDir, "gain-archive.json"), "{\"schemaVersion\":1,\"entries\":[]}", Encoding.UTF8);
-        DiagnosticReportExporter.FileMetadataProbeOverride = path =>
+        FileAttributes ReadMetadata(string path)
         {
             if (path.EndsWith("gain-archive.json", StringComparison.OrdinalIgnoreCase))
                 throw new UnauthorizedAccessException("metadata denied");
             return File.GetAttributes(path);
-        };
+        }
 
         var target = Path.Combine(_baseDir, "out", "metadata-status.zip");
-        try
-        {
-            DiagnosticReportExporter.ExportTo(target);
-        }
-        finally
-        {
-            DiagnosticReportExporter.FileMetadataProbeOverride = null;
-        }
+        DiagnosticReportExporter.ExportTo(target, new DiagnosticSources(_baseDir) { ReadMetadata = ReadMetadata });
 
         using var archive = ZipFile.OpenRead(target);
         var statusEntry = Assert.Single(archive.Entries, e => e.FullName == "diagnostic-input-status.json");
@@ -117,6 +107,118 @@ public sealed class DiagnosticReportTests : IDisposable
             .Single(file => file.GetProperty("source").GetString() == "gain-archive.json");
         Assert.Equal("metadata-check-failed", history.GetProperty("status").GetString());
         Assert.Equal("metadata denied", history.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public void Export_never_overwrites_existing_corrupt_archive_or_session_evidence()
+    {
+        var dir = Path.Combine(_baseDir, "sessions");
+        Directory.CreateDirectory(dir);
+        var session = Path.Combine(dir, Guid.NewGuid().ToString("N") + ".json");
+        var archive = Path.Combine(_baseDir, "gain-archive.json");
+        foreach (var path in new[] { session, archive })
+        {
+            File.WriteAllText(path, "{broken");
+            File.WriteAllText(path + ".corrupt", "original evidence");
+        }
+        var result = DiagnosticReportExporter.ExportTo(Path.Combine(_baseDir, "preserved.zip"), new DiagnosticSources(_baseDir));
+        using var zip = ZipFile.OpenRead(result);
+        using var report = JsonDocument.Parse(Read(zip, "report.json"));
+        Assert.Equal(1, report.RootElement.GetProperty("sessions").GetProperty("unreadable").GetInt32());
+        Assert.True(report.RootElement.GetProperty("gainArchive").TryGetProperty("error", out _));
+        foreach (var path in new[] { session, archive })
+        {
+            Assert.Equal("{broken", File.ReadAllText(path));
+            Assert.Equal("original evidence", File.ReadAllText(path + ".corrupt"));
+        }
+    }
+
+    [Fact]
+    public void Export_shares_one_sample_and_recent_history_across_formats_even_without_the_catalog()
+    {
+        var at = new DateTime(2026, 7, 10, 9, 0, 0, DateTimeKind.Utc);
+        var dir = Path.Combine(_baseDir, "sessions");
+        Directory.CreateDirectory(dir);
+        foreach (var i in new[] { 1, 6, 3, 4, 2, 7, 5 })
+        {
+            var time = at.AddMinutes(i);
+            var session = new PerformanceSession(Guid.NewGuid().ToString("N"), "Run" + i, time, null, 1, 1,
+                [new(time, 30, 40, i, 1024)]);
+            File.WriteAllText(Path.Combine(dir, session.Id + ".json"), JsonSerializer.Serialize(session));
+        }
+        File.WriteAllText(Path.Combine(dir, "_active.json"), "not history");
+        var reads = 0;
+        MetricsSampler? sampler = null;
+        var sources = new DiagnosticSources(_baseDir)
+        {
+            CreateSampler = () => sampler = new MetricsSampler(null, 1,
+                () => new MetricSample(at, null, null, 40 + ++reads, null, null)),
+            CatalogCount = () => throw new UnauthorizedAccessException("not-for-export")
+        };
+        for (int n = 1; n <= 2; n++)
+        {
+            var result = DiagnosticReportExporter.ExportTo(Path.Combine(_baseDir, "coherent.zip"), sources);
+            Assert.Equal(n, reads);
+            Assert.Throws<ObjectDisposedException>(() => sampler!.SampleOnce());
+            using var zip = ZipFile.OpenRead(result);
+            using var report = JsonDocument.Parse(Read(zip, "report.json"));
+            var vram = report.RootElement.GetProperty("vram");
+            Assert.Equal(40 + n, vram.GetProperty("gpuPercent").GetInt32());
+            Assert.Equal(at, vram.GetProperty("sampledAt").GetDateTime());
+            Assert.Equal("system-metrics", vram.GetProperty("source").GetString());
+            var markdown = Read(zip, "概览.md");
+            Assert.Contains($"{40 + n}%", markdown);
+            Assert.DoesNotContain("not-for-export", markdown);
+            var sessions = report.RootElement.GetProperty("sessions");
+            Assert.Equal(0, sessions.GetProperty("unreadable").GetInt32());
+            Assert.Equal(5, sessions.GetProperty("count").GetInt32());
+            using var summary = JsonDocument.Parse(Read(zip, "sessions-summary.json"));
+            var recent = sessions.GetProperty("recent").EnumerateArray().ToList();
+            Assert.Equal(5, summary.RootElement.GetArrayLength());
+            Assert.Equal(5, recent.Count);
+            for (int i = 0; i < 5; i++)
+            {
+                var row = summary.RootElement[i];
+                Assert.Equal($"Run{7 - i}", recent[i].GetProperty("Name").GetString());
+                Assert.Contains($"Run{7 - i}", markdown);
+                Assert.Equal(recent[i].GetProperty("Id").GetString(), row.GetProperty("Id").GetString());
+                Assert.Equal(JsonValueKind.Null, row.GetProperty("EndedAt").ValueKind);
+                Assert.Equal(1, row.GetProperty("Samples").GetInt32());
+                Assert.Equal(7 - i, row.GetProperty("Summary").GetProperty("Gpu").GetProperty("Avg").GetInt32());
+            }
+        }
+    }
+
+    [Fact]
+    public void Failed_probe_is_not_retried_and_does_not_remove_recovery_receipts()
+    {
+        var attempts = 0;
+        var result = DiagnosticReportExporter.ExportTo(Path.Combine(_baseDir, "failure.zip"),
+            new DiagnosticSources(_baseDir)
+            {
+                CreateSampler = () =>
+                {
+                    attempts++;
+                    throw new IOException(@"C:\Users\Aether\Private\details.txt");
+                }
+            });
+        Assert.Equal(1, attempts);
+        using var zip = ZipFile.OpenRead(result);
+        var json = Read(zip, "report.json");
+        Assert.DoesNotContain("Aether", json);
+        using var report = JsonDocument.Parse(json);
+        Assert.True(report.RootElement.GetProperty("vram").TryGetProperty("error", out _));
+        foreach (var file in new[] { "update-recovery.json", "operation-diagnostics.json" })
+        {
+            using var receipt = JsonDocument.Parse(Read(zip, file));
+            Assert.Equal(JsonValueKind.Object, receipt.RootElement.ValueKind);
+        }
+    }
+
+    private static string Read(ZipArchive zip, string file)
+    {
+        using var reader = new StreamReader(Assert.Single(zip.Entries, e => e.FullName == file).Open(), Encoding.UTF8);
+        return reader.ReadToEnd();
     }
 
     [Fact]
