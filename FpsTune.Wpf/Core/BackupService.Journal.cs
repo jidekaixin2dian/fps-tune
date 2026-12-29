@@ -132,10 +132,9 @@ public static partial class BackupService
             RecordFingerprint = RecordFingerprint(record)
         };
         var json = RecoveryValueGuard.Check(JsonSerializer.Serialize(marker, new JsonSerializerOptions { WriteIndented = true }));
-        var bytes = Encoding.UTF8.GetBytes(json);
         // A journal created since our initial check belongs to another operation.
-        PublishImportedFile(RestoreJournalPath(), bytes);
-        return bytes;
+        AtomicFile.WriteAllTextDurable(RestoreJournalPath(), json, new UTF8Encoding(false), overwrite: false);
+        return Encoding.UTF8.GetBytes(json);
     }
 
     private static void PersistRestoreProgress(string file, string json)

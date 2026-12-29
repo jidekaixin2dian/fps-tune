@@ -156,6 +156,25 @@ public sealed class PowerPlanRecoveryTests : IDisposable
     }
 
     [Fact]
+    public void A_journal_created_during_preflight_is_not_replaced_by_the_next_restore()
+    {
+        Assert.True(Apply().Ok);
+        _writes.Clear();
+        var original = File.ReadAllBytes(_file);
+        var other = "{\"RecordIndex\":7}"u8.ToArray();
+        NativePowerSettings.FingerprintOverride = _ =>
+        {
+            File.WriteAllBytes(Journal, other);
+            return _fingerprint;
+        };
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(_file, ["power-ultimate"]).Failures);
+        Assert.Equal(other, File.ReadAllBytes(Journal));
+        Assert.Equal(original, File.ReadAllBytes(_file));
+        Assert.Empty(_writes);
+        Assert.True(_exists);
+    }
+
+    [Fact]
     public void A_new_journal_arriving_during_confirmation_is_never_unlocked_or_overwritten()
     {
         LoseDeleteReceipt();
