@@ -85,14 +85,7 @@ public sealed class PerformanceSessionService : IDisposable
     private void NotifyLiveFpsReset() => Notify(LiveFpsReset);
     private void NotifyStateChanged() => Notify(StateChanged);
 
-    private static void Notify(Action? observers)
-    {
-        foreach (var observer in Delegate.EnumerateInvocationList(observers))
-        {
-            try { observer(); }
-            catch (Exception ex) { ErrorLog.Write("session-observer", ex); }
-        }
-    }
+    private static void Notify(Action? observers) => SessionNotifications.Publish(observers, "session-observer");
 
     internal void RequestLiveFps(bool enabled) => SetLiveFpsSubscription("hud", enabled, includeStandalone: true);
 

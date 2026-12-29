@@ -72,6 +72,116 @@ public sealed class SessionLifecycleTests : IDisposable
     private static SessionFpsRecorder NoFps() => new(findPresentMon: () => null);
 
     [Fact]
+    public async Task Changing_other_game_selections_preserves_the_owned_recording_and_baselines_new_targets()
+    {
+        var game = Path.Combine(_directory.FullName, "Game.exe");
+        var other = Path.Combine(_directory.FullName, "Other.exe");
+        var settings = new AppSettings
+        {
+            GameTimerBoostEnabled = true,
+            AutoRecordEnabled = true, AutoRecordGames = [game],
+            AutoProfileEnabled = true, AutoProfileBindings = [new() { ExePath = game }]
+        };
+        var clock = new Clock();
+        var feed = new Feed();
+        using var session = new PerformanceSessionService((_, _) => feed, NoFps, null, false, clock);
+        var extraProbes = 0;
+        using var automatic = new AutoPerformanceSessionService(session,
+            () => (settings.AutoRecordEnabled, settings.AutoRecordGames),
+            _ => { extraProbes++; return new(null); }, () => false);
+        var run = new GameProcessRun(123, 456);
+        async Task Cycle(GameProcessObservation observation)
+        {
+            int gameProbes = 0;
+            var frame = new SessionFrame(settings, false,
+                () => [new("fixture", game, "Game", DateTime.UnixEpoch)],
+                path =>
+                {
+                    if (path == other) return new(new(321, 654)); // already running when selected
+                    gameProbes++;
+                    return observation;
+                });
+            await automatic.RetireAsync(frame);
+            await automatic.PollAsync(frame);
+            Assert.Equal(1, gameProbes);
+            Assert.Equal(0, extraProbes);
+        }
+
+        await Cycle(new(null));
+        await Cycle(new(run));
+        Assert.Equal(game, automatic.RecordingPath);
+        feed.Publish();
+        var owned = session.RunId;
+        settings.AutoRecordGames.Add(other);
+        await Cycle(new(null, Reliable: false));
+        Assert.True(session.IsRunning);
+        Assert.Equal(owned, session.RunId);
+        Assert.Empty(PerformanceSessionStore.LoadHistory());
+        clock.Ticks = TimeSpan.FromSeconds(5);
+        await Cycle(new(run));
+        feed.Publish();
+        await Cycle(new(null));
+        Assert.False(session.IsRunning);
+        Assert.Equal(2, Assert.Single(PerformanceSessionStore.LoadHistory()).Summary.SampleCount);
+        settings.AutoRecordGames.Remove(game);
+        await Cycle(new(null));
+        Assert.False(session.IsRunning);
+    }
+
+    [Fact]
+    public async Task A_busy_launch_survives_an_unrelated_setting_change_and_pause_never_stops_manual_work()
+    {
+        var game = Path.Combine(_directory.FullName, "Game.exe");
+        var options = new AppSettings { AutoRecordEnabled = true, AutoRecordGames = [game] };
+        var busy = false;
+        using var session = new PerformanceSessionService((_, _) => new Feed(), NoFps);
+        using var automatic = new AutoPerformanceSessionService(session,
+            () => (true, options.AutoRecordGames), busy: () => busy);
+        SessionFrame Frame(GameProcessRun? run) => new(options, false, probe: path => new(path == game ? run : null));
+        await automatic.PollAsync(Frame(null));
+        var instance = new GameProcessRun(23, 123);
+        busy = true;
+        await automatic.PollAsync(Frame(instance));
+        Assert.False(session.IsRunning);
+        options.AutoRecordGames.Add(Path.Combine(_directory.FullName, "Other.exe"));
+        busy = false;
+        await automatic.PollAsync(Frame(instance));
+        Assert.Equal(game, automatic.RecordingPath);
+        await session.StopAsync(save: false);
+        Assert.True(session.Start("manual"));
+        var manual = session.RunId;
+        await automatic.RetireAsync(new SessionFrame(options, true));
+        Assert.True(session.IsRunning);
+        Assert.Equal(manual, session.RunId);
+        Assert.Null(automatic.RecordingPath);
+        await session.StopAsync(save: false);
+        await automatic.PollAsync(Frame(instance));
+        Assert.False(session.IsRunning);
+    }
+
+    [Fact]
+    public async Task Broken_preview_observers_do_not_interrupt_guard_status_or_the_recorders_frame_stream()
+    {
+        var game = Path.Combine(_directory.FullName, "Game.exe");
+        using var session = new PerformanceSessionService((_, _) => new Feed(), NoFps);
+        using var automatic = new AutoPerformanceSessionService(session,
+            () => (true, new[] { game }), probe: _ => new(null));
+        var observed = 0;
+        automatic.Changed += () => throw new InvalidOperationException("closed observer");
+        automatic.Changed += () => observed++;
+        await automatic.PollAsync();
+        Assert.Equal(1, observed);
+
+        var recorder = NoFps();
+        var frames = new List<double>();
+        recorder.FrameObserved += _ => throw new InvalidOperationException("closed preview");
+        recorder.FrameObserved += frames.Add;
+        recorder.ObserveFrame(8);
+        recorder.ObserveFrame(12);
+        Assert.Equal(new double[] { 8, 12 }, frames);
+    }
+
+    [Fact]
     public async Task Live_reader_drains_before_new_session_capture_and_attach_time_follows_the_session_clock()
     {
         var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

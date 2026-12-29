@@ -203,14 +203,7 @@ internal sealed class LiveHudFpsMonitor : ILiveHudFpsMonitor
         Stop();
     }
 
-    private static void Notify(Action? observers)
-    {
-        foreach (var observer in Delegate.EnumerateInvocationList(observers))
-        {
-            try { observer(); }
-            catch (Exception ex) { ErrorLog.Write("hud-observer", ex); }
-        }
-    }
+    private static void Notify(Action? observers) => SessionNotifications.Publish(observers, "hud-observer");
 
     private void NotifyReset()
     {

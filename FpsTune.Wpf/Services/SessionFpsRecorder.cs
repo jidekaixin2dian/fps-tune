@@ -90,6 +90,8 @@ public sealed class SessionFpsRecorder
     /// <summary>Fires when live stderr or early child exit changes the capture availability state.</summary>
     internal event Action? StateChanged;
 
+    private void NotifyStateChanged() => SessionNotifications.Publish(StateChanged, "recorder-observer");
+
     internal void ObserveFrame(double ms) => ObserveFrame(_current, ms);
 
     private void ObserveFrame(Recording run, double ms)
@@ -97,9 +99,14 @@ public sealed class SessionFpsRecorder
         if (run.Stopping || !ReferenceEquals(_current, run)) return;
         if (Interlocked.Increment(ref run.FrameCount) == 1 &&
             Interlocked.CompareExchange(ref run.Reason, null, "Str.FpsReasonEventsLost") == "Str.FpsReasonEventsLost")
-            StateChanged?.Invoke();
+            NotifyStateChanged();
         run.Live.Add(ms);
-        FrameObserved?.Invoke(ms);
+        foreach (var observer in Delegate.EnumerateInvocationList(FrameObserved))
+        {
+            if (run.Stopping || !ReferenceEquals(_current, run)) break;
+            try { observer(ms); }
+            catch { /* A closed preview must not abort capture or cause per-frame disk I/O. */ }
+        }
     }
 
     public SessionFpsRecorder(
@@ -245,7 +252,7 @@ public sealed class SessionFpsRecorder
                         Volatile.Write(ref run.Aborted, reason);
                         run.Live.Clear();
                         run.Terminate(_kill);
-                        if (!run.Stopping) StateChanged?.Invoke();
+                        if (!run.Stopping) NotifyStateChanged();
                     }
                     await CaptureOutputAsync(process.StandardOutput, output, MaxOutputBytes, MaxOutputLines,
                         () => Abort("Str.FpsReasonLimit"), ms => ObserveFrame(run, ms),
@@ -413,12 +420,12 @@ public sealed class SessionFpsRecorder
             if (permissionDenied && !hadPermission && !run.Stopping)
             {
                 Volatile.Write(ref run.Reason, "Str.FpsReasonNoPermission");
-                StateChanged?.Invoke();
+                NotifyStateChanged();
             }
             else if (lostEvents > 0 && !hadLoss && !permissionDenied && Volatile.Read(ref run.FrameCount) == 0 && !run.Stopping)
             {
                 Volatile.Write(ref run.Reason, "Str.FpsReasonEventsLost");
-                StateChanged?.Invoke();
+                NotifyStateChanged();
             }
         }
         await LiveFrameStream.ReadDiagnosticsAsync(process.StandardError, ClassifyLine).ConfigureAwait(false);
@@ -435,7 +442,7 @@ public sealed class SessionFpsRecorder
             if (Volatile.Read(ref run.Reason) != key)
             {
                 Volatile.Write(ref run.Reason, key);
-                StateChanged?.Invoke();
+                NotifyStateChanged();
             }
         }
         return reason;

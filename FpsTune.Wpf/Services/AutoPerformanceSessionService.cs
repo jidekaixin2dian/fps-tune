@@ -17,12 +17,12 @@ internal sealed class AutoPerformanceSessionService : IDisposable
     internal Action? RequestUpdate { get; set; }
     private readonly Dictionary<string, GameProcessRun?> _observed = new(StringComparer.OrdinalIgnoreCase);
     private (Guid Id, string Path, GameProcessRun Run)? _owned;
-    private string _signature = "";
+    private string[] _selected = [];
     private int _generation;
     private bool _polling, _refreshPending, _disposed, _uncertain;
     internal event Action? Changed;
     internal string Status { get; private set; } = Str.T("Str.AutoRecordOff");
-    internal bool IsObserving => !_disposed && _options().Enabled && _options().Paths.Count != 0;
+    internal bool IsObserving => !_disposed && _options() is { Enabled: true, Paths.Count: > 0 };
     internal string? RecordingPath => _owned is { } owned && _session.IsRunning && _session.RunId == owned.Id ? owned.Path : null;
 
     internal AutoPerformanceSessionService(PerformanceSessionService session,
@@ -63,7 +63,7 @@ internal sealed class AutoPerformanceSessionService : IDisposable
     {
         if (frame.Paused)
         {
-            _signature = "";
+            _selected = [];
             _observed.Clear();
             await SaveOwnedAsync();
             SetStatus(Str.T("Str.GuardPaused"));
@@ -83,17 +83,25 @@ internal sealed class AutoPerformanceSessionService : IDisposable
         var generation = _generation;
         try
         {
-            var options = _options(); var paths = NormalizePaths(options.Paths);
-            var signature = options.Enabled + "|" + string.Join("|", paths.Select(p => p.ToUpperInvariant()));
+            var options = _options();
+            var paths = options.Enabled ? NormalizePaths(options.Paths) : [];
             if (_owned is { } owned && (!_session.IsRunning || _session.RunId != owned.Id))
             { _owned = null; SetStatus(Str.T("Str.AutoRecordWaiting")); }
-            if (_signature != signature)
+            if (!_selected.SequenceEqual(paths, StringComparer.OrdinalIgnoreCase))
             {
-                if (_owned is not null) await SaveOwnedAsync();
+                // 只遗忘取消勾选的路径。保留其他游戏的录制归属、未知状态和忙时延后的启动边沿。
+                // 新勾选的游戏首次可靠观察仍只建立基线，不接管已经启动的进程。
+                if (_owned is { } selected && !paths.Contains(selected.Path, StringComparer.OrdinalIgnoreCase))
+                    await SaveOwnedAsync();
                 if (_disposed || generation != _generation) return;
-                _signature = signature; _observed.Clear();
-                _uncertain = false;
-                SetStatus(Str.T(options.Enabled ? "Str.AutoRecordWaiting" : "Str.AutoRecordOff"));
+                foreach (var removed in _selected.Except(paths, StringComparer.OrdinalIgnoreCase))
+                    _observed.Remove(removed);
+                _selected = paths;
+                if (_owned is null)
+                {
+                    _uncertain = false;
+                    if (paths.Length != 0) SetStatus(Str.T("Str.AutoRecordWaiting"));
+                }
             }
             if (!options.Enabled || paths.Length == 0)
             {
@@ -173,7 +181,12 @@ internal sealed class AutoPerformanceSessionService : IDisposable
         return (Str.T("Str.AutoRecordSummaryTitle"),
             Str.T("Str.AutoRecordSummary", saved.Name, fps.AvgFps, fps.P1Low, fps.Stutters, minutes));
     }
-    private void SetStatus(string text) { if (Status == text) return; Status = text; Changed?.Invoke(); }
+    private void SetStatus(string text)
+    {
+        if (Status == text) return;
+        Status = text;
+        SessionNotifications.Publish(Changed, "auto-record-observer");
+    }
     public void Dispose() { _disposed = true; _generation++; }
 
     internal static GameProcessObservation ObserveProcess(string path)

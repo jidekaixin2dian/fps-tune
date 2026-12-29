@@ -180,13 +180,13 @@ internal sealed class GameSessionOrchestrator : IDisposable
             var previous = Status;
             Status = new(paused, pending, Fullscreen.Applied || Foreground.AppliedRuleKey is not null,
                 Automation.RefreshEngaged, bg.Count, bg.EcoCount, bg.Unavailable, Recording.RecordingPath);
-            if (scan || previous != Status) Changed?.Invoke();
+            if (scan || previous != Status) SessionNotifications.Publish(Changed, "guard-observer");
         }
         catch (Exception ex)
         {
             Status = Status with { Pending = true, Paused = paused };
             FailureLog.Record("session.orchestrate", ex);
-            Changed?.Invoke();
+            SessionNotifications.Publish(Changed, "guard-observer");
         }
         finally
         {
