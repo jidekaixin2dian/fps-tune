@@ -16,23 +16,30 @@ public partial class GpuLivePanel : UserControl
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(2);
     private DispatcherTimer? _timer;
     private bool _busy;
+    private bool _visible;
+    private int _visibilityRevision;
 
     public GpuLivePanel()
     {
         InitializeComponent();
-        Loaded += (_, _) =>
-        {
-            if (IsVisible) Refresh();
-            SyncTimer();
-        };
-        IsVisibleChanged += (_, _) => SyncTimer();
-        Unloaded += (_, _) => StopTimer();
+        Loaded += (_, _) => SetVisible(IsVisible);
+        IsVisibleChanged += (_, _) => SetVisible(IsLoaded && IsVisible);
+        Unloaded += (_, _) => SetVisible(false);
+    }
+
+    private void SetVisible(bool visible)
+    {
+        if (visible == _visible) return;
+        _visible = visible;
+        _visibilityRevision++;
+        if (visible) _ = RefreshAsync(allowCache: true);
+        SyncTimer();
     }
 
     /// <summary>按开关起停轮询；离开页面时无论开关如何都停。</summary>
     private void SyncTimer()
     {
-        if (AutoRefreshToggle?.IsChecked != true || !IsLoaded || !IsVisible)
+        if (AutoRefreshToggle?.IsChecked != true || !_visible)
         {
             StopTimer();
             return;
@@ -58,19 +65,26 @@ public partial class GpuLivePanel : UserControl
     private void Refresh_Click(object sender, RoutedEventArgs e) => Refresh();
 
     /// <summary>采一次并刷新界面；internal 供用例直接驱动。</summary>
-    internal async void Refresh()
+    internal void Refresh() => _ = RefreshAsync(allowCache: false);
+
+    private async Task RefreshAsync(bool allowCache)
     {
         if (_busy) return;
+        var revision = _visibilityRevision;
         _busy = true;
         try
         {
             var snapshot = GpuTelemetryService.ReadOverride is { } injected ? injected()
-                : await Task.Run(() => GpuTelemetryService.Read(allowCache: false));
-            if (IsLoaded || GpuTelemetryService.ReadOverride is not null) Apply(snapshot);
+                : await Task.Run(() => GpuTelemetryService.Read(allowCache));
+            if (revision == _visibilityRevision && (_visible || GpuTelemetryService.ReadOverride is not null))
+                Apply(snapshot);
         }
+        catch (Exception ex) { ErrorLog.Write("gpu-panel", ex); }
         finally
         {
             _busy = false;
+            // A new view may have requested a refresh while an old driver call was draining.
+            if (_visible && revision != _visibilityRevision) _ = RefreshAsync(allowCache: true);
         }
     }
 

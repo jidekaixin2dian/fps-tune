@@ -40,6 +40,21 @@ public sealed class SessionFpsTests
     }
 
     [Fact]
+    public async Task During_drain_only_pre_cutoff_QPC_rows_can_affect_saved_frames_or_chain_selection()
+    {
+        var text = string.Join('\n', new[] { "FrameTime,SwapChainAddress,CPUStartQPCTimeInMs" }
+            .Concat(Enumerable.Range(1, 40).Select(i => $"8,0x1,{i * 8}"))
+            .Concat(["250,0x1,321", "90,0x1,NA", "80,0x2,330", "80,0x2,410", "80,0x2,490"]));
+        using var output = new MemoryStream();
+        await SessionFpsRecorder.CaptureOutputAsync(new StringReader(text), output, 8192, 100,
+            () => Assert.Fail("unexpected limit"), ambiguous: () => Assert.Fail("late chain"),
+            admit: qpc => qpc is > 0 and <= 320);
+        var stats = FrameTimeStats.Parse(System.Text.Encoding.UTF8.GetString(output.ToArray()).Split('\n')).Frame;
+        Assert.Equal(40, stats!.Samples);
+        Assert.Equal(125, stats.AvgFps);
+    }
+
+    [Fact]
     public async Task Compact_capture_rejects_unknown_columns_and_accepts_exact_limit_and_final_record()
     {
         using var invalid = new MemoryStream();
@@ -135,6 +150,55 @@ public sealed class SessionFpsTests
             findGameProcess: _ => null);
         Assert.False(rec.Start(gamePath: null));
         Assert.Equal("Str.FpsReasonNoGameProcess", rec.UnavailableReasonKey);
+    }
+
+    [Fact]
+    public async Task Recorder_cannot_launch_a_replacement_while_previous_stop_is_draining()
+    {
+        using var stopping = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var expired = false;
+        var starts = 0;
+        var kills = 0;
+        var recorder = new SessionFpsRecorder(() => "fixture", _ => Process.GetCurrentProcess(),
+            _ => { starts++; return new FakeProcess(); }, _ => Task.FromResult(MakeCsv(40)), _ =>
+            {
+                Interlocked.Increment(ref kills);
+                stopping.Set();
+                if (!release.Wait(TimeSpan.FromSeconds(5))) expired = true;
+            });
+        Assert.True(recorder.Start("first"));
+        // A deliberately blocking fake must not consume the worker needed to release it.
+        var pending = Task.Factory.StartNew(() => recorder.Stop(), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        try
+        {
+            Assert.True(stopping.Wait(TimeSpan.FromSeconds(5)));
+            Assert.False(recorder.Start("too early"));
+            Assert.Equal(1, starts);
+        }
+        finally { release.Set(); }
+        Assert.Equal(40, (await pending.WaitAsync(TimeSpan.FromSeconds(5)))!.Samples);
+        Assert.False(expired);
+        Assert.True(recorder.Start("second"));
+        Assert.Equal(40, recorder.Stop()!.Samples);
+        Assert.Equal(2, starts);
+        Assert.Equal(2, kills);
+    }
+
+    [Fact]
+    public void Failed_output_setup_and_failed_termination_cannot_leave_a_stuck_recorder()
+    {
+        var attempts = 0;
+        var recorder = new SessionFpsRecorder(() => "fixture", _ => Process.GetCurrentProcess(),
+            _ => new FakeProcess(), _ => ++attempts == 1 ? throw new IOException("pipe") : Task.FromResult(MakeCsv(40)),
+            _ => { if (attempts == 1) throw new IOException("already stopped"); });
+        Assert.False(recorder.Start("failure"));
+        Assert.False(recorder.IsAttached);
+        Assert.NotNull(recorder.UnavailableReasonKey);
+        Assert.True(recorder.Start("retry"));
+        Assert.Equal(40, recorder.Stop()!.Samples);
+        Assert.Null(recorder.UnavailableReasonKey);
     }
 
     [Fact]

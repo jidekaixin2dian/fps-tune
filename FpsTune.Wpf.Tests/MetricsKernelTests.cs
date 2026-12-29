@@ -171,6 +171,48 @@ public class MetricsKernelTests
     }
 
     [Fact]
+    public void Synchronous_probe_isolated_from_a_faulty_subscriber_and_late_publications()
+    {
+        var sample = new MetricSample(DateTime.Now, 25, 60, null, null, null);
+        using var sampler = new MetricsSampler(null, 3, () => sample);
+        MetricSample? seen = null;
+        sampler.Sampled += _ => throw new InvalidOperationException();
+        sampler.Sampled += item => seen = item;
+
+        Assert.Same(sample, sampler.SampleOnce());
+        Assert.Same(sample, seen);
+        sampler.Dispose();
+        sampler.PublishExternal(sample, new Dictionary<string, string> { ["gpu"] = "stale" });
+        Assert.Empty(sampler.Buffer);
+        Assert.Empty(sampler.UnavailableReasons);
+    }
+
+    [Fact]
+    public async Task Disposing_during_a_synchronous_probe_does_not_repopulate_the_buffer()
+    {
+        using var release = new ManualResetEventSlim();
+        using var entered = new ManualResetEventSlim();
+        using var sampler = new MetricsSampler(null, 1, () =>
+        {
+            entered.Set();
+            if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+            return new(DateTime.Now, 10, 20, null, null, null);
+        });
+        // The blocked probe must not occupy the only worker that can release it.
+        var pending = Task.Factory.StartNew(sampler.SampleOnce, CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            sampler.Dispose();
+            Assert.False(pending.IsCompleted);
+        }
+        finally { release.Set(); }
+        await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Empty(sampler.Buffer);
+    }
+
+    [Fact]
     public void Sampler_throws_ObjectDisposed_after_dispose()
     {
         var sampler = new MetricsSampler();

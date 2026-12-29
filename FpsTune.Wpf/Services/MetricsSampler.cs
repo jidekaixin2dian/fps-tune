@@ -21,7 +21,7 @@ public sealed record MetricSample(
 /// 生命周期归调用方所有：Start/Stop 可重复，Dispose 释放全部计数器与计时器；
 /// 缓冲区有界（capacity），不会无限增长。
 /// </summary>
-public sealed class MetricsSampler : IDisposable
+public sealed class MetricsSampler : ISessionSampler
 {
     private TimeSpan _interval;
     private readonly int _capacity;
@@ -30,8 +30,11 @@ public sealed class MetricsSampler : IDisposable
     private readonly Dictionary<string, string> _unavailable = new();
     private IReadOnlyDictionary<string, string> _publishedReasons = new Dictionary<string, string>();
     private readonly object _counterGate = new();
-    private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
+    private readonly object _publicationGate = new();
+    // Capture/diagnostics call SampleOnce on pooled threads. Only a UI consumer needs a dispatcher.
+    private Dispatcher? _dispatcher = CurrentUiDispatcher();
     private readonly Func<MetricSample>? _readOverride;
+    private Func<DateTime>? _sessionTimestamp;
     private int _sampling;
     private int _generation;
     private double? _publishedVramTotal;
@@ -43,7 +46,17 @@ public sealed class MetricsSampler : IDisposable
     private bool _vramTotalQueried;
     private int _disposed;
 
-    /// <summary>新样本产生时触发（DispatcherTimer 保证在创建线程上回调）。</summary>
+    private static Dispatcher? CurrentUiDispatcher()
+    {
+        if (!OperatingSystem.IsWindows() || Dispatcher.FromThread(Thread.CurrentThread) is not { } current)
+            return null;
+        // A DispatcherObject can create a dispatcher on a worker that never pumps.
+        // Only a WPF synchronization context, Application or explicit Start owns publication.
+        return SynchronizationContext.Current is DispatcherSynchronizationContext ||
+            ReferenceEquals(current, System.Windows.Application.Current?.Dispatcher) ? current : null;
+    }
+
+    /// <summary>定时采样和有所属 Dispatcher 的异步采样在其上发布。独立后台读取不创建消息循环。</summary>
     public event Action<MetricSample>? Sampled;
     internal bool HasSubscribers => Sampled is not null;
 
@@ -84,6 +97,12 @@ public sealed class MetricsSampler : IDisposable
     /// <summary>GPU 专用显存容量（字节）；0 = 未能可靠取得。</summary>
     public double? VramTotalBytes => _publishedVramTotal;
 
+    void ISessionSampler.Start(Func<DateTime> timestamp)
+    {
+        _sessionTimestamp = timestamp;
+        Start();
+    }
+
     public void Start()
     {
         if (Volatile.Read(ref _disposed) != 0)
@@ -92,6 +111,7 @@ public sealed class MetricsSampler : IDisposable
         if (_timer is null)
         {
             var timer = new DispatcherTimer { Interval = _interval };
+            Volatile.Write(ref _dispatcher, timer.Dispatcher);
             timer.Tick += async (_, _) => await SampleOnceAsync();
             _timer = timer;
         }
@@ -125,6 +145,10 @@ public sealed class MetricsSampler : IDisposable
         var generation = Volatile.Read(ref _generation);
         try
         {
+            // CurrentDispatcher creates a dispatcher if none exists. A standalone worker
+            // has no message pump and would wait forever for its own queued callback.
+            if (_dispatcher is null && CurrentUiDispatcher() is { } owner)
+                Interlocked.CompareExchange(ref _dispatcher, owner, null);
             var result = await Task.Run(() =>
             {
                 lock (_counterGate)
@@ -134,31 +158,47 @@ public sealed class MetricsSampler : IDisposable
                     return ((MetricSample?)ReadSample(), new Dictionary<string, string>(_unavailable));
                 }
             }).ConfigureAwait(false);
-            if (result.Item1 is null || _dispatcher.HasShutdownStarted) return;
-            await _dispatcher.InvokeAsync(() =>
+            if (result.Item1 is null) return;
+            void Commit()
             {
                 if (Volatile.Read(ref _disposed) == 0 && generation == Volatile.Read(ref _generation))
                     Publish(result.Item1, result.Item2);
-            });
+            }
+            var dispatcher = Volatile.Read(ref _dispatcher);
+            if (dispatcher is null) Commit();
+            else if (!dispatcher.HasShutdownStarted) await dispatcher.InvokeAsync(Commit);
         }
-        catch (OperationCanceledException) when (_dispatcher.HasShutdownStarted) { }
+        catch (OperationCanceledException) when (_dispatcher?.HasShutdownStarted == true) { }
         finally { Interlocked.Exchange(ref _sampling, 0); }
     }
 
-    private MetricSample ReadSample()
+    // A capture owns its sampler. It needs a single reading, without a second history or UI publication.
+    internal MetricSample ReadContext(bool includeGpu)
     {
-        if (_readOverride is not null) return _readOverride();
-        var now = DateTime.Now;
-        var vramUsed = ReadVramUsedBytes();
+        lock (_counterGate)
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+            return ReadSample(includeGpu);
+        }
+    }
+
+    private MetricSample ReadSample(bool includeGpu = true)
+    {
+        if (_readOverride is not null)
+        {
+            var sample = _readOverride();
+            return includeGpu ? sample : sample with { GpuPercent = null, VramUsedBytes = null, VramTotalBytes = null };
+        }
+        var now = _sessionTimestamp?.Invoke() ?? DateTime.Now;
+        var vramUsed = includeGpu ? ReadVramUsedBytes() : null;
 
         return new MetricSample(
             now,
             ReadCpuPercent(),
             ReadMemoryPercent(),
-            ReadGpuPercent(),
+            includeGpu ? ReadGpuPercent() : null,
             vramUsed,
-            ReadVramTotalBytes());
-
+            includeGpu ? ReadVramTotalBytes() : null);
     }
 
     // 单独取整机 GPU 数据，不启动计时器，也不打开 CPU 计数器。
@@ -168,23 +208,28 @@ public sealed class MetricsSampler : IDisposable
 
     private void Publish(MetricSample sample, IReadOnlyDictionary<string, string> reasons)
     {
-        _publishedReasons = reasons;
-        _publishedVramTotal = sample.VramTotalBytes;
-        _buffer.Add(sample);
-        while (_buffer.Count > _capacity)
-            _buffer.RemoveAt(0);
-
-        try
+        // Dispose must not wait on the driver lock. Serialize just the short commit with disposal.
+        lock (_publicationGate)
         {
-            Sampled?.Invoke(sample);
+            if (Volatile.Read(ref _disposed) != 0) return;
+            _publishedReasons = reasons;
+            _publishedVramTotal = sample.VramTotalBytes;
+            _buffer.Add(sample);
+            if (_buffer.Count > _capacity) _buffer.RemoveAt(0);
         }
-        catch
+
+        foreach (var subscriber in Delegate.EnumerateInvocationList(Sampled))
         {
-            // 订阅方异常不应中断采样循环，也不应把 listener 伪装成缺失指标。
+            if (Volatile.Read(ref _disposed) != 0) break;
+            try { subscriber(sample); }
+            catch { /* A failing preview must not starve the remaining consumers. */ }
         }
     }
 
-    public void ClearBuffer() => _buffer.Clear();
+    public void ClearBuffer()
+    {
+        lock (_publicationGate) _buffer.Clear();
+    }
 
     public void Dispose()
     {
@@ -192,8 +237,12 @@ public sealed class MetricsSampler : IDisposable
             return;
         Stop();
         Sampled = null;
-        _buffer.Clear();
-        _publishedReasons = new Dictionary<string, string>();
+        lock (_publicationGate)
+        {
+            _buffer.Clear();
+            _publishedReasons = new Dictionary<string, string>();
+            _publishedVramTotal = null;
+        }
         // 不能在 UI 线程等待一次慢的驱动查询结束；计数器只在后台锁内释放。
         _ = Task.Run(() =>
         {

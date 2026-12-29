@@ -21,6 +21,10 @@ internal interface IDisplayModeApi
     IReadOnlyList<DisplayMode> Modes(IccDisplayInfo display);
     void Test(IccDisplayInfo display, DisplayMode mode);
     void Apply(IccDisplayInfo display, DisplayMode mode);
+
+    // A replay can advance the display's clock without sleeping on the CI worker.
+    long ModeTimestamp => System.Diagnostics.Stopwatch.GetTimestamp();
+    void WaitForModeRetry(int milliseconds) => Thread.Sleep(milliseconds);
 }
 
 /// <summary>Use only driver-enumerated modes. CDS_TEST never creates an NVIDIA custom mode.</summary>

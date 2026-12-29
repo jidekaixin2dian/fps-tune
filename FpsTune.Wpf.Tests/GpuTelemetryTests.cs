@@ -12,6 +12,78 @@ public class GpuTelemetryTests
     private const string RealLine =
         "NVIDIA GeForce RTX 5070 Ti Laptop GPU, 0, 3630, 12227, 54, 22.31, 115.00, 1575, 14001, [N/A], 0x0000000000000000";
 
+    private sealed class PreviewClock : TimeProvider
+    {
+        public long Ticks;
+        public override long GetTimestamp() => Ticks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+        public override DateTimeOffset GetUtcNow() => throw new InvalidOperationException("No wall clock for cache expiry");
+    }
+
+    [Fact]
+    public void Preview_expires_on_monotonic_time_and_explicit_refresh_is_always_fresh()
+    {
+        var clock = new PreviewClock();
+        var calls = 0;
+        var cache = new Services.GpuTelemetryService.PreviewCache(() =>
+            new(null, GpuVerdict.Unavailable, DateTimeOffset.UnixEpoch, (++calls).ToString()), clock);
+        var first = cache.Read(true);
+        clock.Ticks = Services.GpuTelemetryService.CacheWindow.Ticks - 1;
+        Assert.Same(first, cache.Read(true));
+        clock.Ticks++;
+        var next = cache.Read(true);
+        Assert.NotSame(first, next);
+        var manual = cache.Read(false);
+        Assert.NotSame(next, manual);
+        Assert.Same(manual, cache.Read(true));
+        Assert.Equal(3, calls);
+    }
+
+    [Fact]
+    public async Task Concurrent_unbound_previews_share_a_single_driver_query()
+    {
+        using var entered = new ManualResetEventSlim();
+        using var contending = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var calls = 0;
+        var cache = new Services.GpuTelemetryService.PreviewCache(() =>
+        {
+            Interlocked.Increment(ref calls);
+            entered.Set();
+            Assert.True(release.Wait(TimeSpan.FromSeconds(5)));
+            return Services.GpuTelemetrySnapshot.Unavailable("offline");
+        }, new PreviewClock());
+        // Neither side of the blocking handshake should depend on free thread-pool slots.
+        var first = Task.Factory.StartNew(() => cache.Read(true), CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Task<Services.GpuTelemetrySnapshot>[] waiting;
+        try
+        {
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            var second = Task.Factory.StartNew(() =>
+            {
+                contending.Set();
+                return cache.Read(true);
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            Assert.True(contending.Wait(TimeSpan.FromSeconds(5)));
+            Assert.False(second.IsCompleted);
+            waiting = [second, .. Enumerable.Range(0, 11).Select(_ => Task.Run(() => cache.Read(true)))];
+        }
+        finally { release.Set(); }
+        var result = await first.WaitAsync(TimeSpan.FromSeconds(5));
+        var previews = await Task.WhenAll(waiting).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.All(previews, snapshot => Assert.Same(result, snapshot));
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public void Counter_snapshot_keeps_the_original_sample_timestamp()
+    {
+        var captured = new DateTime(2025, 9, 2, 11, 30, 0, DateTimeKind.Local);
+        var result = Services.GpuTelemetryService.FromCounters(new(captured, null, null, 48, null, null));
+        Assert.Equal(new DateTimeOffset(captured), result.At);
+    }
+
     [Fact]
     public void Graphics_adapter_resolution_checks_pid_type_and_uniqueness()
     {

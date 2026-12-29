@@ -10,7 +10,7 @@ public sealed record OptimizationApplyResult(string Id, string Name, bool Ok, bo
 {
     internal OperationIssue? Issue { get; init; }
     internal WriteState Write => StateUncertain ? WriteState.Uncertain : Changed ? WriteState.Confirmed : WriteState.None;
-    internal bool NeedsRestart => (Changed || StateUncertain) && OptimizationCatalog.Items.Any(i => i.Id == Id && i.Reboot);
+    internal bool NeedsRestart => (Changed || StateUncertain) && OptimizationCatalog.MetadataFor(Id)?.Reboot == true;
 }
 
 public static partial class NativeOptimizationEngine
@@ -20,6 +20,16 @@ public static partial class NativeOptimizationEngine
     /// <summary>目标值与现值已经一致时的统一回执（键鼠缓冲与通用注册表写入共用）。</summary>
     private static string AlreadyDoneMessage => Str.T("Str.TweakAlreadyDone");
 
+    // Check the entire selection before capture. A mixed preset must not leave
+    // unrelated items applied if the user's driver queue settings were lost.
+    internal static void EnsureInputQueueSettings(IEnumerable<string> ids)
+    {
+        if ((SettingsService.SettingsFileUnreadable || SettingsService.UsingFallbackSettings ||
+                SettingsService.Current.InputQueueNeedsConfirmation) &&
+            ids.Any(id => InputQueueWriter.ItemIds.Contains(id, StringComparer.OrdinalIgnoreCase)))
+            throw new InvalidDataException(Str.T("Str.InputQueueSettingsUnreadable"));
+    }
+
     public static IReadOnlyList<OptimizationApplyResult> ApplyAll(IEnumerable<string> ids, string? gamePath,
         Func<string, IReadOnlyList<BackupRecord>>? beforeApply = null,
         Action<OptimizationApplyResult>? afterApply = null)
@@ -28,6 +38,7 @@ public static partial class NativeOptimizationEngine
         var results = new List<OptimizationApplyResult>();
         // 部分 Windows 版本停止 SysMain 后会改变压缩状态。先保存并设置压缩，逆序还原时先恢复服务。
         var ordered = ids.ToList();
+        EnsureInputQueueSettings(ordered);
         var service = ordered.IndexOf("sysmain-off");
         var compression = ordered.IndexOf(MemoryCompression.Id);
         if (service >= 0 && compression > service)
@@ -35,6 +46,16 @@ public static partial class NativeOptimizationEngine
             ordered.RemoveAt(compression);
             ordered.Insert(service, MemoryCompression.Id);
         }
+        // CPU options can precede the plan switch in catalog order. Apply the
+        // switch first so reverse recovery restores every index before deletion.
+        var switchIndex = ordered.IndexOf("power-ultimate");
+        var firstOption = ordered.FindIndex(PowerOption.TargetsPlan);
+        if (firstOption >= 0 && switchIndex > firstOption)
+        {
+            ordered.RemoveAt(switchIndex);
+            ordered.Insert(firstOption, "power-ultimate");
+        }
+        string? batchPlan = null;
         foreach (var id in ordered)
         {
             var def = OptimizationCatalog.Items.FirstOrDefault(x => x.Id == id);
@@ -51,7 +72,14 @@ public static partial class NativeOptimizationEngine
                 continue;
             }
 
+            var planOption = PowerOption.TargetsPlan(id);
+            if (planOption && switchIndex >= 0 && batchPlan is null)
+            {
+                results.Add(new(id, def.Name, false, false, true, Str.T("Str.PowerPlanSwitchRequired")));
+                continue;
+            }
             var stage = "precheck";
+            string? createdPlan = null;
             OptimizationApplyResult result;
             try
             {
@@ -66,6 +94,14 @@ public static partial class NativeOptimizationEngine
                 stage = "capture";
                 var records = beforeApply?.Invoke(id);
                 stage = "apply";
+                if (id == "power-ultimate") createdPlan = records?.FirstOrDefault()?.CreatedPlanGuid;
+                if (planOption && records?.FirstOrDefault() is { } option)
+                {
+                    if (option.Id != id || option.TargetPlanGuid is null ||
+                        batchPlan is not null && !batchPlan.Equals(option.TargetPlanGuid, StringComparison.OrdinalIgnoreCase))
+                        throw new BeforeWriteConflict();
+                    batchPlan ??= option.TargetPlanGuid;
+                }
                 var (ok, changed, skipped, message) = ApplyOne(def, gamePath, records);
                 result = new(id, def.Name, ok, changed, skipped,
                     RecoveryValueGuard.ContainsCredential(message) ? Str.T("Str.OptFailUnknown") : message);
@@ -85,6 +121,10 @@ public static partial class NativeOptimizationEngine
                     result = Failure(def, ex, "finalize", result.Write != WriteState.None);
                 }
             }
+            // Do not let dependent items re-capture an unrelated plan after
+            // a failed, uncertain or unfinalized activation.
+            if (id == "power-ultimate")
+                batchPlan = result.Ok && !result.Skipped ? (result.Changed ? createdPlan : UltimatePowerGuid) : null;
             results.Add(result);
         }
 
@@ -298,7 +338,7 @@ public static partial class NativeOptimizationEngine
                 var power = PowerOption.For(item.Id);
                 if (backup?.TargetPlanGuid is null || backup.OldPowerValue is null)
                     throw new InvalidOperationException(Str.T("Str.PowerBackupTargetInvalid"));
-                return (true, power.Set(backup.TargetPlanGuid, power.Target), false, "");
+                return (true, power.Set(backup.TargetPlanGuid, power.Target, backup.OldPowerValue, backup.SavePowerIntent), false, "");
             case "power-tuning":
                 return ApplyPowerTuning(backup);
             case "pcie-aspm-off":
@@ -479,16 +519,24 @@ public static partial class NativeOptimizationEngine
     private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyPowerUltimate(BackupRecord? backup)
     {
         var active = NativeSystem.GetActivePowerSchemeGuid();
+        if (backup is not null && (active is null || !active.Equals(backup.OldActiveGuid, StringComparison.OrdinalIgnoreCase)))
+            throw new BeforeWriteConflict();
         if (string.Equals(active, UltimatePowerGuid, StringComparison.OrdinalIgnoreCase))
             return (true, false, false, "本就使用卓越性能电源计划");
 
-        if (backup?.CreatedPlanGuid is not { } newGuid || !Guid.TryParse(newGuid, out _))
-            throw new InvalidOperationException("A durable target plan is required.");
+        if (backup?.CreatedPlanGuid is not { } newGuid || backup.SaveCreatedPlanFingerprint is not { } saveIdentity)
+            throw new BeforeWriteConflict();
+        BackupService.ValidateRecord(backup);
         var dup = NativeSystem.Run("powercfg.exe", "-duplicatescheme", UltimatePowerGuid, newGuid);
         if (!dup.Success)
             throw new NativeExecutionException(dup);
 
         var rename = NativeSystem.Run("powercfg.exe", "-changename", newGuid, "FPS 帧律 · 卓越性能");
+        // Persist the exact plan we created before requesting a switch. A later
+        // timeout must never grant permission to delete whatever now has this GUID.
+        saveIdentity(NativePowerSettings.Fingerprint(newGuid));
+        if (!NativePowerSettings.RequireActiveGuid().Equals(active, StringComparison.OrdinalIgnoreCase))
+            throw new ReadbackFailure();
         var activate = NativeSystem.Run("powercfg.exe", "-setactive", newGuid);
         if (!activate.Success)
             throw new NativeExecutionException(activate, previousWrite: true);

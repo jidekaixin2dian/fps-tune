@@ -18,6 +18,7 @@ public enum FrameParseError
     TooManyFrames,
     TargetMismatch,
     AmbiguousSwapChain,
+    NoDisplayEvidence,
 }
 
 public sealed record FrameParseResult(
@@ -40,9 +41,11 @@ public sealed record FrameSeriesResult(
 public static class FrameTimeStats
 {
     internal const int MaxFrameCount = 2_000_000;
+    // Ignore a one-off surface lifetime or compositor transition.
+    internal const int MinActiveDisplayFrames = 3;
     internal const int MaxCsvLineChars = 16384;
     private static readonly string[] ColumnCandidates = ["msBetweenPresents", "FrameTime", "frame_time", "FPS"];
-    private const int MinFrames = 30;
+    internal const int MinFrames = 30;
 
     public static FrameParseResult Parse(IEnumerable<string> lines)
         => Parse(lines, CancellationToken.None, int.MaxValue);
@@ -62,13 +65,13 @@ public static class FrameTimeStats
         return new FrameParseResult(frame, null, frameTimes.Count, series.Header);
     }
 
+    // 最近秩 p99 的零基下标。样本量恰好是 100 的倍数时也要减一。
+    internal static int P99Index(int count) => (int)Math.Ceiling(count * 0.99) - 1;
+
     internal static FrameSummary Summarize(IReadOnlyList<double> frameTimes)
     {
         var sorted = frameTimes.OrderBy(v => v).ToList();
-        // 最近秩（nearest-rank）p99：第 ceil(0.99·N) 个值。旧式 floor(N·0.99) 在 N 恰为
-        // 100 的整倍数时多取一位（把第 99.99 位的值当 p99）；N<100 时 nearest-rank 本身
-        // 就是最差帧，这是秩百分位的小样本固有语义，不是实现问题。
-        var p99Ms = sorted[Math.Clamp((int)Math.Ceiling(sorted.Count * 0.99) - 1, 0, sorted.Count - 1)];
+        var p99Ms = sorted[P99Index(sorted.Count)];
         var avgMs = frameTimes.Average();
         var avgFps = 1000.0 / avgMs;
         var p1Fps = 1000.0 / p99Ms;
@@ -123,9 +126,9 @@ public static class FrameTimeStats
         return fields.ToArray();
     }
 
-    internal static int FindColumn(string[] header)
+    internal static int FindColumn(string[] header, params string[] candidates)
     {
-        foreach (var candidate in ColumnCandidates)
+        foreach (var candidate in candidates.Length == 0 ? ColumnCandidates : candidates)
         {
             var column = Array.FindIndex(header, h => h.Equals(candidate, StringComparison.OrdinalIgnoreCase));
             if (column >= 0) return column;
@@ -139,16 +142,33 @@ public static class FrameTimeStats
         for (var index = 0; NextField(line, ref position, out var field); index++)
         {
             if (index != column) continue;
-            if (!double.TryParse(field, NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
-                || !double.IsFinite(value) || value <= 0) return false;
-            milliseconds = isFps ? 1000.0 / value : value;
-            return double.IsFinite(milliseconds) && milliseconds > 0;
+            if (FrameDuration(field, isFps) is not { } value) return false;
+            milliseconds = value;
+            return true;
         }
         return false;
     }
 
+    internal static double? Number(ReadOnlySpan<char> value, bool positive = false) =>
+        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number)
+        && number >= 0 && (!positive || number > 0) ? number : null;
+
+    internal static double? FrameDuration(ReadOnlySpan<char> field, bool isFps)
+    {
+        if (Number(field, positive: true) is not { } value) return null;
+        var milliseconds = isFps ? 1000d / value : value;
+        return double.IsFinite(milliseconds) && milliseconds > 0 ? milliseconds : null;
+    }
+
+    internal static bool? Dropped(ReadOnlySpan<char> field)
+    {
+        if (field.SequenceEqual("1") || field.Equals("true", StringComparison.OrdinalIgnoreCase)) return true;
+        if (field.SequenceEqual("0") || field.Equals("false", StringComparison.OrdinalIgnoreCase)) return false;
+        return null;
+    }
+
     // PresentMon records are single-line. Commas inside quoted application/extra fields must not shift the frame column.
-    internal static bool NextField(ReadOnlySpan<char> line, ref int position, out ReadOnlySpan<char> field)
+    internal static bool NextField(ReadOnlySpan<char> line, scoped ref int position, out ReadOnlySpan<char> field)
     {
         field = default;
         if (position > line.Length) return false;

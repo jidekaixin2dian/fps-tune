@@ -12,7 +12,8 @@ $blocked = @(
     '.cursor/rules/plain', '.cursorrules', 'sub/file.mdc', 'WORK\file.cs', '.CURSOR\foo',
     'src/README.md', 'src\SKILL.md', 'doc with spaces.PDF', 'private.rst', 'private.adoc',
     'office.doc', 'office.docx', 'hidden.htm', 'hidden.html', 'work/archive.zip',
-    'dist/bundle.exe', 'review-output/log.txt', 'Nested\A.MDC', 'DOCS\2026\a.cs'
+    'dist/bundle.exe', 'review-output/log.txt', 'Nested\A.MDC', 'DOCS\2026\a.cs',
+    '"docs/file\tname.md"'
 )
 foreach ($item in $blocked) {
     $reported = $null

@@ -13,14 +13,44 @@ namespace FpsTune.Wpf.Core;
 public static class OptimizationCatalog
 {
     private static readonly object Gate = new();
-    private static CatalogData? _cache;
+    private static volatile CatalogData? _cache;
 
     private sealed class CatalogData
     {
-        public List<OptimizationItemDefinition> Items { get; init; } = new();
-        public List<string> Order { get; init; } = new();
+        public required IReadOnlyList<OptimizationItemDefinition> Items { get; init; }
+        public required IReadOnlyList<string> Order { get; init; }
         public JsonElement Presets { get; init; }
         public int CatalogVersion { get; init; }
+
+        private readonly object _capabilityGate = new();
+        private volatile IReadOnlyList<OptimizationItemDefinition>? _machineItems;
+        private volatile bool _displayProbeFailed;
+
+        // Keep capability probes out of asset validation and preset/backup lookups.
+        // Publish only a complete result. A transient I/O failure must be retryable.
+        public IReadOnlyList<OptimizationItemDefinition> ForCurrentMachine()
+        {
+            if (_machineItems is { } cached) return cached;
+            lock (_capabilityGate) return _machineItems ??= CheckAvailability(Items);
+        }
+
+        // Never retry a failed probe once per binding. A fresh Detect/Apply uses
+        // ForCurrentMachine directly and can repopulate the live result.
+        public IReadOnlyList<OptimizationItemDefinition>? ForDisplay()
+        {
+            if (_machineItems is { } cached) return cached;
+            lock (_capabilityGate)
+            {
+                if (_displayProbeFailed || _machineItems is not null) return _machineItems;
+                try { return _machineItems = CheckAvailability(Items); }
+                catch (Exception ex) when (ex is not AssetIntegrityException && (ex is IOException or InvalidOperationException))
+                {
+                    _displayProbeFailed = true;
+                    FailureLog.Record("catalog.display-probe", ex);
+                    return null;
+                }
+            }
+        }
     }
 
     /// <summary>目录自身的版本号（catalog.json 的 catalogVersion），供锁文件与检测快照比对。</summary>
@@ -31,13 +61,26 @@ public static class OptimizationCatalog
 
     public static IReadOnlyList<OptimizationItemDefinition> Items
     {
-        get { return Ensure().Items; }
+        get { return Ensure().ForCurrentMachine(); }
     }
+
+    // Parse and verify the bundled asset before attempting the optional display probe.
+    internal static IReadOnlyList<OptimizationItemDefinition>? DisplayItems => Ensure().ForDisplay();
 
     public static IReadOnlyList<string> ItemOrder
     {
         get { return Ensure().Order; }
     }
+
+    internal static string Fingerprint => CatalogLock.ComputeFingerprint(Ensure().Items);
+
+    /// <summary>
+    /// 仅用于静态目标校验、历史记录与展示。当前机器可用性由 Items 提供，检测和写入仍须经过能力检查。
+    /// </summary>
+    internal static IReadOnlyList<OptimizationItemDefinition> Metadata => Ensure().Items;
+
+    internal static OptimizationItemDefinition? MetadataFor(string id)
+        => Metadata.FirstOrDefault(i => i.Id == id);
 
     /// <summary>catalog 中定义的预设名（供 CLI 校验与帮助信息使用）。</summary>
     public static IReadOnlyList<string> PresetNames
@@ -125,36 +168,25 @@ public static class OptimizationCatalog
 
     private static CatalogData Ensure()
     {
-        if (_cache is not null)
-            return _cache;
-        lock (Gate)
-        {
-            if (_cache is not null)
-                return _cache;
+        if (_cache is { } cached) return cached;
+        lock (Gate) return _cache ??= Parse(LoadJson());
+    }
 
-            var data = Parse(LoadJson());
-            // 按机器能力收敛可用性：不支持的项目置灰保留在列表里而不是消失，
-            // 避免备份/预设引用凭空失效。
-            var supportsOverlay = NativePowerOverlay.IsSupported();
-            var supportsWindowedGames = WindowsVersionHelper.IsBuildAtLeast(22621);
-            var supportsHybridScheduling = CpuTopology.HasHybridCores() == true;
-            if (!supportsOverlay || !supportsWindowedGames || !supportsHybridScheduling)
-                data = new CatalogData
-                {
-                    Items = data.Items.Select(i => i switch
-                    {
-                        _ when i.Id == "power-overlay-perf" && !supportsOverlay => i with { Available = false },
-                        _ when i.Id == "windowed-games-opt" && !supportsWindowedGames => i with { Available = false },
-                        _ when i.Id == "cpu-pcore-sched" && !supportsHybridScheduling => i with { Available = false },
-                        _ => i,
-                    }).ToList(),
-                    Order = data.Order,
-                    Presets = data.Presets,
-                    CatalogVersion = data.CatalogVersion
-                };
-            _cache = data;
-            return _cache;
-        }
+    private static IReadOnlyList<OptimizationItemDefinition> CheckAvailability(
+        IReadOnlyList<OptimizationItemDefinition> items)
+    {
+        // 不支持的项目置灰保留，避免备份/预设引用凭空失效。
+        var supportsOverlay = NativePowerOverlay.IsSupported();
+        var supportsWindowedGames = WindowsVersionHelper.IsBuildAtLeast(22621);
+        var supportsHybridScheduling = CpuTopology.HasHybridCores() == true;
+        if (supportsOverlay && supportsWindowedGames && supportsHybridScheduling) return items;
+        return items.Select(i => i switch
+        {
+            _ when i.Id == "power-overlay-perf" && !supportsOverlay => i with { Available = false },
+            _ when i.Id == "windowed-games-opt" && !supportsWindowedGames => i with { Available = false },
+            _ when i.Id == "cpu-pcore-sched" && !supportsHybridScheduling => i with { Available = false },
+            _ => i,
+        }).ToList().AsReadOnly();
     }
 
     private static CatalogData Parse(string json)
@@ -204,8 +236,8 @@ public static class OptimizationCatalog
 
         return new CatalogData
         {
-            Items = parsed.Items,
-            Order = parsed.Items.Select(x => x.Id).ToList(),
+            Items = parsed.Items.AsReadOnly(),
+            Order = parsed.Items.Select(x => x.Id).ToList().AsReadOnly(),
             Presets = parsed.Presets ?? default,
             CatalogVersion = parsed.CatalogVersion,
         };

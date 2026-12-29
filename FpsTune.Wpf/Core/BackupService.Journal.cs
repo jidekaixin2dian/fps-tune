@@ -27,7 +27,9 @@ public static partial class BackupService
             if (!File.Exists(path))
                 return true;
 
-            marker = JsonSerializer.Deserialize<RestoreInFlight>(RecoveryValueGuard.Check(File.ReadAllText(path)),
+            var original = File.ReadAllBytes(path);
+            using var reader = new StreamReader(new MemoryStream(original), Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            marker = JsonSerializer.Deserialize<RestoreInFlight>(RecoveryValueGuard.Check(reader.ReadToEnd()),
                 new JsonSerializerOptions { AllowDuplicateProperties = false, MaxDepth = 8 });
             if (marker is null
                 || !IsSafeBackupFileName(marker.BackupFile)
@@ -39,6 +41,7 @@ public static partial class BackupService
                 error = "未决标记字段不合法";
                 return false;
             }
+            marker.Original = original;
             return true;
         }
         catch (Exception ex)
@@ -116,7 +119,7 @@ public static partial class BackupService
         }
     }
 
-    private static void WriteRestoreJournal(string file, int recordIndex, BackupRecord record)
+    private static byte[] WriteRestoreJournal(string file, int recordIndex, BackupRecord record)
     {
         if (recordIndex < 0 || !IsSafeBackupFilePath(file))
             throw new InvalidOperationException("还原目标文件不受信任");
@@ -129,7 +132,9 @@ public static partial class BackupService
             RecordFingerprint = RecordFingerprint(record)
         };
         var json = RecoveryValueGuard.Check(JsonSerializer.Serialize(marker, new JsonSerializerOptions { WriteIndented = true }));
-        WriteDurableAtomicText(RestoreJournalPath(), json);
+        // A journal created since our initial check belongs to another operation.
+        AtomicFile.WriteAllTextDurable(RestoreJournalPath(), json, new UTF8Encoding(false), overwrite: false);
+        return Encoding.UTF8.GetBytes(json);
     }
 
     private static void PersistRestoreProgress(string file, string json)
@@ -201,13 +206,17 @@ public static partial class BackupService
         }
     }
 
-    private static void ClearRestoreJournal()
+    private static void CheckRestoreJournal(byte[]? expected)
     {
         var path = RestoreJournalPath();
-        if (Directory.Exists(path))
-            throw new IOException("还原未决标记目标不是文件");
-        if (File.Exists(path))
-            File.Delete(path);
+        if (expected is null ? File.Exists(path) || Directory.Exists(path) : !AtomicFile.Matches(path, SHA256.HashData(expected)))
+            throw new InvalidOperationException(Str.T("Str.RecoveryReviewChanged"));
+    }
+
+    private static void ClearRestoreJournal(byte[] expected)
+    {
+        CheckRestoreJournal(expected);
+        File.Delete(RestoreJournalPath());
     }
 
     private static string RecordFingerprint(BackupRecord record)

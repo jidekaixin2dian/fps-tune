@@ -19,6 +19,20 @@ public sealed class SessionConditionTests : IDisposable
             Conditions: new SessionConditions(new string('A', 64), "Game", 1920, 1080, "High / DLSS Quality / uncapped", "Training route", 60));
     }
     [Fact]
+    public void Comparison_rejects_impossible_attachment_times_without_changing_legacy_coverage()
+    {
+        var full = Example();
+        Assert.Empty(SessionConditionRules.Differences(full, full with { FpsStartedAt = full.StartedAt }));
+        foreach (var invalid in new[] { full.StartedAt.AddSeconds(-1), full.EndedAt!.Value, full.EndedAt.Value.AddSeconds(1) })
+        {
+            var other = full with { FpsStartedAt = invalid };
+            Assert.Contains(Str.T("Str.ConditionFpsTimingInvalid"), SessionConditionRules.Differences(full, other));
+            Assert.Contains(Str.T("Str.ConditionFpsTimingInvalid"), SessionConditionRules.Differences(other, full));
+            Assert.Equal(full.Fps, other.Fps);
+        }
+    }
+
+    [Fact]
     public void Legacy_records_remain_readable_and_unknown_conditions_are_visible()
     {
         var old = Example() with { Conditions = null };

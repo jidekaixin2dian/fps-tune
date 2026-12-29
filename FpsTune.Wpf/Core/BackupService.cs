@@ -57,6 +57,7 @@ public sealed class BackupRecord
     public int? PostAspmValue { get; set; }
     // In-memory callback on a freshly captured row only. Never deserialized from a backup.
     internal Action<int, int>? SavePowerIntent { get; set; }
+    internal Action<string>? SaveCreatedPlanFingerprint { get; set; }
     public string? OldState { get; set; }
     public string? PostState { get; set; }
     public int? PostStartValue { get; set; }
@@ -95,6 +96,8 @@ public static partial class BackupService
 
     private sealed class RestoreInFlight
     {
+        // Exact bytes read from disk. This is not a member of the persisted schema.
+        internal byte[] Original { get; set; } = [];
         public string BackupFile { get; set; } = "";
         public int RecordIndex { get; set; }
         public string RecordId { get; set; } = "";

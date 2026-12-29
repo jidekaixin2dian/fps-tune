@@ -122,11 +122,42 @@ public static class PerformanceSessionStore
         }
     }
 
+    /// <summary>诊断只读：不触发损坏留档，不加载活动会话，也不长期持有所有历史的采样点。</summary>
+    internal static (IReadOnlyList<SessionHistoryEntry> Recent, int Unreadable) ReadForDiagnostics(string directory)
+    {
+        const int limit = 5;
+        string[] files;
+        try { files = Directory.GetFiles(directory, "*.json"); }
+        catch (DirectoryNotFoundException) { return ([], 0); }
+
+        var recent = new List<PerformanceSession>(limit + 1);
+        var unreadable = 0;
+        foreach (var file in files.Where(IsManagedSessionFile))
+        {
+            if (!TryLoadFileCore(file, preserveCorrupt: false, out var session, out _, out _) || session is null)
+            {
+                unreadable++;
+                continue;
+            }
+            var index = recent.FindIndex(other => other.StartedAt < session.StartedAt);
+            recent.Insert(index < 0 ? recent.Count : index, session);
+            if (recent.Count > limit) recent.RemoveAt(limit);
+        }
+        return (recent.Select(s => new SessionHistoryEntry(
+            s with { Samples = [] }, SessionStatistics.Summarize(s))).ToArray(), unreadable);
+    }
+
     /// <summary>读取单个会话文件。schemaVersion 不兼容时 error 说明且不删除；损坏时留档 .corrupt。</summary>
     public static bool TryLoadFile(string path, out PerformanceSession? session, out string? error)
+        => TryLoadFileCore(path, preserveCorrupt: true, out session, out error, out _);
+
+    private static bool TryLoadFileCore(string path, bool preserveCorrupt, out PerformanceSession? session,
+        out string? error, out bool invalidData)
     {
         session = null;
         error = null;
+        invalidData = false;
+        string? json = null;
         try
         {
             if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
@@ -134,12 +165,13 @@ public static class PerformanceSessionStore
                 error = "文件不存在";
                 return false;
             }
-            var json = File.ReadAllText(path, Encoding.UTF8);
+            json = File.ReadAllText(path, Encoding.UTF8);
             var parsed = JsonSerializer.Deserialize<PerformanceSession>(json, JsonOpts);
             if (parsed is null)
             {
+                invalidData = true;
                 error = "会话数据不完整";
-                AtomicFile.PreserveCorrupt(path);
+                if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
                 return false;
             }
             if (parsed.SchemaVersion > CurrentSchemaVersion)
@@ -149,19 +181,22 @@ public static class PerformanceSessionStore
             }
             if (parsed.SchemaVersion < CurrentSchemaVersion)
             {
+                invalidData = string.IsNullOrWhiteSpace(parsed.Id) && !HasFutureSchema(json);
                 error = $"会话格式版本过旧（v{parsed.SchemaVersion}，当前支持 v{CurrentSchemaVersion}）";
-                AtomicFile.PreserveCorrupt(path);
+                if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
                 return false;
             }
             if (string.IsNullOrWhiteSpace(parsed.Id))
             {
+                invalidData = true;
                 error = "会话数据不完整";
-                AtomicFile.PreserveCorrupt(path);
+                if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
                 return false;
             }
             if (!TryValidateSession(parsed, allowActiveId: false, out error))
             {
-                AtomicFile.PreserveCorrupt(path);
+                invalidData = true;
+                if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
                 return false;
             }
             session = parsed;
@@ -169,8 +204,10 @@ public static class PerformanceSessionStore
         }
         catch (Exception ex)
         {
-            AtomicFile.PreserveCorrupt(path);
-            error = "会话文件损坏，已留档 .corrupt：" + ex.Message;
+            // A newer schema may also have an incompatible shape for a known field.
+            invalidData = ex is JsonException && json is not null && !HasFutureSchema(json);
+            if (preserveCorrupt) AtomicFile.PreserveCorrupt(path);
+            error = preserveCorrupt ? "会话文件损坏，已留档 .corrupt：" + ex.Message : ex.GetType().Name;
             return false;
         }
     }
@@ -341,13 +378,13 @@ public static class PerformanceSessionStore
 
     private static bool DeleteSnapshot()
     {
-        if (!File.Exists(ActiveSessionPath))
+        if (!HasActiveSnapshot)
             return true;
         if (DeleteFileOverride is { } delete)
             delete(ActiveSessionPath);
         else
             File.Delete(ActiveSessionPath);
-        return !File.Exists(ActiveSessionPath);
+        return !HasActiveSnapshot;
     }
 
     public static bool MarkActiveSnapshotCancelled()
@@ -374,29 +411,36 @@ public static class PerformanceSessionStore
 
     private static bool DeleteTombstone()
     {
-        if (File.Exists(ActiveCancellationPath))
+        if (HasActiveCancellation)
             File.Delete(ActiveCancellationPath);
-        return !File.Exists(ActiveCancellationPath);
+        return !HasActiveCancellation;
     }
 
-    internal static bool HasActiveSnapshot => File.Exists(ActiveSessionPath);
-    internal static bool HasActiveCancellation => File.Exists(ActiveCancellationPath);
+    internal static bool HasActiveSnapshot => Occupied(ActiveSessionPath);
+    internal static bool HasActiveCancellation => Occupied(ActiveCancellationPath);
+
+    // File.Exists also returns false for access errors and directories. Only a
+    // genuinely absent path allows us to forget the corresponding receipt.
+    private static bool Occupied(string path)
+    {
+        try { _ = File.GetAttributes(path); return true; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
+    }
 
     private enum ActiveTombstoneKind
     {
         None,
         Cancelled,
         Handled,
-        Unknown
+        Unknown,
+        Unreadable
     }
 
     private static ActiveTombstoneKind ReadActiveTombstone()
     {
         try
         {
-            if (!File.Exists(ActiveCancellationPath))
-                return ActiveTombstoneKind.None;
-
             return File.ReadAllText(ActiveCancellationPath, Encoding.UTF8) switch
             {
                 "cancelled" or "cancelled\n" or "cancelled\r\n" => ActiveTombstoneKind.Cancelled,
@@ -404,11 +448,14 @@ public static class PerformanceSessionStore
                 _ => ActiveTombstoneKind.Unknown
             };
         }
-        catch
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            // An unreadable marker is not evidence that the active data may be
-            // discarded. Keep it and let the next launch retry/quarantine it.
-            return ActiveTombstoneKind.Unknown;
+            return ActiveTombstoneKind.None;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A sharing violation gives no information about the marker's bytes.
+            return ActiveTombstoneKind.Unreadable;
         }
     }
 
@@ -418,7 +465,16 @@ public static class PerformanceSessionStore
         {
             if (!File.Exists(ActiveSessionPath))
                 return false;
-            using var document = JsonDocument.Parse(File.ReadAllText(ActiveSessionPath, Encoding.UTF8));
+            return HasFutureSchema(File.ReadAllText(ActiveSessionPath, Encoding.UTF8));
+        }
+        catch { return false; }
+    }
+
+    private static bool HasFutureSchema(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
                 return false;
             if (!document.RootElement.TryGetProperty("SchemaVersion", out var schema) &&
@@ -428,7 +484,7 @@ public static class PerformanceSessionStore
                 schema.TryGetInt32(out var version) &&
                 version > CurrentSchemaVersion;
         }
-        catch
+        catch (JsonException)
         {
             return false;
         }
@@ -436,42 +492,26 @@ public static class PerformanceSessionStore
 
     private static bool QuarantineUnknownActiveTombstone()
     {
-        try
-        {
-            if (!File.Exists(ActiveCancellationPath))
-                return true;
-            File.Move(ActiveCancellationPath, ActiveCancellationPath + ".corrupt", overwrite: true);
-            return !File.Exists(ActiveCancellationPath);
-        }
-        catch
-        {
-            return false;
-        }
+        var path = ActiveCancellationPath;
+        var archive = path + ".corrupt";
+        if (Occupied(archive)) archive = path + "." + Guid.NewGuid().ToString("N") + ".corrupt";
+        File.Move(path, archive);
+        return !HasActiveCancellation;
     }
 
     /// <summary>
-    /// 新会话开始前清理上次取消但未能删除的快照；没有取消标记的 active
-    /// 必须保留给启动恢复流程，不能被新会话覆盖。
+    /// 启动恢复与新录制共用清理规则。仅对已确认取消或已处理且本版本可读的快照重试删除。
+    /// 返回值表示路径已可供新会话使用。无法解释的快照仍须由用户明确归档。
     /// </summary>
-    private static bool PrepareForNewSession(ActiveSessionLease ownership)
+    private static bool TryFinishCleanup(ActiveSessionLease ownership, ActiveTombstoneKind tombstone)
     {
-        var tombstone = ReadActiveTombstone();
-        if (tombstone == ActiveTombstoneKind.Unknown)
-        {
-            if (!ownership.QuarantineMarker())
-                return false;
-            return !HasActiveSnapshot;
-        }
-        if (tombstone is ActiveTombstoneKind.Cancelled or ActiveTombstoneKind.Handled)
-        {
-            // A current build must never delete data written by a newer schema,
-            // even when an older cancellation/handled marker is beside it.
-            if (IsFutureSchemaActiveSnapshot())
-                return false;
-            if (!ownership.ClearSnapshot() || !ownership.ClearTombstone())
-                return false;
-        }
-        return !HasActiveSnapshot;
+        if (tombstone == ActiveTombstoneKind.None) return !HasActiveSnapshot;
+        if (tombstone == ActiveTombstoneKind.Unknown) return ownership.QuarantineMarker() && !HasActiveSnapshot;
+        if (tombstone is not (ActiveTombstoneKind.Cancelled or ActiveTombstoneKind.Handled)) return false;
+
+        if (HasActiveSnapshot && (IsFutureSchemaActiveSnapshot() || LoadActiveSnapshot() is null || !ownership.ClearSnapshot()))
+            return false;
+        return ownership.ClearTombstone() && !HasActiveSnapshot;
     }
 
     /// <summary>
@@ -487,33 +527,26 @@ public static class PerformanceSessionStore
         using (ownership)
         {
             var tombstone = ReadActiveTombstone();
-            if (tombstone == ActiveTombstoneKind.Unknown)
+            if (tombstone != ActiveTombstoneKind.None)
             {
-                // Unknown/garbled marker content is not authorization to drop
-                // recoverable data. Isolate only the marker for inspection.
-                ownership.QuarantineMarker();
-                return null;
-            }
-
-            // A cancel tombstone wins over recovery. If deletion previously
-            // failed, retry only the cleanup and never promote the data.
-            if (tombstone is ActiveTombstoneKind.Cancelled or ActiveTombstoneKind.Handled)
-            {
-                // Preserve a newer build's active snapshot regardless of the
-                // marker beside it; only that build can interpret its schema.
-                if (IsFutureSchemaActiveSnapshot())
-                    return null;
-                var cancelledSnapshot = LoadActiveSnapshot();
-                if (!HasActiveSnapshot)
-                    ownership.ClearTombstone();
-                else if (cancelledSnapshot is not null && ownership.ClearSnapshot())
-                    ownership.ClearTombstone();
+                TryFinishCleanup(ownership, tombstone);
                 return null;
             }
 
             var snapshot = LoadActiveSnapshot();
             if (snapshot is null)
                 return null;
+            var original = ProbeHistory(snapshot, allowDrainedFps: true);
+            if (original == HistoryStatus.Unreadable)
+                return null;
+            if (original == HistoryStatus.Matching)
+            {
+                // History was committed before a crash or a failed handled-marker write.
+                // A failed cleanup may be retried without re-importing the same session.
+                if (ownership.ClearSnapshot())
+                    ownership.ClearTombstone();
+                return null;
+            }
             if (snapshot.Samples.Count < Math.Max(0, minSamples))
             {
                 ownership.MarkCancelled();
@@ -523,41 +556,67 @@ public static class PerformanceSessionStore
             }
 
             var recoveryId = RecoveryIdFor(snapshot);
-            var recoveryPath = Path.Combine(SessionsDir, FileNameFor(recoveryId));
-            if (TryLoadFile(recoveryPath, out var existing, out var existingError) && existing is not null)
-            {
-                // The historical copy was already promoted. Only retry clearing the
-                // source snapshot; a failed delete must not create another Id.
-                if (ownership.ClearSnapshot())
-                    ownership.ClearTombstone();
-                return existing;
-            }
-            if (existingError?.Contains("过新", StringComparison.Ordinal) == true)
-            {
-                // Never overwrite a newer build's historical file on an Id collision.
-                return null;
-            }
-
             var recovered = snapshot with
             {
                 Id = recoveryId,
                 Name = string.IsNullOrWhiteSpace(snapshot.Name) ? "（上次中断的会话）" : snapshot.Name + "（中断恢复）",
                 EndedAt = snapshot.Samples.Count > 0 ? snapshot.Samples[^1].T : snapshot.StartedAt
             };
-            try
-            {
-                // Save first. If the disk is full or the directory is unavailable,
-                // keeping _active.json preserves the only recoverable copy.
-                Save(recovered);
-            }
-            catch
-            {
+            var destination = ProbeHistory(recovered, allowDrainedFps: false);
+            if (destination is HistoryStatus.Unreadable or HistoryStatus.Different)
                 return null;
+            if (destination == HistoryStatus.Missing)
+            {
+                try
+                {
+                    EnsureValidSessionForSave(recovered);
+                    var path = Path.Combine(SessionsDir, FileNameFor(recoveryId));
+                    AtomicFile.WriteAllTextDurable(path, JsonSerializer.Serialize(recovered, JsonOpts),
+                        new UTF8Encoding(false), overwrite: false);
+                }
+                catch
+                {
+                    // A late collision or failed save must leave the source intact for retry.
+                    return null;
+                }
             }
             if (ownership.ClearSnapshot())
                 ownership.ClearTombstone();
             return recovered;
         }
+    }
+
+    private enum HistoryStatus { Missing, Matching, Different, Unreadable }
+
+    private static HistoryStatus ProbeHistory(PerformanceSession snapshot, bool allowDrainedFps)
+    {
+        // Legacy autosaves use "active-snapshot" and never had a target history path.
+        if (!IsValidSessionId(snapshot.Id)) return HistoryStatus.Missing;
+        var path = Path.Combine(SessionsDir, FileNameFor(snapshot.Id));
+        try
+        {
+            // File.Exists also returns false on access errors. A read-only probe must
+            // distinguish confirmed absence, damaged data and a temporary lock.
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                return HistoryStatus.Unreadable;
+        }
+        catch (FileNotFoundException) { return HistoryStatus.Missing; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return HistoryStatus.Unreadable;
+        }
+        if (!TryLoadFileCore(path, preserveCorrupt: false, out var history, out _, out var invalidData) || history is null)
+            // Conflicting data at the original ID allows a separate recovery ID.
+            // At the recovery ID, Different still blocks publication and cleanup.
+            return invalidData ? HistoryStatus.Different : HistoryStatus.Unreadable;
+
+        // Only FPS and its reason can arrive after the frozen hardware samples. Compare every
+        // other field and each sample by value, including any FPS data already in the snapshot.
+        if (allowDrainedFps && snapshot.Fps is null && snapshot.FpsNote is null)
+            history = history with { Fps = null, FpsNote = null };
+        return history with { Samples = snapshot.Samples } == snapshot
+            && history.Samples.SequenceEqual(snapshot.Samples)
+            ? HistoryStatus.Matching : HistoryStatus.Different;
     }
 
     private static string RecoveryIdFor(PerformanceSession snapshot)
@@ -703,11 +762,39 @@ public static class PerformanceSessionStore
         internal void SaveSnapshot(PerformanceSession session) => WithOwnership(() => WriteActiveSnapshot(session));
 
         internal bool ClearSnapshot() => WithOwnership(DeleteSnapshot);
+        internal void CommitRecording(PerformanceSession session)
+        {
+            try { Save(session); }
+            catch
+            {
+                // Retain the drained FPS result as well if the historical write failed.
+                SaveSnapshot(session);
+                throw;
+            }
+            EnforceRetention();
+            FinishSnapshot(cancelled: false);
+        }
+
+        internal void CancelRecording() => FinishSnapshot(cancelled: true);
+
+        private void FinishSnapshot(bool cancelled)
+        {
+            if (HasActiveSnapshot)
+            {
+                // Keep the durable marker until the snapshot is gone. On marker failure the
+                // caller must see an error and the only recoverable copy must stay intact.
+                if (!(cancelled ? MarkCancelled() : MarkHandled()))
+                    throw new IOException(Str.T(cancelled ? "Str.SessionCancelReceiptFailed" : "Str.SessionHandledReceiptFailed"));
+                if (!ClearSnapshot()) return;
+            }
+            ClearTombstone();
+        }
+
         internal bool MarkCancelled() => WithOwnership(() => WriteTombstone("cancelled"));
         internal bool MarkHandled() => WithOwnership(() => WriteTombstone("handled"));
         internal bool ClearTombstone() => WithOwnership(DeleteTombstone);
         internal bool QuarantineMarker() => WithOwnership(QuarantineUnknownActiveTombstone);
-        internal bool PrepareForNewSession() => WithOwnership(() => PerformanceSessionStore.PrepareForNewSession(this));
+        internal bool PrepareForNewSession() => WithOwnership(() => TryFinishCleanup(this, ReadActiveTombstone()));
 
         private bool WithOwnership(Func<bool> action)
         {

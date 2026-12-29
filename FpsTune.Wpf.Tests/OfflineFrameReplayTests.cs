@@ -64,32 +64,40 @@ public sealed class OfflineFrameReplayTests
     [InlineData("two-chains", 0)]
     public async Task Capture_writes_an_auditable_result_or_rejects_the_entire_trace(string variant, int expected)
     {
-        using var scope = new CaptureOrchestratorTests();
-        CaptureOrchestrator.PresentMonOverride = () => "offline";
-        CaptureOrchestrator.FindProcessOverride = (_, _, _) => Process.GetCurrentProcess();
-        CaptureOrchestrator.SamplerOverride = (_, pid, _, seconds, path, _) =>
+        var root = Directory.CreateTempSubdirectory("fpstune-replay-");
+        try
         {
-            Assert.Equal(60, seconds);
-            File.WriteAllLines(path, Replay(pid!.Value, variant));
-            return Task.FromResult(new PresentMonSampler.CaptureOutcome(true) { SampleElapsedMs = 60000 });
-        };
-        var run = await CaptureOrchestrator.CaptureAsync(new("app", IncludeGpu: false,
-            IncludeBackground: false, TrackFrameTypes: true), default);
-        Assert.Equal(expected, run.Frames);
-        if (expected == 0)
-        {
-            Assert.Equal(CaptureGuidance.ParseFailed, run.ReasonCode);
-            Assert.NotNull(run.Error);
-            return;
+            var sources = new CaptureOrchestrator.Sources(root.FullName)
+            {
+                LocateSampler = () => "offline",
+                FindTarget = _ => (Process.GetCurrentProcess(), ""),
+                ReadInstance = pid => pid == Environment.ProcessId ? ("app.exe", 42L, 1u) : null,
+                CaptureFrames = (_, pid, _, seconds, path, _) =>
+                {
+                    Assert.Equal(60, seconds);
+                    File.WriteAllLines(path, Replay(pid!.Value, variant));
+                    return Task.FromResult(new PresentMonSampler.CaptureOutcome(true) { SampleElapsedMs = 60000 });
+                }
+            };
+            var run = await CaptureOrchestrator.CaptureAsync(new("app", IncludeGpu: false,
+                IncludeBackground: false, TrackFrameTypes: true), default, sources);
+            Assert.Equal(expected, run.Frames);
+            if (expected == 0)
+            {
+                Assert.Equal(CaptureGuidance.ParseFailed, run.ReasonCode);
+                Assert.NotNull(run.Error);
+                return;
+            }
+            Assert.Null(run.Error);
+            var saved = JsonSerializer.Deserialize<CaptureRun>(File.ReadAllText(run.JsonPath), CaptureOrchestrator.JsonOpts)!;
+            Assert.Equal(60000, saved.SampleElapsedMs);
+            Assert.Equal(expected, saved.Frames);
+            Assert.Equal(10, saved.P99Ms);
+            Assert.Equal(0, saved.Stutters);
+            Assert.Null(saved.Gpu);
+            Assert.Null(saved.Background);
         }
-        Assert.Null(run.Error);
-        var saved = JsonSerializer.Deserialize<CaptureRun>(File.ReadAllText(run.JsonPath), CaptureOrchestrator.JsonOpts)!;
-        Assert.Equal(60000, saved.SampleElapsedMs);
-        Assert.Equal(expected, saved.Frames);
-        Assert.Equal(10, saved.P99Ms);
-        Assert.Equal(0, saved.Stutters);
-        Assert.Null(saved.Gpu);
-        Assert.Null(saved.Background);
+        finally { root.Delete(recursive: true); }
     }
 
     [Theory]

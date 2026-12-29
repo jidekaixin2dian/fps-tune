@@ -9,22 +9,38 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: smoke-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   windows-smoke:
     runs-on: windows-latest
+    env:
+      NUGET_PACKAGES: ${{ github.workspace }}/work/nuget-packages
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        id: dotnet
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            global.json
+            FpsTune.Wpf/packages.lock.json
 
       - name: Build
-        run: dotnet build FpsTune.Wpf/FpsTune.Wpf.csproj -c Release /p:RestoreLockedMode=true
+        shell: pwsh
+        env:
+          CACHE_HIT: ${{ steps.dotnet.outputs.cache-hit }}
+        run: |
+          "NuGet cache hit: $env:CACHE_HIT" >> $env:GITHUB_STEP_SUMMARY
+          dotnet build FpsTune.Wpf/FpsTune.Wpf.csproj -c Release /p:RestoreLockedMode=true
 
       - name: Core detect (read-only)
-        run: ./tools/invoke-cli-check.ps1 -Executable 'FpsTune.Wpf\bin\Release\net10.0-windows\FpsTune.exe' -CliArguments @('-Detect', '-Json')
+        run: ./tools/invoke-cli-check.ps1 -Executable 'FpsTune.Wpf\bin\Release\net10.0-windows\FpsTune.exe' -Check Detect
 
       # 0.6.0 起 A/B 实验退休（能力并入 GUI「优化 → 对照一下」，判定记录并入收益档案），
       # 这条 smoke 改为验证仍可离线驱动的只读链路：版本、许可全文、备份列表。
@@ -32,11 +48,6 @@ jobs:
         shell: powershell
         run: |
           $exe = 'FpsTune.Wpf\bin\Release\net10.0-windows\FpsTune.exe'
-          $steps = @(
-            @('-Version'),
-            @('-License'),
-            @('-ListRestore', '-Json')
-          )
-          foreach ($arguments in $steps) {
-            ./tools/invoke-cli-check.ps1 -Executable $exe -CliArguments $arguments
+          foreach ($check in 'Version', 'License', 'ListRestore') {
+            ./tools/invoke-cli-check.ps1 -Executable $exe -Check $check
           }

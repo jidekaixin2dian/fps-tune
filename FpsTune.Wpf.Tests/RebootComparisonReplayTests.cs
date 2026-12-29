@@ -121,6 +121,43 @@ public sealed class RebootComparisonReplayTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Anchored_rollback_and_receipts_survive_unrelated_machine_probe_failure(bool useSpare)
+    {
+        var job = await Apply();
+        if (useSpare) File.Delete(RebootComparison.Marker);
+        var previous = NativePowerOverlay.SupportedOverride;
+        var probes = 0;
+        try
+        {
+            NativePowerOverlay.SupportedOverride = () => { probes++; throw new IOException("power probe failed"); };
+            OptimizationCatalog.Invalidate();
+            Assert.Equal(job.OperationId, RebootComparison.Load().OperationId);
+            Assert.False(ComparisonPlanner.RollbackPending(Guid.NewGuid().ToString("N")).Ok);
+            Assert.True(RebootComparison.Pending);
+            Assert.Equal(2, _current);
+            var restored = ComparisonPlanner.RollbackPending(job.OperationId);
+            Assert.True(restored.Ok, restored.Error);
+            Assert.False(RebootComparison.Pending);
+            Assert.Equal(1, _current);
+            Assert.Equal(2, _writes);
+            Assert.Equal(1, _samples);
+            var result = new OptimizationApplyResult(job.ItemId, "", true, true, false, "");
+            var receipt = new NativeOptimizationEngine.ApplyReceipt(job.OperationId, job.BackupName, [result]);
+            Assert.True(result.NeedsRestart);
+            Assert.Equal([job.ItemId], receipt.RebootIds);
+            Assert.Equal(0, probes);
+            Assert.Throws<IOException>(() => OptimizationCatalog.Items);
+        }
+        finally
+        {
+            NativePowerOverlay.SupportedOverride = previous;
+            OptimizationCatalog.Invalidate();
+        }
+    }
+
+    [Theory]
     [InlineData("no-reboot")]
     [InlineData("no-boot-id")]
     [InlineData("interrupted")]
@@ -645,6 +682,26 @@ public sealed class RebootComparisonReplayTests : IDisposable
     }
 
     [Fact]
+    public async Task General_review_cannot_consume_a_comparison_restore_journal_or_change_its_seal()
+    {
+        var job = await Apply();
+        var file = BackupService.ComparisonFile(job.BackupName);
+        var journal = Path.Combine(Path.GetDirectoryName(file)!, ".restore-inflight.json");
+        BackupService.RestoreProgressWriteOverride = (_, _) => throw new IOException("interrupted after restore");
+        try { Assert.False(ComparisonPlanner.RollbackPending(job.OperationId).Ok); }
+        finally { BackupService.RestoreProgressWriteOverride = null; }
+        var marker = File.ReadAllBytes(journal);
+        var backup = File.ReadAllBytes(file);
+        Assert.Throws<InvalidOperationException>(() => BackupService.ReviewInterrupted());
+        Assert.Equal(backup, File.ReadAllBytes(file));
+        Assert.Equal(marker, File.ReadAllBytes(journal));
+        Assert.Equal(2, _writes);
+        Assert.True(ComparisonPlanner.RollbackPending(job.OperationId).Ok);
+        Assert.Equal(2, _writes);
+        Assert.False(RebootComparison.Pending);
+    }
+
+    [Fact]
     public async Task Reboot_queued_before_a_failed_restore_cannot_reuse_a_later_unrelated_journal()
     {
         var job = await Apply();
@@ -854,11 +911,83 @@ public sealed class RebootComparisonReplayTests : IDisposable
         // Simulate interruption before finalizing the partial operation.
         row["MutationState"] = "pending";
         File.WriteAllText(file, json.ToJsonString());
+        var pending = File.ReadAllBytes(file);
+        Assert.Throws<InvalidOperationException>(() => BackupService.ReviewInterrupted());
+        Assert.Equal(pending, File.ReadAllBytes(file));
         Assert.False(ComparisonPlanner.RollbackPending(job.OperationId).Ok);
         Assert.Equal(["48e6=0"], power.Writes);
         power.Boost = 1;
         Assert.True(ComparisonPlanner.RollbackPending(job.OperationId).Ok);
         Assert.Equal(["48e6=0", "48e6=1", "activate"], power.Writes);
+    }
+
+    [Fact]
+    public async Task An_aspm_conflict_after_journaling_cannot_lock_other_restores_before_the_first_command()
+    {
+        var power = new PowerFixture();
+        var receipt = await NativeOptimizationEngine.ApplyItemsWithReceiptAsync(["pcie-aspm-off"], null);
+        Assert.True(Assert.Single(receipt.Results).Changed);
+        var journal = Path.Combine(Path.GetDirectoryName(receipt.BackupFile)!, ".restore-inflight.json");
+        var read = NativePowerSettings.ReadOverride!;
+        NativePowerSettings.ReadOverride = (plan, group, key) =>
+        {
+            if (File.Exists(journal)) power.Aspm = 1;
+            return read(plan, group, key);
+        };
+        power.Writes.Clear();
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(receipt.BackupFile, ["pcie-aspm-off"]).Failures);
+        Assert.Empty(power.Writes);
+        Assert.Equal(1, power.Aspm);
+        Assert.False(File.Exists(journal));
+        Assert.False(Assert.Single(BackupService.ReadRecords(receipt.BackupFile)).Restored);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_boost_conflict_keeps_the_journal_only_if_usb_was_already_written(bool wroteUsb)
+    {
+        var power = new PowerFixture { Usb = wroteUsb ? 1 : 0 };
+        var receipt = await NativeOptimizationEngine.ApplyItemsWithReceiptAsync(["power-tuning"], null);
+        Assert.True(Assert.Single(receipt.Results).Changed);
+        var journal = Path.Combine(Path.GetDirectoryName(receipt.BackupFile)!, ".restore-inflight.json");
+        var read = NativePowerSettings.ReadOverride!;
+        NativePowerSettings.ReadOverride = (plan, group, key) =>
+        {
+            if (File.Exists(journal) && key.StartsWith("be33", StringComparison.Ordinal)) power.Boost = 3;
+            return read(plan, group, key);
+        };
+        power.Writes.Clear();
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(receipt.BackupFile, ["power-tuning"]).Failures);
+        if (wroteUsb) Assert.Equal(["48e6=1"], power.Writes);
+        else Assert.Empty(power.Writes);
+        Assert.Equal(3, power.Boost);
+        Assert.Equal(wroteUsb, File.Exists(journal));
+        Assert.False(Assert.Single(BackupService.ReadRecords(receipt.BackupFile)).Restored);
+    }
+
+    [Fact]
+    public void General_review_never_acquires_ownership_of_an_unattempted_power_field()
+    {
+        var power = new PowerFixture();
+        var file = BackupService.Capture([], null);
+        var row = Assert.Single(BackupService.AppendCapture(file, "power-tuning", null));
+        row.SavePowerIntent!(0, 0);
+        power.Usb = 0;
+        power.Boost = 2; // external after the USB write, no Boost command was dispatched
+        var original = File.ReadAllBytes(file);
+        Assert.Throws<BackupCompatibilityException>(() => BackupService.ReviewInterrupted());
+        Assert.Equal(original, File.ReadAllBytes(file));
+        Assert.Empty(power.Writes);
+        power.Boost = 1;
+        var review = BackupService.ReviewInterrupted();
+        Assert.Equal(1, BackupService.ConfirmInterruptedReview(review));
+        power.Boost = 2;
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(file, ["power-tuning"]).Failures);
+        Assert.Empty(power.Writes);
+        power.Boost = 1;
+        Assert.Empty(BackupService.RestoreOperationBackup(file, ["power-tuning"]).Failures);
+        Assert.Equal(["48e6=1", "activate"], power.Writes);
     }
 
     [Fact]

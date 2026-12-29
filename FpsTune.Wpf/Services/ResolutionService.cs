@@ -172,13 +172,12 @@ internal static partial class ResolutionService
         if (r.OriginalScaling is not null && expected is not null && Nvidia.ReadScaling(display) != expected)
             throw new InvalidOperationException(Str.T("Str.Resolution.ResolutionService.27"));
     }
-    private static void Verify(IccDisplayInfo display, DisplayMode expected, uint? scaling)
+    private static void Verify(IDisplayModeApi api, IccDisplayInfo display, DisplayMode expected, uint? scaling)
     {
         DisplayTopology.ValidatePhysicalConnection(display);
-        if (Api.Read(display) != expected) throw new InvalidOperationException(Str.T("Str.Resolution.ResolutionService.28"));
+        if (api.Read(display) != expected) throw new InvalidOperationException(Str.T("Str.Resolution.ResolutionService.28"));
         if (scaling is not null && Nvidia.ReadScaling(display) != scaling) throw new InvalidOperationException(Str.T("Str.Resolution.ResolutionService.29"));
     }
-    internal static TimeSpan? ModeWaitTimeoutOverride { get; set; }
     internal static int? GuardPollIntervalMsOverride { get; set; }
 
     private static void WaitForMode(IccDisplayInfo display, DisplayMode expected, uint? scaling)
@@ -186,13 +185,16 @@ internal static partial class ResolutionService
         // NVAPI may return before Windows finishes rebuilding its display state.
         // A mode switch can legitimately change SDR/WCG; retain every physical identity check.
         // Color tools continue using ValidateConnection, including its color-mode guard.
-        var timeout = ModeWaitTimeoutOverride ?? TimeSpan.FromSeconds(3);
-        var stepMs = Math.Clamp((int)(timeout.TotalMilliseconds / 4), 5, 100);
-        var elapsed = Stopwatch.StartNew();
+        var api = Api;
+        var start = api.ModeTimestamp;
+        var timeout = TimeSpan.FromSeconds(3);
         while (true)
         {
-            try { Verify(display, expected, scaling); return; }
-            catch (InvalidOperationException) when (elapsed.Elapsed < timeout) { Thread.Sleep(stepMs); }
+            try { Verify(api, display, expected, scaling); return; }
+            catch (InvalidOperationException) when (Stopwatch.GetElapsedTime(start, api.ModeTimestamp) < timeout)
+            {
+                api.WaitForModeRetry(100);
+            }
         }
     }
     internal static void Confirm(string id, string token)
@@ -200,7 +202,7 @@ internal static partial class ResolutionService
         using var gate = SystemMutationGate.Acquire();
         var r = Load(id) ?? throw new InvalidOperationException(Str.T("Str.Resolution.ResolutionService.30"));
         if (!r.Pending || r.Token != token || !TrialState(id).CanConfirm) throw new InvalidOperationException(Str.T("Str.Resolution.ResolutionService.31"));
-        var display = Require(r); Verify(display, r.Expected, r.ExpectedScaling);
+        var display = Require(r); Verify(Api, display, r.Expected, r.ExpectedScaling);
         if (r.CustomTrial) Nvidia.SaveCustom(display); // Save only while the verified trial is still on hardware.
         Save(r with { Pending = false, CustomTrial = false });
         RecordTrial(r, ResolutionTrialPhase.Confirmed);

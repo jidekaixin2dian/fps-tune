@@ -61,25 +61,48 @@ internal static class NativeSystem
         var started = false;
         try
         {
+            var budget = TimeSpan.FromMilliseconds(milliseconds);
+            var clock = Stopwatch.StartNew();
             using var process = Process.Start(psi);
             if (process is null)
                 return new NativeResult(-1, "", Services.Str.T("Str.ActionLaunch")) { Started = false, Failure = FailureKind.Launch };
             started = true;
 
-            var outputTask = process.StandardOutput.ReadToEndAsync();
-            var errorTask = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(milliseconds))
+            using var stdout = process.StandardOutput;
+            using var stderr = process.StandardError;
+            var outputTask = stdout.ReadToEndAsync();
+            var errorTask = stderr.ReadToEndAsync();
+            var remaining = budget - clock.Elapsed;
+            if (remaining <= TimeSpan.Zero || !process.WaitForExit(remaining))
             {
-                try { process.Kill(entireProcessTree: true); } catch { }
-                return new NativeResult(-1, "", Services.Str.T("Str.ActionTimeout")) { Failure = FailureKind.Timeout };
+                try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
+                return TimedOut(outputTask, errorTask);
             }
-            return new NativeResult(process.ExitCode, outputTask.GetAwaiter().GetResult(), errorTask.GetAwaiter().GetResult());
+            return ReadReceipt(process.ExitCode, outputTask, errorTask, budget - clock.Elapsed);
         }
         catch (Exception ex)
         {
-            var issue = OperationIssue.From(ex, started ? "receipt" : "launch");
+            var issue = OperationIssue.From(ex is AggregateException group ? group.GetBaseException() : ex,
+                started ? "receipt" : "launch");
             return new NativeResult(-1, "", issue.Advice) { Failure = issue.Cause, Started = started, NativeStatus = issue.NativeStatus };
         }
+    }
+
+    internal static NativeResult ReadReceipt(int exitCode, Task<string> output, Task<string> error, TimeSpan remaining)
+    {
+        // A descendant can still hold either pipe after the original process exited.
+        // A zero exit code without a complete receipt is not proof of success.
+        if (remaining <= TimeSpan.Zero || !Task.WaitAll([output, error], remaining))
+            return TimedOut(output, error);
+        return new(exitCode, output.GetAwaiter().GetResult(), error.GetAwaiter().GetResult());
+    }
+
+    private static NativeResult TimedOut(Task output, Task error)
+    {
+        // Closing the local readers can fault an outstanding read after we return.
+        _ = Task.WhenAll(output, error).ContinueWith(static t => { _ = t.Exception; }, CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        return new NativeResult(-1, "", Services.Str.T("Str.ActionTimeout")) { Failure = FailureKind.Timeout };
     }
 
     public static string? GetActivePowerSchemeGuid()

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using FpsTune.Wpf.Core;
 using FpsTune.Wpf.Services;
 using Microsoft.Win32;
@@ -199,12 +200,38 @@ public sealed class Evolution040Tests : IDisposable
 
     // ---------- 后台资源只读采样 ----------
 
+    private static BackgroundResourceCheck.Snapshot Snapshot(long seconds, long received,
+        IReadOnlyList<BackgroundResourceCheck.Sample> samples, string adapter = "A", long sent = 0)
+        => new(seconds * Stopwatch.Frequency, samples,
+            new Dictionary<string, BackgroundResourceCheck.Traffic> { [adapter] = new(received, sent) });
+
+    private static Task<BackgroundCheckResult> Replay(BackgroundResourceCheck.Snapshot first,
+        BackgroundResourceCheck.Snapshot second)
+    {
+        var readings = new Queue<BackgroundResourceCheck.Snapshot>([first, second]);
+        return BackgroundResourceCheck.RunAsync(CancellationToken.None, readings.Dequeue, (delay, _) =>
+        {
+            Assert.Equal(BackgroundResourceCheck.Window, delay);
+            Assert.Single(readings);
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
+    public async Task Counter_resets_and_pid_reuse_never_create_resource_spikes()
+    {
+        var result = await Replay(
+            Snapshot(0, 80000, [new(101, "old", TimeSpan.FromSeconds(1), 100), new(102, "sync", TimeSpan.Zero, 10000)]),
+            Snapshot(3, 12, [new(101, "new", TimeSpan.FromSeconds(3), 1000000), new(102, "sync", TimeSpan.Zero, 10)]));
+        Assert.False(result.NetworkAvailable);
+        Assert.Empty(result.TopDisk);
+        Assert.Empty(result.TopCpu);
+        Assert.Equal(0, result.NetworkBytesPerSecond);
+    }
+
     [Fact]
     public async Task Background_check_computes_cpu_disk_and_network_deltas()
     {
-        BackgroundResourceCheck.DelayOverride = (_, _) => Task.FromResult(3.0);
-        ulong networkCalls = 0;
-        BackgroundResourceCheck.NetworkTotalOverride = () => ++networkCalls == 1 ? 3_000_000u : 9_000_000u;
         var first = new List<BackgroundResourceCheck.Sample>
         {
             new(100, "game", TimeSpan.FromSeconds(10), 1_000_000),
@@ -218,9 +245,8 @@ public sealed class Evolution040Tests : IDisposable
             new(300, "fresh", TimeSpan.FromSeconds(2), 900_000),
             new(400, "restarted", TimeSpan.FromSeconds(4), 1_000),
         };
-        var calls = 0;
-        BackgroundResourceCheck.SnapshotOverride = () => ++calls == 1 ? first : second;
-        var result = await BackgroundResourceCheck.RunAsync(CancellationToken.None);
+        var result = await Replay(Snapshot(0, 3_000_000, first), Snapshot(3, 9_000_000, second));
+        Assert.True(result.NetworkAvailable);
 
         Assert.Equal(3.0, result.SampleSeconds, precision: 1);
         var game = Assert.Single(result.TopCpu);
@@ -238,17 +264,47 @@ public sealed class Evolution040Tests : IDisposable
     [Fact]
     public async Task Background_check_reports_unreadable_processes()
     {
-        BackgroundResourceCheck.DelayOverride = (_, _) => Task.FromResult(3.0);
-        BackgroundResourceCheck.NetworkTotalOverride = () => 0;
-        // SnapshotOverride 路径不产生 unavailable（fake 层已过滤）；真实层按进程级异常计数——
-        // 这里只验证字段与空榜单行为：全部低于噪声阈值 → 两个榜单为空。
-        BackgroundResourceCheck.SnapshotOverride = () => new List<BackgroundResourceCheck.Sample>
-        {
-            new(100, "idle-ish", TimeSpan.FromSeconds(1), 10),
-        };
-        var result = await BackgroundResourceCheck.RunAsync(CancellationToken.None);
+        BackgroundResourceCheck.Sample[] idle = [new(100, "idle-ish", TimeSpan.FromSeconds(1), 10)];
+        var result = await Replay(Snapshot(0, 0, idle) with { Unavailable = 3 },
+            Snapshot(3, 0, idle) with { Unavailable = 1 });
+        Assert.Equal(3, result.Unavailable);
+        Assert.Equal(1, result.ComparableProcessCount);
+        Assert.True(result.NetworkAvailable);
         Assert.Empty(result.TopCpu);
         Assert.Empty(result.TopDisk);
         Assert.Equal(0, result.NetworkBytesPerSecond);
+    }
+
+    [Fact]
+    public async Task Same_name_new_start_is_a_different_process_and_interface_replacement_is_not_total_traffic()
+    {
+        var first = Snapshot(0, 10, [new(7, "sync", TimeSpan.Zero, 10, 120)]);
+        var second = Snapshot(3, 1_000_010, [new(7, "sync", TimeSpan.FromSeconds(2), 400000, 121)], "B");
+        var result = await Replay(first, second);
+        Assert.Equal(0, result.ComparableProcessCount);
+        Assert.Empty(result.TopCpu);
+        Assert.Empty(result.TopDisk);
+        Assert.False(result.NetworkAvailable);
+    }
+
+    [Fact]
+    public async Task Network_direction_reset_is_not_masked_by_growth_and_process_uses_its_own_elapsed_time()
+    {
+        var first = Snapshot(0, 10, [new(7, "game", TimeSpan.Zero, 100, 120, Stopwatch.Frequency)], sent: 30);
+        var second = Snapshot(3, 1_000_010, [new(7, "game", TimeSpan.FromSeconds(1), 8100, 120, 3 * Stopwatch.Frequency)], sent: 5);
+        var result = await Replay(first, second);
+        Assert.Equal(4000, Assert.Single(result.TopDisk).DiskBytesPerSecond);
+        Assert.Equal(50d / Environment.ProcessorCount, Assert.Single(result.TopCpu).CpuPercent, 5);
+        Assert.False(result.NetworkAvailable);
+    }
+
+    [Fact]
+    public async Task Cancelled_check_takes_no_further_snapshots()
+    {
+        using var cancel = new CancellationTokenSource();
+        var calls = 0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => BackgroundResourceCheck.RunAsync(
+            cancel.Token, () => Snapshot(++calls, 0, []), (_, _) => { cancel.Cancel(); return Task.CompletedTask; }));
+        Assert.Equal(1, calls);
     }
 }

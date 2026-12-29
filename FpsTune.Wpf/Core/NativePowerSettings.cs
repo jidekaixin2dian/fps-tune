@@ -43,7 +43,11 @@ internal static class NativePowerSettings
         }
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join("\n", parts))));
     }
-    private static IReadOnlyList<Guid> Enumerate(Guid scheme, Guid? subgroup, uint flags)
+    // ACCESS_SCHEME takes null scheme and subgroup pointers. Only a complete
+    // enumeration ending in ERROR_NO_MORE_ITEMS can corroborate a missing plan.
+    internal static IReadOnlyList<Guid> SchemeIds() => Enumerate(null, null, 16);
+
+    private static IReadOnlyList<Guid> Enumerate(Guid? scheme, Guid? subgroup, uint flags)
     {
         var result = new List<Guid>();
         var groupPointer = subgroup.HasValue ? Marshal.AllocHGlobal(16) : IntPtr.Zero;
@@ -53,7 +57,9 @@ internal static class NativePowerSettings
             for (uint index = 0; index < 10000; index++)
             {
                 var buffer = new byte[16]; uint size = 16;
-                var error = PowerEnumerate(IntPtr.Zero, ref scheme, groupPointer, flags, index, buffer, ref size);
+                var error = scheme is { } id
+                    ? PowerEnumerate(IntPtr.Zero, ref id, groupPointer, flags, index, buffer, ref size)
+                    : PowerEnumerate(IntPtr.Zero, IntPtr.Zero, groupPointer, flags, index, buffer, ref size);
                 if (error == 259) return result;
                 Check(error);
                 if (size != 16) throw new InvalidOperationException("Invalid power setting identity.");
@@ -73,6 +79,9 @@ internal static class NativePowerSettings
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("powrprof.dll", ExactSpelling = true)]
     private static extern uint PowerEnumerate(IntPtr root, ref Guid scheme, IntPtr subgroup, uint flags, uint index, byte[] buffer, ref uint size);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("powrprof.dll", ExactSpelling = true)]
+    private static extern uint PowerEnumerate(IntPtr root, IntPtr scheme, IntPtr subgroup, uint flags, uint index, byte[] buffer, ref uint size);
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("powrprof.dll", ExactSpelling = true)]
     private static extern uint PowerReadFriendlyName(IntPtr root, ref Guid scheme, IntPtr subgroup, IntPtr setting, byte[] buffer, ref uint size);

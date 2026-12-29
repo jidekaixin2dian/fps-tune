@@ -81,7 +81,9 @@ internal sealed record RebootComparison(int Schema, RebootStep Step, string Item
             new JsonSerializerOptions { AllowDuplicateProperties = false, MaxDepth = 16 });
         if (job is not { Schema: 1 } || !Enum.IsDefined(job.Step) ||
             !Guid.TryParseExact(job.OperationId, "N", out _) ||
-            !OptimizationCatalog.Items.Any(i => i.Id == job.ItemId && i.Reboot))
+            // The rollback anchor must remain readable if an unrelated power probe fails.
+            // Starting a new comparison still requires a live, available reboot item.
+            OptimizationCatalog.MetadataFor(job.ItemId) is not { Reboot: true })
             throw new InvalidDataException(Str.T("Str.RebootMarkerInvalid"));
         _ = BackupService.ComparisonFile(job.BackupName);
         return job;

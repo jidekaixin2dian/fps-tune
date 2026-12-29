@@ -48,6 +48,22 @@ public sealed class StutterHistoryUiTests
                     Assert.Contains("chrome.exe", ((TextBlock)dialog.FindName("BackgroundText")).Text);
                     Assert.Equal(Visibility.Collapsed, empty.Visibility);
                     RenderMinimum(dialog, "light", "#F7F9FC");
+                    File.WriteAllText(Path.Combine(StutterEvidence.EvidenceRoot, "stutter-20260102-010203.json"), """
+                        {"gameName":"Window","at":"2026-01-02T01:02:03+08:00","stutterFramesMs":[],"medianMs":0,"fps":0,
+                         "gpuName":"GPU","gpuSampledAt":"2026-01-02T01:02:01+08:00","backgroundTop":[],
+                         "backgroundAvailable":true,"backgroundStartedAt":"2026-01-02T01:02:04+08:00","backgroundSampleSeconds":3.25}
+                        """);
+                    refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var list = (ListBox)dialog.FindName("HistoryList");
+                    DlssFeedbackTests.PumpUntil(() => refresh.IsEnabled && list.Items.Count == 2);
+                    list.SelectedIndex = 0;
+                    var when = new DateTimeOffset(2026, 1, 2, 1, 2, 1, TimeSpan.FromHours(8)).ToLocalTime();
+                    Assert.Contains(when.ToString("HH:mm:ss"), ((TextBlock)dialog.FindName("GpuTitle")).Text);
+                    var background = ((TextBlock)dialog.FindName("BackgroundText")).Text;
+                    Assert.Contains(when.AddSeconds(3).ToString("HH:mm:ss"), background);
+                    Assert.Contains(Str.T("Str.StutterBackgroundQuiet"), background);
+                    Assert.Equal("—", ((TextBlock)dialog.FindName("FpsText")).Text);
+                    File.Delete(Path.Combine(StutterEvidence.EvidenceRoot, "stutter-20260102-010203.json"));
                 });
 
                 ThemeManager.SetModeInstant("dark");

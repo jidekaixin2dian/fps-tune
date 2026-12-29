@@ -1,11 +1,11 @@
 # FPS Tune · fps-tune
 
-[简体中文](README.md) · [English](README.en.md) · [Official downloads](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v2.0.0)
+[简体中文](README.md) · [English](README.en.md) · [Official downloads](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v2.0.1)
 
 Windows system tuning and performance measurement: detect → review → apply → measure → restore.
 Available through a desktop interface and command-line tools.
 
-[![release](https://img.shields.io/github/v/release/jidekaixin2dian/fps-tune?style=flat)](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v2.0.0)
+[![release](https://img.shields.io/github/v/release/jidekaixin2dian/fps-tune?style=flat)](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v2.0.1)
 ![platform](https://img.shields.io/badge/Windows-10%2F11%20x64-blue?style=flat)
 [![license](https://img.shields.io/github/license/jidekaixin2dian/fps-tune?style=flat)](LICENSE)
 [![build](https://img.shields.io/github/actions/workflow/status/jidekaixin2dian/fps-tune/build.yml?branch=main&label=build&style=flat)](https://github.com/jidekaixin2dian/fps-tune/actions/workflows/build.yml)
@@ -13,14 +13,16 @@ Available through a desktop interface and command-line tools.
 
 ## Versions and downloads
 
-**[v2.0.0](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v2.0.0)** runs on Windows 10/11 x64 versions that support .NET 10. Use the full offline installer for a first install. In-app updates use the same installer.
+**[v2.0.1](https://github.com/jidekaixin2dian/fps-tune/releases/tag/v2.0.1)** runs on Windows 10/11 x64 versions that support .NET 10. Use the full offline installer for a first install. In-app updates use the same installer.
+
+This release fixes false multiple-surface warnings, inconsistent 1% lows and interrupted session recovery. You can review other items before separately archiving imported power plan records without fingerprints. Finish or roll back pending operations before upgrading. See the [changelog](CHANGELOG.md).
 
 | File | Purpose |
 |---|---|
-| [FpsTune-Setup-2.0.0.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.0/FpsTune-Setup-2.0.0.exe) | **Full offline installer** with the .NET runtime included. |
-| [FpsTune-Setup-Lite-2.0.0.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.0/FpsTune-Setup-Lite-2.0.0.exe) | **Lite online installer** that downloads the runtime from Microsoft if needed. |
-| [FpsTune-Portable-2.0.0.zip](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.0/FpsTune-Portable-2.0.0.zip) | **Portable ZIP**. Extract and run with the [.NET 10 Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed (x64, 10.0.12 or a later .NET 10 patch). |
-| [SHA256SUMS-v2.0.0.txt](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.0/SHA256SUMS-v2.0.0.txt) | Check each download with `Get-FileHash -Algorithm SHA256 <file>`. |
+| [FpsTune-Setup-2.0.1.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/FpsTune-Setup-2.0.1.exe) | **Full offline installer** with the .NET runtime included. |
+| [FpsTune-Setup-Lite-2.0.1.exe](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/FpsTune-Setup-Lite-2.0.1.exe) | **Lite online installer** that downloads the runtime from Microsoft if needed. |
+| [FpsTune-Portable-2.0.1.zip](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/FpsTune-Portable-2.0.1.zip) | **Portable ZIP**. Extract and run with the [.NET 10 Windows Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0) installed (x64, 10.0.12 or a later .NET 10 patch). |
+| [SHA256SUMS-v2.0.1.txt](https://github.com/jidekaixin2dian/fps-tune/releases/download/v2.0.1/SHA256SUMS-v2.0.1.txt) | Check each download with `Get-FileHash -Algorithm SHA256 <file>`. |
 
 The application is currently unsigned, so Windows may show an unknown publisher. Verify the source and checksum before running. A checksum verifies matching content; it does not replace a publisher signature.
 Portable and installer packages include complete LICENSE and third-party notices. Full texts are also available under Settings → About → Open-source licenses and CLI `-License`.
@@ -143,6 +145,10 @@ Update requests disclose the network connection's IP and a `FpsTune` User-Agent 
 Diagnostic exports are manual and may contain device, setting and operation records; inspect them before sharing. Preserve needed backups before deleting local records.
 
 Detailed version changes are in [CHANGELOG.md](CHANGELOG.md).
+
+## Local verification
+
+On Windows, run `pwsh -NoProfile -File ./tools/ci.ps1` from the repository root with PowerShell 7.2+ and the .NET SDK specified by `global.json`. This runs the same script checks, locked restore, Release build and full tests as the GitHub build. Add `-Fast` to skip slow tests during development. Run the full suite before merging. Each run saves its summary and raw test results under `work/test-results/`. Packaging, installation and publication are separate steps.
 
 ## Community and feedback
 

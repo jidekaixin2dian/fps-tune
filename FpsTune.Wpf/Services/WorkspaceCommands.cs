@@ -37,7 +37,7 @@ public sealed class WorkspaceCommands
             ("data", "Str.SettingsData", "Str.CommandAliasData"), ("wallpaper", "Str.Wallpaper", "Str.CommandAliasWallpaper"), ("about", "Str.SectionAbout", "Str.CommandAliasUpdate") })
             Add("settings:" + target, title, "Str.NavSettings", "settings", target,
                 Str.T(alias));
-        foreach (var item in OptimizationCatalog.Items)
+        foreach (var item in OptimizationCatalog.Metadata)
             entries.Add(new("item:" + item.Id, item.DisplayName, item.DisplayDescription, Str.T("Str.ItemsTitle"),
                 "opt", item.Id, string.Join(" ", item.Id, item.Name, item.NameEn, item.Description, item.DescriptionEn, item.Group)));
         Add("tools:health", "Str.HealthTitle", "Str.NavTools", "tools", "health", Str.T("Str.HealthKeywords"));

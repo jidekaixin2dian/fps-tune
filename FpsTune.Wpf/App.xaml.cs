@@ -202,8 +202,8 @@ public partial class App : Application
                             mainWindow.NavigateTo("opt");
                         if (mainWindow.IsVisible && !string.IsNullOrWhiteSpace(settingsWarning))
                         {
-                            var body = SettingsService.SettingsFileCorrupt
-                                ? Str.T("Str.SettingsCorruptBody", settingsWarning, Path.Combine(UserDataPaths.Root, "settings.json"))
+                            var body = SettingsService.CorruptArchivePath is { } archive
+                                ? Str.T("Str.SettingsCorruptBody", settingsWarning, Path.Combine(UserDataPaths.Root, "settings.json"), Path.GetFileName(archive))
                                 : Str.T("Str.SettingsLoadFailedBody", settingsWarning, Path.Combine(UserDataPaths.Root, "settings.json"));
                             DialogService.Warning(Str.T("Str.SettingsLoadFailedTitle"), body);
                         }

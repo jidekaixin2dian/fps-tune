@@ -28,7 +28,8 @@ public static class Str
     internal static bool HeadlessChinese { get; set; }
     public static string T(string key)
     {
-        var app = Application.Current;
+        // Headless replay can use the embedded dictionary without initializing a native WPF window station.
+        var app = OperatingSystem.IsWindows() ? Application.Current : null;
         if (app is not null && app.TryFindResource(key) is string s)
             return s;
         if (HeadlessChinese && Core.OptimizationCatalog.TryChinese(key) is { } fallback) return fallback;

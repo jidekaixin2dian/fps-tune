@@ -64,20 +64,29 @@ public partial class StutterHistoryWindow : Window
         var record = row.Snapshot;
         var frames = record.StutterFramesMs.Where(value => double.IsFinite(value) && value > 0).ToArray();
         GameText.Text = row.Game;
-        TimeText.Text = row.Time;
+        TimeText.Text = record.WindowSeconds is > 0 && record.SampleCount is > 0
+            ? Str.T("Str.StutterRateWindow", row.Time, record.WindowSeconds, record.SampleCount)
+            : row.Time;
         PeakText.Text = Format(frames.Length > 0 ? frames.Max() : null, "ms", "0.0");
         MedianText.Text = Format(record.MedianMs > 0 ? record.MedianMs : null, "ms", "0.0");
-        FpsText.Text = Format(record.Fps > 0 ? record.Fps : null, "FPS", "0.0");
+        FpsText.Text = Format(record.FrameRateAvailable != false && record.Fps > 0 ? record.Fps : null, "FPS", "0.0");
         FrameText.Text = frames.Length > 0
             ? string.Join(" · ", frames.Select(value => Format(value, "ms", "0.0")))
             : Str.T(record.MedianMs > 0 ? "Str.StutterNoSpikes" : "Str.StutterNoFrames");
         GpuTitle.Text = string.IsNullOrWhiteSpace(record.GpuName) ? "GPU" : record.GpuName;
+        if (record.GpuSampledAt is { } sampled)
+            GpuTitle.Text += " · " + Str.T("Str.StutterGpuAt", sampled.ToLocalTime().ToString("HH:mm:ss"));
         GpuText.Text = Str.T("Str.StutterGpuDetail", Format(record.GpuUtilizationPercent, "%"),
             record.GpuMemoryPercent is null ? Format(record.GpuMemoryUsedMb, "MiB") : Format(record.GpuMemoryPercent, "%"),
             Format(record.GpuTemperatureC, "°C"), Format(record.GpuPowerW, "W"));
         SwitchText.Text = Str.T("Str.StutterSwitches", State(record.HagsState), State(record.MpoState));
         var background = record.BackgroundTop.Where(item => !string.IsNullOrWhiteSpace(item)).Take(3).ToArray();
-        BackgroundText.Text = background.Length == 0 ? Str.T("Str.StutterNoBackground") : string.Join("\n", background);
+        BackgroundText.Text = background.Length == 0
+            ? Str.T(record.BackgroundAvailable == true ? "Str.StutterBackgroundQuiet" : "Str.StutterNoBackground")
+            : string.Join("\n", background);
+        if (record.BackgroundStartedAt is { } started && record.BackgroundSampleSeconds is > 0)
+            BackgroundText.Text = Str.T("Str.StutterBackgroundWindow", started.ToLocalTime().ToString("HH:mm:ss"),
+                record.BackgroundSampleSeconds) + "\n" + BackgroundText.Text;
         Details.Visibility = Visibility.Visible;
     }
 

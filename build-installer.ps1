@@ -4,6 +4,7 @@ param(
     [string]$IsccPath = $env:ISCC_PATH,
     [switch]$CheckOnly,
     [switch]$Candidate,
+    [switch]$VerifyCandidate,
     [string]$OutputDirectory
 )
 
@@ -12,13 +13,10 @@ $root = $PSScriptRoot
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 . (Join-Path $root 'tools/release-build-context.ps1')
 
-$propsPath = Join-Path $root 'Directory.Build.props'
-[xml]$propsXml = Get-Content $propsPath -Raw -Encoding UTF8
-$version = $null
-foreach ($pg in @($propsXml.Project.PropertyGroup)) { if ($pg.VersionPrefix) { $version = [string]$pg.VersionPrefix; break } }
-if (-not $version) { Write-Error 'Directory.Build.props 缺少 <VersionPrefix>'; exit 1 }
-$version = $version.Trim()
-if ($version -notmatch '^\d+\.\d+\.\d+$') { Write-Error 'Directory.Build.props 的 <VersionPrefix> 必须是三段版本号'; exit 1 }
+. (Join-Path $root 'tools/cli-contract.ps1')
+$product = Get-ProductVersion -Root $root
+$version = $product.Prefix
+$displayVersion = $product.Display
 
 $isccCandidates = @()
 if ($IsccPath) {
@@ -43,25 +41,15 @@ if (-not $iscc) {
 $iscc = (Get-Item -LiteralPath $iscc).FullName
 Write-Host "Using Inno Setup: $iscc"
 try {
-    $probe = New-Object System.Diagnostics.Process
-    $probe.StartInfo.FileName = $iscc
-    $probe.StartInfo.Arguments = '/?'
-    $probe.StartInfo.UseShellExecute = $false
-    $probe.StartInfo.CreateNoWindow = $true
-    $probe.StartInfo.RedirectStandardOutput = $true
-    $probe.StartInfo.RedirectStandardError = $true
-    [void]$probe.Start()
-    $stdout = $probe.StandardOutput.ReadToEndAsync()
-    $stderr = $probe.StandardError.ReadToEndAsync()
-    $probe.WaitForExit()
-    $compilerHelp = $stdout.Result + $stderr.Result
-    $compilerExit = $probe.ExitCode
+    $probe = [Diagnostics.ProcessStartInfo]::new()
+    $probe.FileName = $iscc
+    $probe.Arguments = '/?'
+    $help = Invoke-BoundedProbe -StartInfo $probe -Label 'ISCC.exe help' -TimeoutSeconds 30
+    $compilerHelp = $help.OutputText + $help.ErrorText
+    $compilerExit = $help.ExitCode
 }
 catch {
-    throw "ISCC.exe exists at '$iscc', but could not be started. Details: $($_.Exception.Message)"
-}
-finally {
-    if ($probe) { $probe.Dispose() }
+    throw "ISCC.exe probe failed at '$iscc'. Details: $($_.Exception.Message)"
 }
 if ($compilerExit -notin @(0, 1) -or ($compilerHelp -join "`n") -notmatch 'Inno Setup.*Command-Line Compiler') {
     throw "ISCC.exe probe failed (exit=$compilerExit): $compilerHelp"
@@ -90,9 +78,7 @@ foreach ($required in @($offlineExe, $liteExe, $portableZip)) {
 
 Write-Host "App version: $version"
 & (Join-Path $root 'tools/verify-licenses.ps1')
-$sourceIdentity = Get-ReleaseSourceIdentity $root -Candidate:$Candidate
-$suffix = [string]$propsXml.Project.PropertyGroup.VersionSuffix
-$displayVersion = if ($suffix) { "$version-$suffix" } else { $version }
+$sourceIdentity = Get-ReleaseSourceIdentity $root -Candidate:$Candidate -VerifyCandidate:$VerifyCandidate
 Assert-ReleaseTagAvailable $root $displayVersion $sourceIdentity -Candidate:$Candidate
 foreach ($exe in @($offlineExe, $liteExe)) {
     if ([Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion -cne "$displayVersion+$sourceIdentity") {
@@ -134,7 +120,7 @@ try {
         & $iscc @compilerArgs
         if ($LASTEXITCODE -ne 0) { throw "Inno compilation failed ($($flavor.Name))." }
     }
-    if ((Get-ReleaseSourceIdentity $root -Candidate:$Candidate) -cne $sourceIdentity) {
+    if ((Get-ReleaseSourceIdentity $root -Candidate:$Candidate -VerifyCandidate:$VerifyCandidate) -cne $sourceIdentity) {
         throw 'Source changed while compiling the installers.'
     }
     Assert-ReleasePayloadManifest $offlineDir

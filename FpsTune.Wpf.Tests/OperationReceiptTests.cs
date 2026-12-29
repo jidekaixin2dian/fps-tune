@@ -55,12 +55,21 @@ public sealed class OperationReceiptTests : IDisposable
     }
 
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "fpstune-receipt-" + Guid.NewGuid().ToString("N"));
-    public OperationReceiptTests() { BackupService.BackupDirOverride = _dir; }
+    private readonly Func<bool>? _previousOverlay = NativePowerOverlay.SupportedOverride;
+    public OperationReceiptTests()
+    {
+        BackupService.BackupDirOverride = _dir;
+        // A cold catalog must not consume registry faults intended for the actual backup.
+        NativePowerOverlay.SupportedOverride = () => false;
+        OptimizationCatalog.Invalidate();
+    }
     public void Dispose()
     {
         RegistryHelper.SnapshotOverride = null; RegistryHelper.SetOverride = null; RegistryHelper.DeleteOverride = null;
         NativeSystem.RunOverride = null; NativePowerSettings.ReadOverride = null;
         NativePowerSettings.FingerprintOverride = null;
+        NativePowerOverlay.SupportedOverride = _previousOverlay;
+        OptimizationCatalog.Invalidate();
         BackupService.RestoreRecordOverride = null; BackupService.BackupDirOverride = null;
         if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
     }
@@ -88,12 +97,24 @@ public sealed class OperationReceiptTests : IDisposable
     [Fact]
     public async Task Read_failure_happens_before_any_write()
     {
-        RegistryHelper.SnapshotOverride = (_, _, _) => throw new IOException("injected read failure");
+        var reads = new List<(RegistryHive Hive, string Name)>();
+        RegistryHelper.SnapshotOverride = (hive, _, name) =>
+        {
+            // Trace.Dispose reads optional GPU metadata on machines with a display driver.
+            // Keep the injected failure and the single-read assertion scoped to the backup.
+            if (hive == RegistryHive.LocalMachine && name == "DriverVersion")
+                return new(true, "31.0.0.1", RegistryValueKind.String);
+            reads.Add((hive, name));
+            throw new IOException("injected read failure");
+        };
         var writes = 0;
         RegistryHelper.SetOverride = (_, _, _, _, _) => writes++;
+        RegistryHelper.DeleteOverride = (_, _, _) => writes++;
         var run = await NativeOptimizationEngine.ApplyItemsWithReceiptAsync(new[] { "transparency-off" }, null);
         Assert.Equal(1, run.FailedCount); Assert.Equal(0, writes);
         Assert.False(Assert.Single(run.Results).StateUncertain);
+        Assert.Equal((RegistryHive.CurrentUser, "EnableTransparency"), Assert.Single(reads));
+        Assert.Equal("capture", run.Results[0].Issue?.Stage);
     }
 
     [Fact]

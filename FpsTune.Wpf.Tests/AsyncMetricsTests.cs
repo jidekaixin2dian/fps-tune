@@ -8,6 +8,73 @@ namespace FpsTune.Wpf.Tests;
 public sealed class AsyncMetricsTests
 {
     [Fact]
+    public async Task Standalone_async_sample_does_not_create_an_unpumped_worker_dispatcher()
+    {
+        var pending = Task.Factory.StartNew(async () =>
+        {
+            if (OperatingSystem.IsWindows()) Assert.Null(Dispatcher.FromThread(Thread.CurrentThread));
+            using var sampler = new MetricsSampler(null, 2, Sample);
+            var callbacks = 0;
+            sampler.Sampled += _ => Interlocked.Increment(ref callbacks);
+            var sample = sampler.SampleOnceAsync();
+            if (OperatingSystem.IsWindows()) Assert.Null(Dispatcher.FromThread(Thread.CurrentThread));
+            await sample.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(1, callbacks);
+            Assert.Single(sampler.Buffer);
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+        await pending.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task A_worker_with_no_message_loop_can_receive_a_sample_before_returning_to_its_caller()
+    {
+        var pending = Task.Factory.StartNew(() =>
+        {
+            // Accessing a WPF object can create an idle dispatcher on Windows.
+            // This worker has no Dispatcher.Run or UI synchronization context.
+            SynchronizationContext.SetSynchronizationContext(null);
+            var idle = OperatingSystem.IsWindows() ? Dispatcher.CurrentDispatcher : null;
+            try
+            {
+                using var observed = new ManualResetEventSlim();
+                using var sampler = new MetricsSampler(null, 2, Sample);
+                sampler.Sampled += _ => observed.Set();
+                var once = sampler.SampleOnceAsync();
+                Assert.True(observed.Wait(TimeSpan.FromSeconds(5)));
+                Assert.Single(sampler.Buffer);
+                return once;
+            }
+            finally { idle?.InvokeShutdown(); }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+        await pending.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Fact]
+    public async Task Standalone_stop_discards_the_pending_read_and_leaves_the_next_call_available()
+    {
+        var pending = Task.Factory.StartNew(async () =>
+        {
+            Action? interrupt = null;
+            using var sampler = new MetricsSampler(null, 2, () =>
+            {
+                interrupt?.Invoke();
+                return Sample();
+            });
+            var callbacks = 0;
+            sampler.Sampled += _ => Interlocked.Increment(ref callbacks);
+            interrupt = sampler.Stop;
+            await sampler.SampleOnceAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Empty(sampler.Buffer);
+            Assert.Equal(0, callbacks);
+            interrupt = null;
+            await sampler.SampleOnceAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Single(sampler.Buffer);
+            Assert.Equal(1, callbacks);
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).Unwrap();
+        await pending.WaitAsync(TimeSpan.FromSeconds(15));
+    }
+
+    [Fact]
     public Task Slow_sample_does_not_block_dispatcher_or_dispose_and_never_publishes_after_dispose()
         => OnDispatcher(async () =>
         {
@@ -57,6 +124,18 @@ public sealed class AsyncMetricsTests
             Assert.NotEqual(ui, reader);
             Assert.Equal(ui, callbackThread);
             Assert.Single(sampler.Buffer);
+        });
+
+    [Fact]
+    public Task Async_request_from_worker_uses_the_existing_owner_dispatcher()
+        => OnDispatcher(async () =>
+        {
+            var owner = Environment.CurrentManagedThreadId;
+            using var sampler = new MetricsSampler(null, 2, Sample);
+            var callback = -1;
+            sampler.Sampled += _ => callback = Environment.CurrentManagedThreadId;
+            await Task.Run(sampler.SampleOnceAsync).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(owner, callback);
         });
 
     [Fact]

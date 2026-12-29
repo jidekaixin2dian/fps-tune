@@ -28,7 +28,6 @@ public sealed class OptimizationFailureReceiptTests : IDisposable
         Directory.CreateDirectory(_backupDir);
         UserDataPaths.RootOverride = _root;
         BackupService.BackupDirOverride = _backupDir;
-        DiagnosticReportExporter.BaseDirOverride = _root;
     }
 
     public void Dispose()
@@ -37,7 +36,6 @@ public sealed class OptimizationFailureReceiptTests : IDisposable
         RegistryHelper.SetOverride = null;
         RegistryHelper.DeleteOverride = null;
         AdminHelper.IsAdministratorOverride = null;
-        DiagnosticReportExporter.BaseDirOverride = null;
         BackupService.BackupDirOverride = null;
         UserDataPaths.RootOverride = null;
         try { Directory.Delete(_root, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -116,7 +114,7 @@ public sealed class OptimizationFailureReceiptTests : IDisposable
         FailOnKeyboardSpeed();
         await NativeOptimizationEngine.ApplyItemsWithReceiptAsync(["keyboard-repeat"], null);
 
-        var zipPath = DiagnosticReportExporter.ExportTo(Path.Combine(_root, "diagnostic.zip"));
+        var zipPath = DiagnosticReportExporter.ExportTo(Path.Combine(_root, "diagnostic.zip"), new DiagnosticSources(_root));
         using var archive = ZipFile.OpenRead(zipPath);
         using var reader = new StreamReader(archive.GetEntry("概览.md")!.Open());
         var markdown = reader.ReadToEnd();

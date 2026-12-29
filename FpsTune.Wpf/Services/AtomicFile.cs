@@ -1,4 +1,5 @@
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace FpsTune.Wpf.Services;
@@ -40,7 +41,14 @@ internal static class AtomicFile
     /// 写入需要在崩溃恢复中作为事实依据的小文件。临时文件独占写入并
     /// Flush(true) 后才原子替换目标，避免 tombstone 只停留在缓存中。
     /// </summary>
-    public static void WriteAllTextDurable(string path, string content, Encoding encoding)
+    public static void WriteAllTextDurable(string path, string content, Encoding encoding, bool overwrite = true)
+        => WriteStagedText(path, content, encoding, tmp =>
+        {
+            File.Move(tmp, path, overwrite);
+            return true;
+        });
+
+    internal static bool WriteStagedText(string path, string content, Encoding encoding, Func<string, bool> publish)
     {
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
@@ -67,9 +75,7 @@ internal static class AtomicFile
                 stream.Flush(flushToDisk: true);
             }
 
-            // Moving a fully flushed file over the destination is the atomic
-            // publish step; no partially written marker can become visible.
-            File.Move(tmp, path, overwrite: true);
+            return publish(tmp);
         }
         finally
         {
@@ -114,17 +120,52 @@ internal static class AtomicFile
         }
     }
 
-    /// <summary>读取失败时把损坏文件留档为 .corrupt，便于用户找回线索而不是被静默覆盖。</summary>
-    public static void PreserveCorrupt(string path)
+    public static void PreserveCorrupt(string path) => TryPreserveCorrupt(path);
+
+    /// <summary>首份留档沿用 .corrupt。不同内容另存，重复读取同一份坏文件不会填满磁盘。</summary>
+    internal static string? TryPreserveCorrupt(string path, byte[]? loaded = null)
     {
         try
         {
-            if (File.Exists(path))
-                File.Copy(path, path + ".corrupt", overwrite: true);
+            // If parsing failed, the caller can supply the exact bytes it read.
+            // Reopening the path could otherwise archive a more recent, valid file.
+            using Stream source = loaded is null ? File.OpenRead(path) : new MemoryStream(loaded, writable: false);
+            var original = path + ".corrupt";
+            if (!File.Exists(original))
+            {
+                Archive(source, original);
+                return original;
+            }
+
+            var digest = SHA256.HashData(source);
+            if (Matches(original, digest)) return original;
+            var alternative = path + "." + Convert.ToHexString(digest.AsSpan(0, 12)) + ".corrupt";
+            if (!File.Exists(alternative)) Archive(source, alternative);
+            return Matches(alternative, digest) ? alternative : null;
         }
         catch
         {
-            // 留档失败不影响回退默认值
+            // The caller can still use defaults, but cannot assume an archive was saved.
+            return null;
         }
+    }
+
+    private static void Archive(Stream source, string destination)
+    {
+        source.Position = 0;
+        using var copy = File.Open(destination, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        source.CopyTo(copy);
+        copy.Flush(flushToDisk: true);
+    }
+
+    internal static bool Matches(string path, byte[] digest)
+    {
+        try
+        {
+            if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) return false;
+            using var existing = File.OpenRead(path);
+            return SHA256.HashData(existing).AsSpan().SequenceEqual(digest);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 }

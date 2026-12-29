@@ -40,6 +40,7 @@ public partial class OptimizeView
         if (_operationBusy) return;
         if (ComparisonPanel.IsRunning) return;
         if (RebootComparison.Pending) { ShowPendingComparison(); return; }
+        if (!CheckAvailabilityForReview()) return;
         var plan = CaptureReviewPlan();
         if (plan.Items.Count == 0)
         {
@@ -152,7 +153,7 @@ public partial class OptimizeView
         {
             ItemList.SelectedItem = item; ItemList.ScrollIntoView(item); SetItemDetail(item);
         }
-        else if (OptimizationCatalog.Items.FirstOrDefault(i => i.Id == id) is { } definition)
+        else if (OptimizationCatalog.MetadataFor(id) is { } definition)
             SetPlain(definition.DisplayName + "\n\n" + definition.DisplayDescription + "\n\n" +
                 definition.DisplaySideEffect + "\n\n" + Str.T("Str.CommandDetectionFirst"));
         SearchBox.Focus();
@@ -167,6 +168,13 @@ public partial class OptimizeView
     }
     internal OptimizationApplyPlan CaptureReviewPlan()
         => OptimizationApplyPlan.Capture(Items, item => ItemsView.Contains(item), AppState.GamePath);
+
+    private bool CheckAvailabilityForReview()
+    {
+        if (OptimizationCatalog.DisplayItems is not null) return true;
+        SetPlain(Str.T("Str.RunDetectFirst"));
+        return false;
+    }
 
     private async Task CompleteOperationAsync(Action renderResult)
     {
@@ -193,7 +201,7 @@ public partial class OptimizeView
 
     private async Task ApplyReviewedAsync()
     {
-        if (_operationBusy) return;
+        if (_operationBusy || !CheckAvailabilityForReview()) return;
         var plan = CaptureReviewPlan();
         if (plan.Items.Count == 0)
         {

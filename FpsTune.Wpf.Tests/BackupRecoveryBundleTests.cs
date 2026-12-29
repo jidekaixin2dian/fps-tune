@@ -66,6 +66,114 @@ public sealed class BackupRecoveryBundleTests : IDisposable
     }
 
     [Fact]
+    public void Restoring_an_audit_item_marks_its_gain_receipt_even_if_machine_probes_fail()
+    {
+        var file = Pending();
+        BackupService.CompleteCapture(file, new("transparency-off", "", true, true, false, "ok"));
+        GainArchiveService.Append(new GainArchiveEntry("game.exe", DateTimeOffset.Now, ["transparency-off"],
+            "keep", 100, 105, 5, 4, 6, 2, -3, 6, 6, 60, file, false, "test"));
+        var original = File.ReadAllBytes(file);
+        var before = NativePowerOverlay.SupportedOverride;
+        try
+        {
+            NativePowerOverlay.SupportedOverride = () => throw new IOException("unrelated power key changed");
+            OptimizationCatalog.Invalidate();
+            var row = Assert.Single(ChangeAudit.CollectPending());
+            var directory = Path.GetDirectoryName(file)!;
+            var admin = AdminHelper.IsAdministratorOverride;
+            try
+            {
+                AdminHelper.IsAdministratorOverride = () => false;
+                Assert.Throws<UnauthorizedAccessException>(() =>
+                    NativeOptimizationEngine.RestoreAuditItem(row with { RequiresAdmin = true }, directory));
+            }
+            finally { AdminHelper.IsAdministratorOverride = admin; }
+            Assert.Throws<BackupCompatibilityException>(() =>
+                NativeOptimizationEngine.RestoreAuditItem(row with { BackupFileName = "../different.json" }, directory));
+            Assert.Throws<BackupCompatibilityException>(() =>
+                NativeOptimizationEngine.RestoreAuditItem(row with { Kind = "power-plan" }, directory));
+            Assert.Equal(original, File.ReadAllBytes(file));
+            Assert.False(Assert.Single(GainArchiveService.Load().Entries).RolledBack);
+            Assert.Equal(0, _restores);
+            var (definition, result) = NativeOptimizationEngine.RestoreAuditItem(row, directory);
+            Assert.Equal(row.ItemId, definition.Id);
+            Assert.Empty(result.Failures);
+            Assert.Equal(row.ItemId, Assert.Single(result.Restored).Id);
+            Assert.Equal(1, _restores);
+            Assert.True(File.Exists(file + ".restored"));
+            Assert.True(Assert.Single(GainArchiveService.Load().Entries).RolledBack);
+        }
+        finally
+        {
+            NativePowerOverlay.SupportedOverride = before;
+            OptimizationCatalog.Invalidate();
+        }
+    }
+
+    [Fact]
+    public void Change_audit_preserves_the_backup_when_the_target_or_an_unrelated_probe_fails()
+    {
+        var file = Pending();
+        var original = File.ReadAllBytes(file);
+        var before = NativePowerOverlay.SupportedOverride;
+        var read = RegistryHelper.SnapshotOverride;
+        try
+        {
+            NativePowerOverlay.SupportedOverride = () => throw new IOException("unrelated power key changed");
+            OptimizationCatalog.Invalidate();
+            var current = Assert.Single(ChangeAudit.CollectPending());
+            Assert.Equal("transparency-off", current.ItemId);
+            Assert.True(current.OptimizedNow);
+            RegistryHelper.SnapshotOverride = (_, _, _) => throw new IOException("target unavailable");
+            var unreadable = Assert.Single(ChangeAudit.CollectPending());
+            Assert.Equal(current.BackupFileName, unreadable.BackupFileName);
+            Assert.False(unreadable.OptimizedNow);
+            Assert.Equal(Str.T("Str.AuditUnread"), unreadable.CurrentNow);
+            Assert.Equal(original, File.ReadAllBytes(file));
+            Assert.Equal(0, _restores);
+        }
+        finally
+        {
+            RegistryHelper.SnapshotOverride = read;
+            NativePowerOverlay.SupportedOverride = before;
+            OptimizationCatalog.Invalidate();
+        }
+    }
+
+    [Fact]
+    public void Reviewing_an_interrupted_registry_write_only_probes_the_target_being_recovered()
+    {
+        var file = Pending();
+        var original = File.ReadAllBytes(file);
+        var before = NativePowerOverlay.SupportedOverride;
+        try
+        {
+            NativePowerOverlay.SupportedOverride = () => throw new IOException("unrelated power key changed");
+            OptimizationCatalog.Invalidate();
+            var review = BackupService.ReviewInterrupted();
+            Assert.Equal(1, review.Count);
+            Assert.Contains(Path.GetFileName(file), review.Summary);
+            Assert.Equal(original, File.ReadAllBytes(file));
+            Assert.Equal(0, _restores);
+
+            _value = 2;
+            Assert.Throws<InvalidOperationException>(() => BackupService.ConfirmInterruptedReview(review));
+            Assert.Equal(original, File.ReadAllBytes(file));
+            _value = 0;
+            Assert.Equal(1, BackupService.ConfirmInterruptedReview(review));
+            Assert.Equal(0, _restores);
+            Assert.Empty(BackupService.RestoreSystemBackups(null, file).Failures);
+            Assert.Equal(1, _restores);
+            Assert.Equal(1, _value);
+        }
+        finally
+        {
+            NativePowerOverlay.SupportedOverride = before;
+            OptimizationCatalog.Invalidate();
+        }
+    }
+
+    [Fact]
     public void Interrupted_review_keeps_original_and_unlocks_restore_only_after_confirmation()
     {
         var file = Pending(); var original = File.ReadAllBytes(file);

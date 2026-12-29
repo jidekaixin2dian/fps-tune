@@ -709,6 +709,10 @@ Restart as administrator and restore afterwards?</s:String>
     <s:String x:Key="Str.FpsReasonNoGameProcess">No game process detected when recording started</s:String>
     <s:String x:Key="Str.FpsReasonParseFailed">PresentMon output could not be parsed</s:String>
     <s:String x:Key="Str.FpsReasonLimit">FPS capture reached its capacity limit; incomplete statistics are omitted. Hardware recording continues.</s:String>
+    <s:String x:Key="Str.FpsReasonNoDisplay">Too few usable frames. Keep the game in the foreground and try again. Hardware recording continues.</s:String>
+    <s:String x:Key="Str.CaptureAmbiguousSwapChain">Multiple active surfaces detected. Close in-game pop-ups and try again.</s:String>
+    <s:String x:Key="Str.SessionHandledReceiptFailed">The history was saved, but its completion marker could not be written. The recovery snapshot was kept.</s:String>
+    <s:String x:Key="Str.SessionCancelReceiptFailed">The cancellation marker could not be written. The session was not cancelled and its recovery snapshot was kept.</s:String>
     <s:String x:Key="Str.SessionSaving">Finishing capture and saving the session. Please wait…</s:String>
     <s:String x:Key="Str.SessionSaveFailed">Could not save the session</s:String>
     <s:String x:Key="Str.SessionSaveFailedHint">Check the local disk. Existing recovery snapshots have been preserved.</s:String>
@@ -787,6 +791,7 @@ Restart as administrator and restore afterwards?</s:String>
     <s:String x:Key="Str.BackupFormatInvalid">The backup format could not be read. The file has been retained.</s:String>
     <s:String x:Key="Str.BackupOtherOrigin">This backup comes from another installation. Review its target settings first.</s:String>
     <s:String x:Key="Str.PowerBackupTargetInvalid">The power backup target or original values are incomplete.</s:String>
+    <s:String x:Key="Str.PowerPlanSwitchRequired">Skipped this setting because the requested power plan switch could not be confirmed.</s:String>
     <s:String x:Key="Str.PowerLegacyTargetUnknown">This older backup does not identify its power plan. Review it manually; other settings can still be restored.</s:String>
     <s:String x:Key="Str.PowerRestoreSetting">Restore power setting</s:String>
     <s:String x:Key="Str.BackupPendingWrite">The previous write has not been confirmed. Review this setting first.</s:String>
@@ -1076,6 +1081,8 @@ Restart as administrator and restore afterwards?</s:String>
     <s:String x:Key="Str.ConditionDurationUnknown">Actual duration unknown</s:String>
     <s:String x:Key="Str.ConditionTargetMissed">Actual duration differs from the target</s:String>
     <s:String x:Key="Str.ConditionFpsMissing">At least one session has no real FPS capture</s:String>
+    <s:String x:Key="Str.ConditionFpsTimingInvalid">The FPS start time falls outside a recording. Its coverage cannot be verified.</s:String>
+    <s:String x:Key="Str.ConditionFpsPartialCoverage">Frame capture began late and the sampling windows differ. Direct FPS comparisons may be misleading.</s:String>
     <s:String x:Key="Str.ConditionMatch">已记录的游戏、分辨率、画质与场景一致。</s:String>
     <s:String x:Key="Str.ConditionWarning">Conditions differ: {0}.</s:String>
     <s:String x:Key="Str.ConditionSelectPrevious">Select one past session with recorded test conditions first.</s:String>
@@ -1439,6 +1446,10 @@ Restart as administrator and restore afterwards?</s:String>
     <s:String x:Key="Str.RecoveryReviewEmpty">No interrupted operation needs review.</s:String>
     <s:String x:Key="Str.RecoveryReviewBody">Compare the original and observed values below. Confirmation records the observed state, preserves the original receipts, and unlocks interrupted operations. Then restore the originals or apply your choices again.</s:String>
     <s:String x:Key="Str.RecoveryReviewConfirm">Confirm observed state</s:String>
+    <s:String x:Key="Str.RecoveryReviewDeferred">Kept {0} imported plan records without fingerprints. Review again to archive them separately.</s:String>
+    <s:String x:Key="Str.RecoveryArchiveBody">These imported records lack fingerprints, so plan ownership cannot be verified. Confirmation saves the original backups under history and removes the listed records from the restore queue. You will no longer be able to restore plans with these records. No power plan will be switched or deleted.</s:String>
+    <s:String x:Key="Str.RecoveryArchiveConfirm">Archive listed records only</s:String>
+    <s:String x:Key="Str.RecoveryArchiveDone">Archived {0} imported records. No power plans were changed.</s:String>
     <s:String x:Key="Str.RecoveryReviewDone">Reviewed {0} items and retained originals. Restore or reapply is now available.</s:String>
     <s:String x:Key="Str.BundleIdentityUnavailable">Cannot identify this computer and Windows user. No migration bundle was created.</s:String>
     <s:String x:Key="Str.BundleLinkedPath">Backup paths contain filesystem links. Remove the links before retrying.</s:String>
@@ -1448,6 +1459,8 @@ Restart as administrator and restore afterwards?</s:String>
     <s:String x:Key="Str.RecoveryReviewAbsent">Not set</s:String>
     <s:String x:Key="Str.RecoveryReviewService">Startup {0} · State {1} · Delayed startup {2}</s:String>
     <s:String x:Key="Str.RecoveryReviewPlan">Active plan {0} · Tool-created plan {1}</s:String>
+    <s:String x:Key="Str.RecoveryReviewPlanAbsent">The original plan {0} is active and plan {1} is absent from the list. Confirming marks this item as restored without switching or deleting a plan.</s:String>
+    <s:String x:Key="Str.RecoveryReviewPlanPresent">Plan {0} is active. Verify that FPS Tune created plan {1} with fingerprint {2}. Confirmation records this state only. A later restore will switch to the original plan and delete this copy.</s:String>
 
     <!-- Resolution workspace -->
     <s:String x:Key="Str.ResolutionTitle">分辨率</s:String>
@@ -1810,6 +1823,11 @@ Restart as administrator and restore afterwards?</s:String>
     <s:String x:Key="Str.BgCheckDiskTitle">Top 5 by disk</s:String>
     <s:String x:Key="Str.BgCheckCpuValue">{0:0.0}%</s:String>
     <s:String x:Key="Str.BgCheckDiskValue">{0:F0} KiB/s</s:String>
+    <s:String x:Key="Str.BgCheckNetworkUnavailable">System network throughput unavailable. An interface may have changed or a counter may have reset.</s:String>
+    <s:String x:Key="Str.StutterRateWindow">{0} · FPS window of {1:F1} seconds and {2} frames</s:String>
+    <s:String x:Key="Str.StutterGpuAt">Sampled at {0}</s:String>
+    <s:String x:Key="Str.StutterBackgroundQuiet">No significant background CPU usage was observed during sampling.</s:String>
+    <s:String x:Key="Str.StutterBackgroundWindow">Sampled for {1:F1} seconds starting at {0}</s:String>
     <s:String x:Key="Str.BgCheckNetwork">System network throughput: {0:F0} KiB/s</s:String>
     <s:String x:Key="Str.AutoSessionTitle">Game automation</s:String>
     <s:String x:Key="Str.AutoSessionDesc">Runs the actions below when a library game launches and reverts them after all games exit. Edge-triggered once; no continuous intervention.</s:String>
@@ -2447,7 +2465,8 @@ DNS：{3} · 解析地址：{4}</s:String>
 
     <!-- Settings load failure, crosshair save, session retention cap, in-game automation -->
     <s:String x:Key="Str.SettingsLoadFailedTitle">Could not load settings</s:String>
-    <s:String x:Key="Str.SettingsCorruptBody">The configuration file could not be read (corrupted content: {0}). This session runs on default settings; the original file is kept as settings.json.corrupt in the same folder — keep it if you want to recover your old settings. The file is at {1}.</s:String>
+    <s:String x:Key="Str.SettingsCorruptBody">The settings file was damaged ({0}). The app started with defaults. Your settings are at {1}. Keep the archived copy named {2} in the same folder for recovery.</s:String>
+    <s:String x:Key="Str.SettingsRepairConflict">Settings changed again during repair. The final version could not be confirmed. Check the conflict file {0} in the settings folder.</s:String>
     <s:String x:Key="Str.SettingsLoadFailedBody">This launch could not read the configuration file: {0}. To avoid overwriting your existing settings, nothing is written back to disk this time; the file is still at {1}.</s:String>
     <s:String x:Key="Str.CrosshairSaveFailed">Saving the crosshair settings failed</s:String>
     <s:String x:Key="Str.SessionHistoryRetention">Keeps the 30 most recent sessions; older ones are deleted automatically.</s:String>
@@ -2713,6 +2732,7 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.DiagOpsCounts">{0} succeeded, {1} failed, {2} skipped</s:String>
     <s:String x:Key="Str.DiagOpsFailedItem">Failed {0}: {1}</s:String>
     <s:String x:Key="Str.DiagOpsReadFailed">(Could not read receipts: {0})</s:String>
+    <s:String x:Key="Str.DiagSessionsSkipped">Skipped {0} unreadable or incompatible sessions. Original files and archived copies were left intact.</s:String>
     <s:String x:Key="Str.DiagOutcomeOk">succeeded</s:String>
     <s:String x:Key="Str.DiagOutcomePartial">partial</s:String>
     <s:String x:Key="Str.DiagOutcomeFailed">failed</s:String>
@@ -2919,9 +2939,10 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.HudStutter">{0} stutter frames</s:String>
     <s:String x:Key="Str.BudgetTitle">Latency budget</s:String>
     <s:String x:Key="Str.BudgetNoData">No usable capture yet. After one quantitative capture, the input, frame-generation and display segments of your latency budget show up here.</s:String>
-    <s:String x:Key="Str.BudgetInput">Input: report interval {0} ms ({1} Hz × depth {2}, queue ≈ {3} ms)</s:String>
-    <s:String x:Key="Str.BudgetFrame">Frame generation: frame time p50 {0} ms / p99 {1} ms · GPU busy p50 {2} ms</s:String>
-    <s:String x:Key="Str.BudgetDisplay">Display: display latency p50 {0} ms / p99 {1} ms · refresh rate {2} Hz</s:String>
+    <s:String x:Key="Str.BudgetCapture">Captured {0} · {1} application frames</s:String>
+    <s:String x:Key="Str.BudgetInput">Input estimated from current settings · report interval {0} ({1}) · queue depth {2} · coverage {3}</s:String>
+    <s:String x:Key="Str.BudgetFrame">Frame generation · frame time p50 {0} / p99 {1} · GPU busy p50 {2}</s:String>
+    <s:String x:Key="Str.BudgetDisplay">Display latency p50 {0} / p99 {1} · current primary refresh rate {2}</s:String>
     <s:String x:Key="Str.BudgetUnmeasured">not measurable</s:String>
     <s:String x:Key="Str.BudgetAdviceQueueDepth">Mouse buffer depth is below the recommended value for your polling rate; set it on Tools → Mouse buffer.</s:String>
     <s:String x:Key="Str.BudgetAdvicePollingRate">Polling rate is low; fill in a measured value first, then recheck the buffer depth.</s:String>

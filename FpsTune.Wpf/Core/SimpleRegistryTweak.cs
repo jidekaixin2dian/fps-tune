@@ -18,7 +18,7 @@ internal sealed record SimpleRegistryTweak(string Root, string Path, string Name
     };
 
     internal static SimpleRegistryTweak? For(string id)
-        => OptimizationCatalog.Items.FirstOrDefault(i => i.Id == id)?.Targets?.Single();
+        => OptimizationCatalog.MetadataFor(id)?.Targets?.Single();
 
     internal void Validate(OptimizationItemDefinition item, HashSet<string> seen)
     {

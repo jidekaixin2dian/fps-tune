@@ -16,76 +16,98 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      NUGET_PACKAGES: ${{ github.workspace }}/work/nuget-packages
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-tags: true
+          # Version tags can point to earlier commits. Fetch all refs without old file contents.
+          fetch-depth: 0
+          filter: blob:none
 
-      - name: Reject tracked development documents
+      - name: Check tracked files and CI gates
         shell: pwsh
-        run: |
-          . ./tools/release-build-context.ps1
-          $tracked = @(git -c core.quotePath=false ls-files)
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate tracked files.' }
-          Assert-TrackedFiles -Paths $tracked
-          ./tools/test-tracked-files.ps1
+        run: ./tools/ci.ps1 -Stage Gates
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        id: dotnet
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
+          cache: true
+          cache-dependency-path: |
+            global.json
+            FpsTune.Wpf/packages.lock.json
+            FpsTune.Wpf.Tests/packages.lock.json
 
       - name: Restore
-        run: dotnet restore FpsTune.Wpf.Tests/FpsTune.Wpf.Tests.csproj --locked-mode
+        shell: pwsh
+        env:
+          CACHE_HIT: ${{ steps.dotnet.outputs.cache-hit }}
+        run: |
+          "NuGet cache hit: $env:CACHE_HIT" >> $env:GITHUB_STEP_SUMMARY
+          ./tools/ci.ps1 -Stage Restore
 
       - name: Build
-        run: dotnet build FpsTune.Wpf\FpsTune.Wpf.csproj -c Release --no-restore -warnaserror
+        shell: pwsh
+        run: ./tools/ci.ps1 -Stage Build
 
       - name: Test
         shell: pwsh
-        run: ./tools/test.ps1 -NoRestore
+        run: ./tools/ci.ps1 -Stage Test
 
       - name: Publish offline and portable payloads
+        id: package
         shell: pwsh
-        run: ./publish-release.ps1
+        run: |
+          . ./tools/release-build-context.ps1
+          . ./tools/cli-contract.ps1
+          $root = $PWD.Path
+          $source = Get-ReleaseSourceIdentity $root
+          $tagged = Get-ReleaseTagCommit $root (Get-ProductVersion $root).Display
+          $mode = Get-CiPackageMode -EventName $env:GITHUB_EVENT_NAME -SourceIdentity $source -TagCommit $tagged
+          $options = Get-CiPackageArguments -Root $root -Mode $mode
+          "Packaging mode: $mode" >> $env:GITHUB_STEP_SUMMARY
+          ./publish-release.ps1 @options
+          "mode=$mode" >> $env:GITHUB_OUTPUT
 
       - name: Compile both Inno installers
         shell: pwsh
+        env:
+          PACKAGE_MODE: ${{ steps.package.outputs.mode }}
         run: |
+          . ./tools/release-build-context.ps1
+          $options = Get-CiPackageArguments -Root $PWD.Path -Mode $env:PACKAGE_MODE
           $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
           $language = Join-Path (Split-Path -Parent $iscc) 'Languages\ChineseSimplified.isl'
-          if (-not (Test-Path -LiteralPath $language -PathType Leaf)) {
-            # Inno Setup 6.7.1 ships without this upstream translation.
-            $translation = Join-Path $env:RUNNER_TEMP 'FpsTune-ChineseSimplified.isl'
-            Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/jrsoftware/issrc/cfdf48923178df4b4f040e038b423aa555a61ffc/Files/Languages/Unofficial/ChineseSimplified.isl' -OutFile $translation
-            if ((Get-FileHash -LiteralPath $translation -Algorithm SHA256).Hash -ne '7d544b9bb1d142cfa11f2e5d3cc8abe2e55f8e066c5124e3772675aa236e1278') {
-              throw 'Unexpected Inno Setup Simplified Chinese translation checksum.'
-            }
-            Copy-Item -LiteralPath $translation -Destination $language
-          }
-          ./build-installer.ps1 -IsccPath $iscc
+          ./tools/ci-inno-language.ps1 -Destination $language
+          ./build-installer.ps1 -IsccPath $iscc @options
 
       - name: Install the offline package and open the main window
         if: github.event_name != 'pull_request'
         shell: powershell
         timeout-minutes: 5
+        env:
+          PACKAGE_MODE: ${{ steps.package.outputs.mode }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $setup = @(Get-ChildItem dist/installer/FpsTune-Setup-*.exe | Where-Object Name -NotMatch '-Lite-')
+          . ./tools/release-build-context.ps1
+          $options = Get-CiPackageArguments -Root $PWD.Path -Mode $env:PACKAGE_MODE
+          $dist = Resolve-ReleaseOutputDirectory $PWD.Path $options.OutputDirectory -Candidate:([bool]$options.Candidate)
+          $setup = @(Get-ChildItem (Join-Path $dist 'installer/FpsTune-Setup-*.exe') | Where-Object Name -NotMatch '-Lite-')
           if ($setup.Count -ne 1) { throw 'Expected one offline installer.' }
           $dir = Join-Path $env:RUNNER_TEMP 'FpsTune-installed'
           $install = Start-Process $setup[0].FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$dir`"" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "Setup exit: $($install.ExitCode)" }
           $exe = Join-Path $dir 'FpsTune.exe'
-          $check = ./tools/invoke-cli-check.ps1 -Executable $exe -CliArguments @('-InstallCheck', '-Json') | ConvertFrom-Json
-          if ($check.managed -ne $true) { throw 'Installed copy was not recognized.' }
+          ./tools/invoke-cli-check.ps1 -Executable $exe -Check Installed
 
           Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
           $element = [System.Windows.Automation.AutomationElement]
           $homeTab = New-Object System.Windows.Automation.PropertyCondition($element::AutomationIdProperty, 'DockHome')
           $app = Start-Process $exe -PassThru
           try {
-            $limit = [DateTime]::UtcNow.AddSeconds(75)
+            $elapsed = [Diagnostics.Stopwatch]::StartNew()
             do {
               Start-Sleep -Milliseconds 500
               $app.Refresh()
@@ -96,18 +118,22 @@ jobs:
                 $tab = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $homeTab)
                 if ($tab -and -not $tab.Current.IsOffscreen) { break }
               } catch [System.Windows.Automation.ElementNotAvailableException] { continue }
-            } while ([DateTime]::UtcNow -lt $limit)
+            } while ($elapsed.Elapsed.TotalSeconds -lt 75)
             if (-not $tab -or $tab.Current.IsOffscreen) { throw 'Home tab did not appear in the installed app.' }
             Write-Host "Offline setup passed; installed app opened its home tab: $($tab.Current.Name)"
           } finally {
-            if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit() }
+            if (-not $app.HasExited) {
+              $app.Kill()
+              if (-not $app.WaitForExit(5000)) { throw 'Installed test application did not exit.' }
+            }
+            $app.Dispose()
           }
 
       - name: Upload artifact
         # 公开仓库的 PR 构建产物可被任何人下载；未签名的 PR exe 会被冒充为官方版本，
         # 因此只在 main 推送与手动触发时上传，PR 仅保留构建与测试结果。
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: github.event_name != 'pull_request' && steps.package.outputs.mode == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: FpsTune-windows-x64
           if-no-files-found: error

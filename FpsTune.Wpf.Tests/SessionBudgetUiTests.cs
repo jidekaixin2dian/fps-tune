@@ -65,9 +65,14 @@ public sealed class SessionBudgetUiTests
                 // 1) 空数据态。
                 OpenSessionPage(app, main, out var page, out _);
                 var summary = (TextBlock)page.FindName("BudgetSummaryText")!;
-                main.Dispatcher.Invoke(() => { ((Button)page.FindName("BudgetRefreshButton")!).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); });
+                var refresh = (Button)page.FindName("BudgetRefreshButton")!;
+                // NavigateTo 只替换宿主内容。同一 STA 上同步触发点击可能早于 Loaded，刷新会被忽略。
+                DlssFeedbackTests.PumpUntil(() => page.IsLoaded && refresh.IsLoaded);
+                Assert.True(refresh.IsEnabled);
+                refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 DlssFeedbackTests.PumpUntil(() => !string.IsNullOrEmpty(summary.Text));
                 Assert.Contains("还没有可用的采样数据", summary.Text);
+                Assert.True(refresh.IsEnabled);
                 foreach (var theme in new[] { "light", "dark" })
                 {
                     ThemeManager.SetMode(theme); main.UpdateLayout();
@@ -76,11 +81,16 @@ public sealed class SessionBudgetUiTests
 
                 // 2) CSV 与成功回执配对后，刷新才会出现三段数值。
                 WriteCaptureCsv(root);
-                main.Dispatcher.Invoke(() => { ((Button)page.FindName("BudgetRefreshButton")!).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); });
+                SettingsService.Current.MouseQueueDepth = 64;
+                refresh.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 DlssFeedbackTests.PumpUntil(() => summary.Text.Contains("输入段"));
+                Assert.True(refresh.IsEnabled);
                 Assert.Contains("帧生成段", summary.Text);
                 Assert.Contains("显示段", summary.Text);
                 Assert.Contains("GPU 忙", summary.Text);
+                Assert.Contains("缓冲深度 64", summary.Text);
+                Assert.Contains("应用帧 120 帧", summary.Text);
+                Assert.Equal(64, SettingsService.Current.MouseQueueDepth);
                 foreach (var theme in new[] { "light", "dark" })
                 {
                     ThemeManager.SetMode(theme); main.UpdateLayout();

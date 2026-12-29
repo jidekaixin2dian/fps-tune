@@ -18,6 +18,7 @@ public partial class SessionView : UserControl
     private readonly DispatcherTimer _ticker;
     private bool _refreshing;
     private int _historyGeneration;
+    private CancellationTokenSource? _budgetRequest;
     private string? _preparationHint;
     private IReadOnlyList<PerformanceSession> _sessions = Array.Empty<PerformanceSession>();
     private IReadOnlyDictionary<string, SessionSummary> _summaries = new Dictionary<string, SessionSummary>();
@@ -27,87 +28,65 @@ public partial class SessionView : UserControl
     public SessionView() : this(App.SessionService, App.AutomaticRecording) { }
 
     /// <summary>延迟预算卡（0.5.0 M5）：用最近一次定量采样的多列数据算输入/帧生成/显示三段。</summary>
-    private void BudgetRefresh_Click(object sender, RoutedEventArgs e) => LoadLatencyBudget();
-
-    private void LoadLatencyBudget()
+    private async void BudgetRefresh_Click(object sender, RoutedEventArgs e)
     {
+        if (_budgetRequest is not null || !IsLoaded) return;
+        using var request = new CancellationTokenSource();
+        _budgetRequest = request;
+        BudgetRefreshButton.IsEnabled = false;
+        var token = request.Token;
         try
         {
-            var series = LoadLatestCaptureSeries();
-            if (series is null)
+            var input = BudgetInput.Current;
+            var root = CaptureOrchestrator.CapturesRoot;
+            var result = await Task.Run(() =>
+            {
+                var capture = LatencyBudgetCapture.FindLatest(root, token);
+                token.ThrowIfCancellationRequested();
+                return capture is null ? null : new
+                {
+                    capture.SampleStartedAt,
+                    Frames = capture.Columns.FrameTimesMs.Count,
+                    Budget = LatencyBudget.Evaluate(capture.Columns, input, LatencyBudget.ReadRefreshHz(), token)
+                };
+            }, token);
+            if (token.IsCancellationRequested || !IsLoaded) return;
+            if (result is null)
             {
                 BudgetSummaryText.Text = Str.T("Str.BudgetNoData");
                 BudgetAdviceText.Text = "";
                 return;
             }
-            SettingsService.Load();
-            var polling = SettingsService.Current.MousePollingRate;
-            var budget = LatencyBudget.Evaluate(series, polling,
-                InputQueuePolicy.RecommendedDepth(polling), LatencyBudget.ReadRefreshHz());
-            BudgetSummaryText.Text = Str.T("Str.BudgetInput",
-                budget.InputInterval.ValueMs?.ToString("0.###") ?? "—", polling,
-                InputQueuePolicy.RecommendedDepth(polling),
-                budget.InputQueue.ValueMs?.ToString("0.#") ?? "—")
-                + "\n" + Str.T("Str.BudgetFrame",
-                    budget.FrameP50.ValueMs?.ToString("0.##") ?? Str.T("Str.BudgetUnmeasured"),
-                    budget.FrameP99.ValueMs?.ToString("0.##") ?? Str.T("Str.BudgetUnmeasured"),
-                    budget.GpuBusyP50.ValueMs?.ToString("0.##") ?? Str.T("Str.BudgetUnmeasured"))
-                + "\n" + Str.T("Str.BudgetDisplay",
-                    budget.DisplayLatencyP50.ValueMs?.ToString("0.##") ?? Str.T("Str.BudgetUnmeasured"),
-                    budget.DisplayLatencyP99.ValueMs?.ToString("0.##") ?? Str.T("Str.BudgetUnmeasured"),
-                    budget.RefreshMeasured ? $"{budget.RefreshHz:0}" : Str.T("Str.BudgetUnmeasured"));
+            var budget = result.Budget;
+            var unknown = Str.T("Str.BudgetUnmeasured");
+            BudgetSummaryText.Text = Str.T("Str.BudgetCapture",
+                    result.SampleStartedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? unknown, result.Frames)
+                + "\n" + string.Join("\n", LatencyBudgetText.Segments(budget, input, CultureInfo.CurrentCulture, Str.T));
             BudgetAdviceText.Text = budget.AdviceKeys.Count == 0
                 ? ""
                 : string.Join("\n", budget.AdviceKeys.Select(Str.T));
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
         {
+            if (token.IsCancellationRequested || !IsLoaded) return;
             BudgetSummaryText.Text = PrivacyScrub.Sanitize(ex.Message);
             BudgetAdviceText.Text = "";
+        }
+        finally
+        {
+            if (ReferenceEquals(request, _budgetRequest))
+            {
+                _budgetRequest = null;
+                BudgetRefreshButton.IsEnabled = true;
+            }
         }
     }
 
     /// <summary>最近一次成功定量采样的多列序列（验证配对 run.json 无错误后再读 frames.csv）。</summary>
-    internal static FpsTune.Wpf.Core.FrameColumnSeries? LoadLatestCaptureSeries()
-    {
-        var root = Path.Combine(UserDataPaths.Root, "captures");
-        if (!Directory.Exists(root)) return null;
-        var candidates = Directory.GetDirectories(root)
-            .Select(d => (Dir: d, Csv: Path.Combine(d, "frames.csv"), Json: Path.Combine(d, "run.json")))
-            .Where(x => File.Exists(x.Csv))
-            .Select(x => (x.Dir, x.Csv, x.Json, Modified: File.GetLastWriteTimeUtc(x.Csv)))
-            .OrderByDescending(x => x.Modified);
+    internal static FrameColumnSeries? LoadLatestCaptureSeries()
+        => LatencyBudgetCapture.LoadLatest(CaptureOrchestrator.CapturesRoot);
 
-        foreach (var item in candidates)
-        {
-            if (!File.Exists(item.Json) || !IsSuccessfulCaptureRun(item.Json))
-                continue;
-            var series = FrameTimeColumns.Read(File.ReadLines(item.Csv));
-            if (series is not null)
-                return series;
-        }
-        return null;
-    }
-
-    private static bool IsSuccessfulCaptureRun(string runJsonPath)
-    {
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(runJsonPath));
-            var root = doc.RootElement;
-            if (root.TryGetProperty("error", out var err) && err.ValueKind == System.Text.Json.JsonValueKind.String
-                && !string.IsNullOrWhiteSpace(err.GetString()))
-                return false;
-            if (root.TryGetProperty("frames", out var frames) && frames.ValueKind == System.Text.Json.JsonValueKind.Number
-                && frames.GetInt32() <= 0)
-                return false;
-            return true;
-        }
-        catch
-        {
-            return false;
-        }
-    }
     internal SessionView(PerformanceSessionService service, AutoPerformanceSessionService? automation = null)
     {
         _service = service; _automation = automation;
@@ -163,6 +142,9 @@ public partial class SessionView : UserControl
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _budgetRequest?.Cancel();
+        _budgetRequest = null;
+        BudgetRefreshButton.IsEnabled = true;
         Service.SetLiveFpsSubscription("session-view", false, includeStandalone: false);
         Service.Sampled -= Service_Sampled;
         Service.StateChanged -= Service_StateChanged;

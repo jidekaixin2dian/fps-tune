@@ -20,6 +20,14 @@ public sealed class ResolutionTests
         internal bool Connected = true, FailApply, FailGuard, RejectCustom;
         internal int Trials, Saves, Reverts, Writes, Validations;
         internal int UnsettledReads;
+        internal int WaitedMilliseconds;
+        public long ModeTimestamp => WaitedMilliseconds * Stopwatch.Frequency / 1000;
+        public void WaitForModeRetry(int milliseconds)
+        {
+            Assert.Equal(100, milliseconds);
+            WaitedMilliseconds = checked(WaitedMilliseconds + milliseconds);
+            Assert.InRange(WaitedMilliseconds, 0, 10_000);
+        }
         internal bool CustomKeepsWindowsMode, CustomChangesColor, IgnoreScaling;
         internal string Root = Path.Combine(DlssFeedbackTests.RepoRoot(), "work", "resolution-20261024", "tests", Guid.NewGuid().ToString("N"));
         internal Fixture()
@@ -27,7 +35,6 @@ public sealed class ResolutionTests
             Directory.CreateDirectory(Root); UserDataPaths.RootOverride = Root;
             DisplayTopology.Override = () => Connected ? [Display, Second] : [Second];
             ResolutionService.ApiOverride = this; ResolutionService.NvidiaOverride = this;
-            ResolutionService.ModeWaitTimeoutOverride = TimeSpan.FromMilliseconds(40);
             ResolutionService.GuardPollIntervalMsOverride = 10;
             ResolutionService.GuardOverride = _ => { if (FailGuard) throw new InvalidOperationException("guard refused"); };
         }
@@ -56,7 +63,7 @@ public sealed class ResolutionTests
         public void Dispose()
         {
             DisplayTopology.Override = null; ResolutionService.ApiOverride = null; ResolutionService.NvidiaOverride = null;
-            ResolutionService.ModeWaitTimeoutOverride = null; ResolutionService.GuardPollIntervalMsOverride = null;
+            ResolutionService.GuardPollIntervalMsOverride = null;
             ResolutionService.GuardOverride = null; UserDataPaths.RootOverride = null;
         }
     }
@@ -106,6 +113,7 @@ public sealed class ResolutionTests
     public void Custom_trial_waits_for_mode_rebuild_and_reverts_even_if_Windows_already_restored_itself()
     {
         using var f = new Fixture(); var token = f.Begin(1440, 1080);
+        Assert.Equal(200, f.WaitedMilliseconds);
         Assert.True(ResolutionService.TrialState("monitor-A").CanConfirm);
         f.Current = Fixture.Native;
         Assert.True(ResolutionService.RestoreTrial("monitor-A", token));
@@ -119,6 +127,7 @@ public sealed class ResolutionTests
     {
         using var f = new Fixture(); f.CustomKeepsWindowsMode = true;
         Assert.Throws<InvalidOperationException>(() => f.Begin(1440, 1080));
+        Assert.Equal(3000, f.WaitedMilliseconds);
         Assert.Equal(1, f.Reverts); Assert.Equal(0, f.Saves);
         Assert.Empty(ResolutionService.BackupTargets()); Assert.Equal(Fixture.Native, f.Current);
     }

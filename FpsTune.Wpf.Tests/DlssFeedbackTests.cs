@@ -184,8 +184,8 @@ public sealed class DlssFeedbackTests
 
     internal static void PumpUntil(Func<bool> complete)
     {
-        var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (!complete() && DateTime.UtcNow < deadline)
+        var elapsed = Stopwatch.StartNew();
+        while (!complete() && elapsed.Elapsed < TimeSpan.FromSeconds(10))
         {
             var frame = new DispatcherFrame();
             var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(20) };
@@ -198,7 +198,7 @@ public sealed class DlssFeedbackTests
     internal static void RunIsolated([CallerMemberName] string test = "", Type? testType = null)
     {
         var results = Path.Combine(RepoRoot(), "work", "test-results", "dlss-ui-child-" + Guid.NewGuid().ToString("N"));
-        var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+        var start = new ProcessStartInfo("dotnet");
         start.Environment["FPSTUNE_DLSS_UI_TEST_CHILD"] = "1";
         start.Environment["DOTNET_CLI_UI_LANGUAGE"] = "en-US";
         start.ArgumentList.Add("vstest");
@@ -206,20 +206,14 @@ public sealed class DlssFeedbackTests
         start.ArgumentList.Add("--TestCaseFilter:FullyQualifiedName=" + (testType ?? typeof(DlssFeedbackTests)).FullName + "." + test);
         start.ArgumentList.Add("--logger:trx;LogFileName=ui-child.trx");
         start.ArgumentList.Add("--ResultsDirectory:" + results);
-        using var process = Process.Start(start)!;
-        var output = process.StandardOutput.ReadToEndAsync();
-        var errors = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(45000))
-        {
-            process.Kill(entireProcessTree: true);
-            throw new TimeoutException("Isolated WPF regression did not finish.");
-        }
-        Assert.True(process.ExitCode == 0, output.GetAwaiter().GetResult() + errors.GetAwaiter().GetResult());
+        TestChildProcess.Run(start, "Isolated WPF regression " + test, TimeSpan.FromSeconds(45));
         var trx = XDocument.Load(Path.Combine(results, "ui-child.trx"));
         var counters = trx.Descendants().Single(e => e.Name.LocalName == "Counters");
         Assert.Equal("1", (string?)counters.Attribute("executed"));
         Assert.Equal("1", (string?)counters.Attribute("passed"));
         Assert.Equal("0", (string?)counters.Attribute("failed"));
+        var row = Assert.Single(trx.Descendants().Where(e => e.Name.LocalName == "UnitTestResult"));
+        Assert.Equal("Passed", (string?)row.Attribute("outcome"));
     }
 
     internal static void PrepareBackgroundWindow(Window window)

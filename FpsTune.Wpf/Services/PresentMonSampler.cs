@@ -23,6 +23,7 @@ internal static class PresentMonSampler
     internal sealed record CaptureOutcome(bool Sampled, string? FailureReason = null, long LostEvents = 0)
     {
         internal DateTimeOffset? SampleStartedAt { get; init; }
+        internal double? AttemptStartQpcMs { get; init; }
         internal double? SampleElapsedMs { get; init; }
         public static implicit operator bool(CaptureOutcome outcome) => outcome.Sampled;
     }
@@ -44,6 +45,7 @@ internal static class PresentMonSampler
 
     /// <summary>采样窗口之外的固定预算：进程启动、ETW 会话收尾、CSV 落盘。</summary>
     private const int NonSamplingBudgetSeconds = 45;
+    internal static TimeSpan CaptureBudget(int seconds) => TimeSpan.FromSeconds(seconds + NonSamplingBudgetSeconds);
 
     /// <summary>采样器参数族：v2 用 <c>--timed</c>，v1（如 FrameView 自带 1.9）用 <c>--duration</c>。</summary>
     internal enum ArgsFamily { V2, V1 }
@@ -107,7 +109,7 @@ internal static class PresentMonSampler
         string presentMon, int? pid, string processName, int seconds, string csvOut, CancellationToken ct,
         bool requirePid = false, bool trackFrameTypes = false, bool useQpcTime = false)
     {
-        var budget = TimeSpan.FromSeconds(seconds + NonSamplingBudgetSeconds);
+        var budget = CaptureBudget(seconds);
         var clock = Stopwatch.StartNew();
 
         var family = await Task.Run(() => DetectFamily(presentMon), ct).ConfigureAwait(false);
@@ -136,7 +138,7 @@ internal static class PresentMonSampler
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(remaining);
             var startedAt = DateTimeOffset.UtcNow;
-            var attemptClock = Stopwatch.StartNew();
+            var attemptStart = Stopwatch.GetTimestamp();
             int code;
             string[] output;
             string[] errors;
@@ -149,6 +151,7 @@ internal static class PresentMonSampler
                 // Internal sampling budget expired; do not masquerade as user cancellation.
                 break;
             }
+            var elapsed = Stopwatch.GetElapsedTime(attemptStart);
             var combined = errors.Concat(output).ToArray();
             var attemptLoss = MaxLostEvents(combined);
             lostEvents = Math.Max(lostEvents, attemptLoss);
@@ -157,7 +160,8 @@ internal static class PresentMonSampler
             var success = new CaptureOutcome(true, LostEvents: attemptLoss)
             {
                 SampleStartedAt = startedAt,
-                SampleElapsedMs = attemptClock.Elapsed.TotalMilliseconds,
+                AttemptStartQpcMs = attemptStart * (1000d / Stopwatch.Frequency),
+                SampleElapsedMs = elapsed.TotalMilliseconds,
             };
             if (code != 0)
                 continue;
@@ -272,7 +276,7 @@ internal static class PresentMonSampler
         return FamilyFromHelp(HelpCache.GetOrAdd(exe, path => RunHelp(path) ?? ""));
     }
 
-    private static bool SupportsV2Option(string exe, string option) =>
+    internal static bool SupportsV2Option(string exe, string option) =>
         string.Equals(exe, BundledToolExtract.PresentMonPath, StringComparison.OrdinalIgnoreCase)
         || (HelpProbeOverride is { } probe ? probe(exe) : HelpCache.GetOrAdd(exe, path => RunHelp(path) ?? ""))
             ?.Contains(option, StringComparison.OrdinalIgnoreCase) == true;

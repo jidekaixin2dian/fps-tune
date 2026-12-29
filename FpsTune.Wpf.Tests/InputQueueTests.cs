@@ -21,7 +21,7 @@ public sealed class InputQueueTests : IDisposable
         RegistryHelper.SnapshotOverride = null;
         RegistryHelper.SetOverride = null;
         DiagnosticReportExporter.DeviceProbeOverride = null;
-        DiagnosticReportExporter.BaseDirOverride = null;
+        DiagnosticReportExporter.FeedbackRootOverride = null;
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 
@@ -186,7 +186,7 @@ public sealed class InputQueueTests : IDisposable
     public void Feedback_fields_carry_settings_registry_and_devices()
     {
         UseFakeRegistry();
-        DiagnosticReportExporter.BaseDirOverride = _root;
+        DiagnosticReportExporter.FeedbackRootOverride = _root;
         DiagnosticReportExporter.DeviceProbeOverride = () => ("Fixture Keyboard", "Fixture Mouse");
         var settings = SettingsService.Current;
         var (keyboard, mouse, rate) = (settings.KeyboardQueueDepth, settings.MouseQueueDepth, settings.MousePollingRate);
@@ -223,7 +223,7 @@ public sealed class InputQueueTests : IDisposable
     public void Export_writes_the_feedback_note_and_keeps_paths_out()
     {
         UseFakeRegistry();
-        DiagnosticReportExporter.BaseDirOverride = _root;
+        DiagnosticReportExporter.FeedbackRootOverride = _root;
         DiagnosticReportExporter.DeviceProbeOverride = () => ("Fixture Keyboard", "Fixture Mouse");
 
         var path = DiagnosticReportExporter.ExportInputFeedback();

@@ -2,12 +2,13 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using FpsTune.Wpf.Core;
 using Microsoft.Win32;
 
 namespace FpsTune.Wpf.Services;
 
-/// <summary>一次卡顿现场取证快照。GPU 读数、后台占用与 HAGS/MPO 状态都是快照时刻的实况。</summary>
+/// <summary>一次卡顿现场取证快照。At 记录触发时间，GPU 读数和后续后台采样窗口各有独立时间。</summary>
 public sealed record StutterEvidenceSnapshot(
     string GameName,
     DateTimeOffset At,
@@ -26,11 +27,22 @@ public sealed record StutterEvidenceSnapshot(
     string? Source = null,
     string? TargetProcess = null)
 {
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? GpuMemoryUsedMb { get; init; }
 
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool GpuSystemWide { get; init; }
+
+    // Additive metadata. Legacy files lack availability flags and use zero as a missing rate.
+    public bool? FrameRateAvailable { get; init; }
+    public bool? PerFrameAvailable { get; init; }
+    public int? SampleCount { get; init; }
+    public double? WindowSeconds { get; init; }
+    public int? TimelineSampleCount { get; init; }
+    public DateTimeOffset? GpuSampledAt { get; init; }
+    public DateTimeOffset? BackgroundStartedAt { get; init; }
+    public double? BackgroundSampleSeconds { get; init; }
+    public bool? BackgroundAvailable { get; init; }
 }
 
 internal sealed record StutterEvidenceHistory(IReadOnlyList<StutterEvidenceSnapshot> Records, int Skipped, bool Unavailable);
@@ -51,40 +63,59 @@ public static class StutterEvidence
     /// <summary>取证 JSON 的输出目录。</summary>
     public static string EvidenceRoot => Path.Combine(UserDataPaths.Root, "stutter");
 
-    /// <summary>测试注入点：后台 Top（默认走 BackgroundResourceCheck 的 3 秒窗口）。</summary>
-    internal static Func<IReadOnlyList<string>>? BackgroundTopOverride;
-    /// <summary>测试注入点：显卡读数（默认 GpuTelemetryService.Read）。</summary>
-    internal static Func<GpuTelemetrySnapshot>? GpuReadOverride;
-    /// <summary>测试注入点：输出目录。</summary>
-    internal static string? EvidenceRootOverride;
+    internal sealed record BackgroundWindow(IReadOnlyList<string> Top, double Seconds, bool Available = true);
+    internal sealed record Sources(string Root, TimeProvider Clock, Func<GpuTelemetrySnapshot> ReadGpu,
+        Func<Task<BackgroundWindow>> ReadBackground, Func<string?> ReadHags, Func<string?> ReadMpo);
 
     /// <summary>拍下现场：采集并落盘，返回 JSON 路径；失败返回 null（调用方给文案）。</summary>
-    public static async Task<string?> CaptureAsync(StutterEvidenceContext context)
+    public static Task<string?> CaptureAsync(StutterEvidenceContext context) => CaptureAsync(context, null);
+
+    internal static async Task<string?> CaptureAsync(StutterEvidenceContext context, Sources? sources)
     {
         try
         {
-            var gpu = GpuReadOverride?.Invoke() ?? await Task.Run(() => GpuTelemetryService.Read()).ConfigureAwait(false);
-            var background = BackgroundTopOverride?.Invoke() ?? await CollectBackgroundAsync();
-            var reading = gpu.Reading;
+            sources ??= new(EvidenceRoot, TimeProvider.System, () => GpuTelemetryService.Read(),
+                CollectBackgroundAsync, ReadHags, ReadMpo);
+            var at = sources.Clock.GetLocalNow();
+            var frames = context.StutterFramesMs.ToArray();
+            // Start both optional probes immediately. A slow driver must not move the process
+            // window several seconds away from the click, or discard the captured frame tail.
+            var gpuTask = Task.Run(() => TryRead("gpu", sources.ReadGpu));
+            var background = await Task.Run(async () =>
+            {
+                var start = sources.Clock.GetLocalNow();
+                try { return (Started: start, Window: await sources.ReadBackground().ConfigureAwait(false)); }
+                catch (Exception ex)
+                {
+                    ErrorLog.Write("stutter-background", ex);
+                    return (Started: start, Window: (BackgroundWindow?)null);
+                }
+            }).ConfigureAwait(false);
+            var gpu = await gpuTask.ConfigureAwait(false);
+            var reading = gpu?.Reading;
             var snapshot = new StutterEvidenceSnapshot(
-                context.GameName, DateTimeOffset.Now,
-                context.StutterFramesMs, context.MedianMs, context.Fps, context.P1Low,
-                reading?.Name,
-                reading?.UtilizationPercent,
-                reading?.MemoryPercent,
-                reading?.TemperatureC,
-                reading?.PowerW,
-                background,
-                ReadHags(), ReadMpo(),
+                context.GameName, at, frames, context.MedianMs, context.Fps, context.P1Low,
+                reading?.Name, reading?.UtilizationPercent, reading?.MemoryPercent, reading?.TemperatureC,
+                reading?.PowerW, background.Window?.Top ?? [],
+                TryRead("hags", sources.ReadHags), TryRead("mpo", sources.ReadMpo),
                 context.Source, context.TargetProcess)
             {
                 GpuMemoryUsedMb = reading?.MemoryUsedMb,
-                GpuSystemWide = reading?.SystemWide == true
+                GpuSystemWide = reading?.SystemWide == true,
+                GpuSampledAt = reading is not null && gpu!.At != default ? gpu.At : null,
+                BackgroundStartedAt = background.Window is null ? null : background.Started,
+                BackgroundSampleSeconds = background.Window?.Seconds,
+                BackgroundAvailable = background.Window?.Available == true,
+                FrameRateAvailable = context.Fps > 0,
+                PerFrameAvailable = (context.P1Low > 0 || context.TimelineSampleCount >= LiveFrameWindow.MinFrames)
+                    && context.Source is not ("desktop-present" or "none"),
+                SampleCount = context.SampleCount,
+                WindowSeconds = context.WindowSeconds,
+                TimelineSampleCount = context.TimelineSampleCount,
             };
-            var directory = EvidenceRootOverride ?? EvidenceRoot;
-            Directory.CreateDirectory(directory);
+            Directory.CreateDirectory(sources.Root);
             var stamp = snapshot.At.ToLocalTime().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-            var path = Path.Combine(directory, $"stutter-{stamp}-{Guid.NewGuid():N}.json");
+            var path = Path.Combine(sources.Root, $"stutter-{stamp}-{Guid.NewGuid():N}.json");
             AtomicFile.WriteAllTextDurable(path, JsonSerializer.Serialize(snapshot, JsonOpts), new UTF8Encoding(false));
             return path;
         }
@@ -95,12 +126,22 @@ public static class StutterEvidence
         }
     }
 
+    private static T? TryRead<T>(string name, Func<T?> read) where T : class
+    {
+        try { return read(); }
+        catch (Exception ex)
+        {
+            ErrorLog.Write("stutter-" + name, ex);
+            return null;
+        }
+    }
+
     internal const int HistoryLimit = 30;
     private const int MaxSnapshotBytes = 64 * 1024;
 
-    internal static StutterEvidenceHistory ReadHistory(CancellationToken cancellation = default)
+    internal static StutterEvidenceHistory ReadHistory(CancellationToken cancellation = default, string? directory = null)
     {
-        var directory = EvidenceRootOverride ?? EvidenceRoot;
+        directory ??= EvidenceRoot;
         try
         {
             var root = new DirectoryInfo(directory);
@@ -147,19 +188,13 @@ public static class StutterEvidence
         }
     }
 
-    private static async Task<IReadOnlyList<string>> CollectBackgroundAsync()
+    private static async Task<BackgroundWindow> CollectBackgroundAsync()
     {
-        try
-        {
-            var result = await BackgroundResourceCheck.RunAsync(CancellationToken.None).ConfigureAwait(false);
-            return result.TopCpu.Take(3)
-                .Select(s => $"{s.Name} {s.CpuPercent.ToString("0", CultureInfo.InvariantCulture)}%")
-                .ToList();
-        }
-        catch
-        {
-            return []; // 后台占用拿不到就留空，不阻塞取证。
-        }
+        var result = await BackgroundResourceCheck.RunAsync(CancellationToken.None).ConfigureAwait(false);
+        var top = result.TopCpu.Take(3)
+            .Select(s => $"{s.Name} {s.CpuPercent.ToString("0", CultureInfo.InvariantCulture)}%")
+            .ToArray();
+        return new(top, result.SampleSeconds, result.ComparableProcessCount > 0);
     }
 
     /// <summary>HAGS：HKLM GraphicsDrivers\HwSchMode；1=关、2=开、读不到为 null。</summary>
@@ -193,4 +228,9 @@ public sealed record StutterEvidenceContext(
     double Fps,
     double P1Low,
     string? Source = null,
-    string? TargetProcess = null);
+    string? TargetProcess = null)
+{
+    public int? SampleCount { get; init; }
+    public double? WindowSeconds { get; init; }
+    public int? TimelineSampleCount { get; init; }
+}

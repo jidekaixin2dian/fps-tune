@@ -46,8 +46,10 @@ internal static class NativePowerOverlay
     {
         if (SupportedOverride is not null) return SupportedOverride();
         try { return RegistryHelper.ValueExists(RegistryHive.LocalMachine, UserPowerSchemesKey, AcOverlayValueName); }
-        // Denied capability probes must not prevent the rest of the catalog loading.
-        catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException) { return false; }
+        // Missing registry support or denied access cannot establish this capability.
+        // Actual read failures during a live precheck must still be reported.
+        catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException
+            or PlatformNotSupportedException) { return false; }
     }
 
     /// <summary>注册表持久化的接电 overlay；缺失或不是合法 GUID 返回 null。</summary>

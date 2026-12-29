@@ -1,34 +1,46 @@
+using System.Buffers;
+
 namespace FpsTune.Wpf.Services;
 
 public sealed record LiveFpsSnapshot(int Samples, double WindowSeconds, double Fps, double P1Low, bool HasPerFrameMetrics = true);
 
-/// <summary>At most five seconds / 32768 frame times; allocated only while the HUD requests data.</summary>
+/// <summary>One ring for a five-second rate and a chronological frame tail, allocated on demand.</summary>
 internal sealed class LiveFrameWindow(Func<long>? milliseconds = null)
 {
+    internal const int FreshMilliseconds = 3000;
+    internal const int MinFrames = FrameTimeStats.MinFrames;
     private const int Capacity = 32768;
     private readonly object _gate = new();
     private readonly Func<long> _milliseconds = milliseconds ?? (() => Environment.TickCount64);
     private double[]? _frames;
-    private int _start, _count;
+    private int _start, _count, _tailCount;
     private double _total;
     private long _lastFrame;
     private bool _enabled;
+    private long _revision;
+    private LiveFpsSnapshot? _snapshot;
 
     internal void SetEnabled(bool enabled)
     {
         lock (_gate)
         {
             if (_enabled == enabled) return;
-            _enabled = enabled; _frames = null; _start = _count = 0; _total = 0;
+            Volatile.Write(ref _enabled, enabled);
+            _frames = null;
+            Reset();
         }
     }
 
     internal void Clear()
     {
-        lock (_gate)
-        {
-            _start = _count = 0; _total = 0; _lastFrame = 0;
-        }
+        lock (_gate) Reset();
+    }
+
+    private void Reset()
+    {
+        _start = _count = _tailCount = 0; _total = 0; _lastFrame = 0;
+        _snapshot = null;
+        _revision++;
     }
 
     internal void Add(double ms)
@@ -38,30 +50,66 @@ internal sealed class LiveFrameWindow(Func<long>? milliseconds = null)
         {
             if (!_enabled) return;
             _frames ??= new double[Capacity];
-            if (_count > 0 && _milliseconds() - _lastFrame > 3000) { _start = _count = 0; _total = 0; }
+            var now = _milliseconds();
+            if (_count > 0 && now - _lastFrame > FreshMilliseconds) Reset();
             while (_count > 0 && (_count == Capacity || _total + ms > 5000))
             {
                 _total -= _frames[_start]; _start = (_start + 1) % Capacity; _count--;
                 if (_count == 0) _total = 0;
             }
             _frames[(_start + _count) % Capacity] = ms; _count++; _total += ms;
-            _lastFrame = _milliseconds();
+            // Rate evictions advance _start but keep the same insertion position.
+            // Slow frames can span more than five seconds and still belong on the chart.
+            if (_tailCount < Capacity) _tailCount++;
+            _lastFrame = now;
+            _snapshot = null;
+            _revision++;
         }
     }
 
-    internal LiveFpsSnapshot? Read()
+    internal LiveFpsSnapshot? Read() => Read(0, out _);
+
+    // Evidence needs an ordered tail from exactly the same revision as the FPS sample.
+    // Ordinary HUD refreshes pay no extra allocation for this optional copy.
+    internal LiveFpsSnapshot? Read(int recentCount, out double[]? recent)
     {
-        double[] values; double total;
+        recent = null;
+        double[] values; double total; int count; long revision;
         lock (_gate)
         {
-            if (!_enabled || _count < 30 || _milliseconds() - _lastFrame > 3000) return null;
-            values = new double[_count]; total = _total;
-            for (var i = 0; i < _count; i++) values[i] = _frames![(_start + i) % Capacity];
+            if (!_enabled || _tailCount < MinFrames || _milliseconds() - _lastFrame > FreshMilliseconds) return null;
+            if (recentCount > 0)
+            {
+                recent = new double[Math.Min(recentCount, _tailCount)];
+                CopyTail(recent, recent.Length);
+            }
+            if (_count < MinFrames) return null;
+            if (_snapshot is not null) return _snapshot;
+            revision = _revision;
+            count = _count;
+            total = _total;
+            values = ArrayPool<double>.Shared.Rent(count);
+            CopyTail(values, count);
         }
-        Array.Sort(values);
-        return new(values.Length, total / 1000, values.Length * 1000 / total,
-            1000 / values[Math.Min((int)Math.Floor(values.Length * .99), values.Length - 1)],
-            HasPerFrameMetrics: true);
+        try
+        {
+            // Sorting must not hold up the frame reader. Never cache a result across a reset or append.
+            Array.Sort(values, 0, count);
+            var snapshot = new LiveFpsSnapshot(count, total / 1000, count * 1000 / total,
+                1000 / values[FrameTimeStats.P99Index(count)]);
+            lock (_gate)
+                if (revision == _revision) _snapshot = snapshot;
+            return snapshot;
+        }
+        finally { ArrayPool<double>.Shared.Return(values); }
+    }
+
+    private void CopyTail(double[] destination, int length)
+    {
+        var start = (_start + _count + Capacity - length) % Capacity;
+        var first = Math.Min(length, Capacity - start);
+        Array.Copy(_frames!, start, destination, 0, first);
+        if (first < length) Array.Copy(_frames!, 0, destination, first, length - first);
     }
 }
 
@@ -105,7 +153,7 @@ internal sealed class DesktopRateWindow(Func<long>? milliseconds = null)
         {
             if (!_enabled) return;
             var now = _milliseconds();
-            if (_count > 0 && now - _lastUpdate > 3000) { _start = _count = 0; _totalMs = 0; _totalFrames = 0; }
+            if (_count > 0 && now - _lastUpdate > LiveFrameWindow.FreshMilliseconds) { _start = _count = 0; _totalMs = 0; _totalFrames = 0; }
             while (_count > 0 && (_count == Capacity || _totalMs + elapsedMs > 5000))
             {
                 var old = _batches[_start];
@@ -127,7 +175,7 @@ internal sealed class DesktopRateWindow(Func<long>? milliseconds = null)
     {
         lock (_gate)
         {
-            if (!_enabled || _totalFrames < 15 || _totalMs < 200 || _milliseconds() - _lastUpdate > 3000)
+            if (!_enabled || _totalFrames < 15 || _totalMs < 200 || _milliseconds() - _lastUpdate > LiveFrameWindow.FreshMilliseconds)
                 return null;
             var fps = _totalFrames * 1000.0 / _totalMs;
             return new((int)Math.Min(_totalFrames, int.MaxValue), _totalMs / 1000.0, fps, 0, HasPerFrameMetrics: false);

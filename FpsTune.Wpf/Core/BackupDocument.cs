@@ -73,17 +73,28 @@ public static partial class BackupService
 
     private static List<BackupRecord> ReadSnapshotRecords(string file, bool requireLocalOrigin, out DateTime? createdAt)
     {
-        createdAt = null;
+        CheckSnapshotSize(file);
+        var records = DecodeSnapshotRecords(file, File.ReadAllText(file, Encoding.UTF8), requireLocalOrigin, out var document);
+        createdAt = document?.CreatedAt.LocalDateTime;
+        return records;
+    }
+
+    private static void CheckSnapshotSize(string file)
+    {
         if (new FileInfo(file).Length > 10 * 1024 * 1024) throw new InvalidDataException(Str.T("Str.BackupImportLimit"));
-        var json = File.ReadAllText(file, Encoding.UTF8);
+    }
+
+    private static List<BackupRecord> DecodeSnapshotRecords(string file, string json, bool requireLocalOrigin,
+        out BackupDocument? document)
+    {
+        document = null;
         if (!Path.GetFileName(file).StartsWith(V2BackupPrefix, StringComparison.OrdinalIgnoreCase))
             return DecodeRecords(json);
 
-        var document = DecodeDocument(json);
+        document = DecodeDocument(json);
         if (requireLocalOrigin && document.OriginId != GetOriginId())
             throw new BackupCompatibilityException(Str.T("Str.BackupOtherOrigin"));
         if (document.Records.Count > 10000) throw new InvalidDataException(Str.T("Str.BackupFormatInvalid"));
-        createdAt = document.CreatedAt.LocalDateTime;
         return document.Records;
     }
 
@@ -107,9 +118,15 @@ public static partial class BackupService
 
     private static string SerializeRecords(string file, IReadOnlyList<BackupRecord> records)
     {
-        if (!Path.GetFileName(file).StartsWith(V2BackupPrefix, StringComparison.OrdinalIgnoreCase))
-            return RecoveryValueGuard.Check(JsonSerializer.Serialize(records, BackupJsonOptions));
-        var document = File.Exists(file) ? DecodeDocument(File.ReadAllText(file)) : new BackupDocument { OriginId = GetOriginId() };
+        BackupDocument? document = null;
+        if (Path.GetFileName(file).StartsWith(V2BackupPrefix, StringComparison.OrdinalIgnoreCase))
+            document = File.Exists(file) ? DecodeDocument(File.ReadAllText(file)) : new BackupDocument { OriginId = GetOriginId() };
+        return SerializeSnapshotRecords(document, records);
+    }
+
+    private static string SerializeSnapshotRecords(BackupDocument? document, IReadOnlyList<BackupRecord> records)
+    {
+        if (document is null) return RecoveryValueGuard.Check(JsonSerializer.Serialize(records, BackupJsonOptions));
         document.Records = records.ToList();
         return RecoveryValueGuard.Check(JsonSerializer.Serialize(document, BackupJsonOptions));
     }
@@ -119,26 +136,40 @@ public static partial class BackupService
         var records = ReadRecords(file, requireLocalOrigin: true);
         var captured = CreateBackupRecords(id, gamePath);
         string? published = null;
+        void PersistIntent()
+        {
+            if (File.ReadAllText(file) != published)
+                throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+            var next = SerializeRecords(file, records);
+            AtomicFile.WriteAllTextDurable(file, next, new UTF8Encoding(false));
+            published = next;
+        }
         foreach (var record in captured)
         {
             record.MutationState = "pending";
+            if (record.Kind == "power-plan")
+            {
+                record.SaveCreatedPlanFingerprint = fingerprint =>
+                {
+                    record.CreatedPlanFingerprint = fingerprint;
+                    PersistIntent();
+                };
+            }
             // Start with no authority to restore any field. Persist each intent separately
             // so an interruption after USB cannot claim an unrelated boost change.
-            if (record.Kind is "power-tuning" or "power-aspm")
+            if (record.Kind is "power-tuning" or "power-aspm" or "power-setting")
             {
+                record.PostPowerValue = record.OldPowerValue;
                 record.PostUsbValue = record.OldUsbValue;
                 record.PostBoostValue = record.OldBoostValue;
                 record.PostAspmValue = record.OldAspmValue;
                 record.SavePowerIntent = (index, value) =>
                 {
-                    if (File.ReadAllText(file) != published)
-                        throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
-                    if (record.Kind == "power-aspm") record.PostAspmValue = value;
+                    if (record.Kind == "power-setting") record.PostPowerValue = value;
+                    else if (record.Kind == "power-aspm") record.PostAspmValue = value;
                     else if (index == 0) record.PostUsbValue = value;
                     else record.PostBoostValue = value;
-                    var next = SerializeRecords(file, records);
-                    AtomicFile.WriteAllTextDurable(file, next, new UTF8Encoding(false));
-                    published = next;
+                    PersistIntent();
                 };
             }
         }
@@ -157,10 +188,12 @@ public static partial class BackupService
     }
     internal static void EnsureNoPendingWrites(IReadOnlyList<string> ids)
     {
+        var targetsPlan = ids.Any(PowerOption.TargetsPlan);
         foreach (var file in ListBackups())
         {
             foreach (var record in ReadRecords(file))
-                if (!record.Restored && record.MutationState == "pending" && ids.Contains(record.Id))
+                if (!record.Restored && NeedsWriteReview(record) &&
+                    (ids.Contains(record.Id) || targetsPlan && record.Kind == "power-plan"))
                     throw new InvalidOperationException(Str.T("Str.BackupPendingWrite"));
         }
     }
@@ -177,11 +210,27 @@ public static partial class BackupService
                 record.MutationState = "unchanged";
                 continue;
             }
+            // A lost reply can mean the plan was created and even activated. Retain
+            // the sealed identity and require an explicit review before any retry.
+            if (record.Kind == "power-plan" && !result.Ok)
+            {
+                // AppendCapture already published this pending row. Do not replace
+                // the on-disk evidence after an interrupted or conflicting write.
+                return;
+            }
             record.MutationState = result.Ok ? "applied" : "uncertain";
             // Keep the exact authorized power values, never an external readback on failure.
-            if (record.Kind is not ("power-tuning" or "power-aspm")) CapturePostState(record);
-            if (record.Kind == "power-plan" && result.Ok && result.Changed && record.CreatedPlanGuid is not null)
-                record.CreatedPlanFingerprint = NativePowerSettings.Fingerprint(record.CreatedPlanGuid);
+            if (record.Kind == "power-setting")
+            {
+                if (result.Ok && PowerOption.For(record.Id).Read(record.TargetPlanGuid!) != record.PostPowerValue)
+                    throw new NativeOptimizationEngine.ReadbackFailure();
+            }
+            else if (record.Kind is not ("power-tuning" or "power-aspm")) CapturePostState(record);
+            if (record.Kind == "power-plan" && record.CreatedPlanGuid is { } created &&
+                (!created.Equals(record.PostActiveGuid, StringComparison.OrdinalIgnoreCase) ||
+                 record.CreatedPlanFingerprint is null || NativePowerSettings.Fingerprint(created) != record.CreatedPlanFingerprint ||
+                 !created.Equals(NativePowerSettings.RequireActiveGuid(), StringComparison.OrdinalIgnoreCase)))
+                throw new NativeOptimizationEngine.ReadbackFailure();
         }
         AtomicFile.WriteAllTextDurable(file, SerializeRecords(file, records), new UTF8Encoding(false));
     }
@@ -320,7 +369,9 @@ public static partial class BackupService
         else if (record.Kind == "power-plan")
         {
             var current = NativePowerSettings.RequireActiveGuid();
-            if (current != record.PostActiveGuid && current != record.OldActiveGuid)
+            if (!Accept(current.Equals(record.OldActiveGuid, StringComparison.OrdinalIgnoreCase),
+                current.Equals(record.PostActiveGuid, StringComparison.OrdinalIgnoreCase) &&
+                (record.CreatedPlanGuid is null || current.Equals(record.CreatedPlanGuid, StringComparison.OrdinalIgnoreCase))))
                 throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
         }
         else if (record.Kind == "power-setting")

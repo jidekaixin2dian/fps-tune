@@ -16,6 +16,14 @@ internal sealed record ConsoleDashboardComparison(
 
 internal static class ConsoleDashboardData
 {
+    internal static (int Optimized, int Total)? TunedCounts(IReadOnlyList<OptimizationItem> items)
+    {
+        if (items.Count == 0) return (0, 0);
+        if (OptimizationCatalog.DisplayItems is not { } catalog) return null;
+        var tuned = items.Where(i => catalog.FirstOrDefault(d => d.Id == i.Id)?.Available != false).ToArray();
+        return (tuned.Count(i => i.Optimized), tuned.Length);
+    }
+
     // Raised on the completing thread. Views marshal to their dispatcher and unsubscribe on unload.
     internal static event Action? ComparisonCompleted
     {

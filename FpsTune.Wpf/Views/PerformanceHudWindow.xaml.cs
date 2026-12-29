@@ -17,10 +17,6 @@ public partial class PerformanceHudWindow : Window
     private readonly PerformanceSessionService _session;
     private readonly MetricsSampler _metrics;
     private readonly DispatcherTimer _ticker;
-    private readonly HudFrameTimeline _timeline = new();
-
-    /// <summary>帧时间缓冲（测试注入逐帧用；生产路径走 FrameObserved 钩子）。</summary>
-    internal HudFrameTimeline Timeline => _timeline;
     private MetricSample? _sample;
     private long _sampleReceived;
     private nint _handle;
@@ -67,44 +63,19 @@ public partial class PerformanceHudWindow : Window
     {
         var visible = IsLoaded && IsVisible && WindowState != WindowState.Minimized;
         Observe(visible);
-        ObserveFrames(visible);
         _session.RequestLiveFps(visible);
         if (visible) _ticker.Start(); else _ticker.Stop();
         App.UpdateLiveMetrics();
     }
 
-    /// <summary>折线数据流：HUD 可见时才订阅逐帧钩子（关闭即零采样），并在来源切换时清空旧缓冲。</summary>
-    private void ObserveFrames(bool visible)
-    {
-        if (visible)
-        {
-            _session.FrameObserved += OnFrame;
-            _session.LiveFpsReset += OnLiveFpsReset;
-        }
-        else
-        {
-            _session.FrameObserved -= OnFrame;
-            _session.LiveFpsReset -= OnLiveFpsReset;
-        }
-        _timeline.Clear();
-        RenderTimeline(null);
-    }
-
-    private void OnFrame(double ms) => _timeline.Append(ms);
-
-    private void OnLiveFpsReset()
-    {
-        _timeline.Clear();
-        if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke(() => { RenderTimeline(null); Refresh(); }); return; }
-        RenderTimeline(null);
-        Refresh();
-    }
     private void Observe(bool visible)
     {
         if (_observing == visible) return;
         _observing = visible;
+        RenderTimeline(null);
         if (visible)
         {
+            _session.LiveFpsReset += Refresh;
             _metrics.Sampled += OnSample; _session.StateChanged += Refresh; ThemeManager.ThemeApplied += OnThemeApplied;
             if (_metrics.Buffer.LastOrDefault() is { } latest)
             {
@@ -112,7 +83,12 @@ public partial class PerformanceHudWindow : Window
                 if (age >= TimeSpan.Zero && age.TotalMilliseconds <= Math.Max(5000, _metrics.Interval.TotalMilliseconds * 2)) OnSample(latest);
             }
         }
-        else { _metrics.Sampled -= OnSample; _session.StateChanged -= Refresh; ThemeManager.ThemeApplied -= OnThemeApplied; _sample = null; }
+        else
+        {
+            _session.LiveFpsReset -= Refresh;
+            _metrics.Sampled -= OnSample; _session.StateChanged -= Refresh; ThemeManager.ThemeApplied -= OnThemeApplied;
+            _sample = null;
+        }
     }
 
     private void OnThemeApplied()
@@ -145,8 +121,11 @@ public partial class PerformanceHudWindow : Window
         MemoryText.Text = Str.T("Str.HudRam", Percent(current?.MemoryPercent));
         VramText.Text = Str.T("Str.HudVram", vram);
         var compact = HudLayout.For(_appearance.Layout).Compact;
-        var fps = _session.CurrentLiveFps;
-        var source = _session.CurrentLiveFpsSource;
+        // The graph and evidence share the same source-bound tail. A desktop fallback
+        // or target change cannot leave the previous game's spikes beside a new rate.
+        var observation = _session.ReadObservation(includeFrames: !compact);
+        var fps = observation.Rate;
+        var source = observation.Source;
         FpsLabel.Text = source switch
         {
             LiveFpsSource.DesktopPresent => Str.T(compact ? "Str.HudDesktopFpsCompact" : "Str.HudDesktopFpsLabel"),
@@ -155,13 +134,13 @@ public partial class PerformanceHudWindow : Window
         };
         FpsText.Text = fps is null ? "—" : fps.Fps.ToString("F0");
         LowText.Text = fps is { HasPerFrameMetrics: true } ? fps.P1Low.ToString("F0") : "—";
-        RenderTimeline(_timeline.Analyze());
+        RenderTimeline(observation.AnalyzeTimeline());
 
         var waitingAttach = _session.IsWaitingForGameAttach;
         var noGameSelected = _session.IsRunning && !waitingAttach
             && string.IsNullOrWhiteSpace(_session.ActiveSessionGamePath)
-            && _session.CurrentFpsUnavailableReasonKey == "Str.FpsReasonNoGameProcess";
-        var reason = waitingAttach ? null : _session.CurrentFpsUnavailableReasonKey;
+            && observation.UnavailableReasonKey == "Str.FpsReasonNoGameProcess";
+        var reason = waitingAttach || !_session.IsRunning ? null : observation.UnavailableReasonKey;
 
         if (_interactionError is not null)
             ScopeText.Text = _interactionError;
@@ -170,10 +149,10 @@ public partial class PerformanceHudWindow : Window
         else if (_session.IsRunning)
             ScopeText.Text = Str.T("Str.HudRecording", _session.Conditions?.GameName ?? _session.SessionName);
         else if (source == LiveFpsSource.LiveRender)
-            ScopeText.Text = Str.T("Str.HudLiveRender", _session.CurrentLiveFpsTargetName ?? Str.T("Str.AppNameShort"));
+            ScopeText.Text = Str.T("Str.HudLiveRender", observation.TargetName ?? Str.T("Str.AppNameShort"));
         else if (source == LiveFpsSource.DesktopPresent)
             ScopeText.Text = fps is not null ? Str.T("Str.HudLiveDesktop") : Str.T("Str.HudLiveDesktopIdle");
-        else if (_session.CurrentStandaloneUnavailableReasonKey is { } unavailKey)
+        else if (observation.UnavailableReasonKey is { } unavailKey)
             ScopeText.Text = Str.T(unavailKey);
         else
             ScopeText.Text = Str.T("Str.HudIdle");
@@ -256,20 +235,8 @@ public partial class PerformanceHudWindow : Window
         EvidenceButton.IsEnabled = false;
         try
         {
-            var (gameName, sourceTag, targetProc, hasPerFrame) = _session.ResolveEvidenceAttribution();
-            var live = _session.CurrentLiveFps;
-            var snapshot = hasPerFrame ? _timeline.Analyze() : null;
-            var stutters = snapshot is null
-                ? Array.Empty<double>()
-                : snapshot.StutterIndices.Select(i => snapshot.Frames[i]).ToArray();
-            var path = await StutterEvidence.CaptureAsync(new StutterEvidenceContext(
-                gameName,
-                stutters,
-                snapshot?.MedianMs ?? 0,
-                live?.Fps ?? 0,
-                live is { HasPerFrameMetrics: true } ? live.P1Low : 0,
-                sourceTag,
-                targetProc)).ConfigureAwait(true);
+            var context = _session.ReadObservation(includeFrames: true).Evidence();
+            var path = await StutterEvidence.CaptureAsync(context);
             CaptureNote.Text = path is null
                 ? Str.T("Str.HudEvidenceFailed", "")
                 : Str.T("Str.HudEvidenceTaken", path);

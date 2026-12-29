@@ -22,6 +22,97 @@ public sealed class HudFrameTimelineTests
     }
 
     [Fact]
+    public void Timeline_expires_with_the_live_rate_and_does_not_bridge_a_pause()
+    {
+        long now = 12;
+        var timeline = new HudFrameTimeline(() => now);
+        for (var i = 1; i <= 89; i++) timeline.Append(i);
+        Assert.Equal(Enumerable.Range(30, 60).Select(i => (double)i), timeline.Analyze()!.Frames);
+        now += 3000;
+        Assert.NotNull(timeline.Analyze());
+        now++;
+        Assert.Null(timeline.Analyze());
+        for (var i = 0; i < 29; i++) timeline.Append(6);
+        Assert.Null(timeline.Analyze());
+        timeline.Append(6);
+        Assert.All(timeline.Analyze()!.Frames, frame => Assert.Equal(6, frame));
+    }
+
+    [Fact]
+    public void Render_evidence_keeps_a_chronological_tail_from_the_same_window_even_after_reset()
+    {
+        var live = new LiveFrameWindow(() => 1);
+        live.SetEnabled(true);
+        for (var i = 0; i < 33000; i++) live.Add(5);
+        live.Add(12);
+        live.Add(15);
+        var cached = live.Read();
+        var observation = LiveFpsObservation.Render(LiveFpsSource.SessionRender, "display label", "actual-game", live, true);
+        live.Clear();
+        Assert.Same(cached, observation.Rate);
+        var evidence = observation.Evidence();
+        Assert.Equal("session-render", evidence.Source);
+        Assert.Equal("actual-game", evidence.TargetProcess);
+        Assert.Equal("display label", evidence.GameName);
+        Assert.Equal(new double[] { 12, 15 }, evidence.StutterFramesMs);
+        Assert.Equal(5, evidence.MedianMs);
+        Assert.Equal(cached!.Fps, evidence.Fps);
+        Assert.Equal(cached.P1Low, evidence.P1Low);
+        Assert.Equal(cached.Samples, evidence.SampleCount);
+        Assert.Equal(cached.WindowSeconds, evidence.WindowSeconds);
+        Assert.Equal(60, evidence.TimelineSampleCount);
+        Assert.Null(live.Read(60, out var recent));
+        Assert.Null(recent);
+    }
+
+    [Fact]
+    public void Timeline_keeps_the_visible_sixty_frames_across_a_rate_eviction_and_ring_wrap()
+    {
+        long now = 1;
+        var frames = new LiveFrameWindow(() => now);
+        frames.SetEnabled(true);
+        for (var i = 0; i < 32761; ++i) frames.Add(10);
+        frames.Add(250);
+        for (var i = 1; i < 60; ++i) frames.Add(100);
+
+        var observation = LiveFpsObservation.Render(LiveFpsSource.SessionRender, "Game", "pid", frames, true);
+        var evidence = observation.Evidence();
+        Assert.Equal(50, evidence.SampleCount);
+        Assert.Equal(5, evidence.WindowSeconds);
+        Assert.Equal(10, evidence.Fps);
+        Assert.Equal(10, evidence.P1Low);
+        Assert.Equal(60, evidence.TimelineSampleCount);
+        Assert.Equal(new double[] { 250 }, evidence.StutterFramesMs);
+        Assert.Equal(250, observation.RecentFrames![0]);
+        Assert.Null(LiveFpsObservation.Render(LiveFpsSource.SessionRender, "Game", "pid", frames, false).RecentFrames);
+
+        now += 3001;
+        Assert.Null(frames.Read(60, out var stale));
+        Assert.Null(stale);
+        for (var i = 0; i < 29; ++i) frames.Add(50);
+        Assert.Null(LiveFpsObservation.Render(LiveFpsSource.LiveRender, "Next", null, frames, true).Evidence().TimelineSampleCount);
+        frames.SetEnabled(false);
+        frames.SetEnabled(true);
+        frames.Add(500);
+        Assert.Null(LiveFpsObservation.Render(LiveFpsSource.LiveRender, "Third", null, frames, true).Evidence().TimelineSampleCount);
+    }
+
+    [Fact]
+    public void Desktop_evidence_has_no_process_or_synthetic_low_or_spikes()
+    {
+        var desktop = new LiveFpsObservation(LiveFpsSource.DesktopPresent, "previous",
+            new(60, 1, 60, 5), ProcessName: "previous", RecentFrames: [.. Enumerable.Repeat(10d, 50), 90]);
+        var evidence = desktop.Evidence();
+        Assert.Equal("desktop-present", evidence.Source);
+        Assert.Null(evidence.TargetProcess);
+        Assert.Equal(60, evidence.Fps);
+        Assert.Equal(0, evidence.P1Low);
+        Assert.Empty(evidence.StutterFramesMs);
+        Assert.Equal(0, evidence.MedianMs);
+        Assert.Null(evidence.TimelineSampleCount);
+    }
+
+    [Fact]
     public void Append_rolls_window_beyond_sixty_frames()
     {
         var timeline = new HudFrameTimeline();
@@ -112,23 +203,24 @@ public sealed class StutterEvidenceTests : IDisposable
     private readonly string _root = Path.Combine(
         Path.GetTempPath(), "fpstune-stutter-tests-" + Guid.NewGuid().ToString("N"));
 
+    private readonly StutterEvidence.Sources _sources;
+
     public StutterEvidenceTests()
     {
         Directory.CreateDirectory(_root);
         UserDataPaths.RootOverride = _root;
-        GainArchiveService.FingerprintOverride = null;
-        StutterEvidence.GpuReadOverride = () => new GpuTelemetrySnapshot(
-            new GpuReading("Test GPU", 88, 4096, 8192, 65, 180, 240, 1800, 5000, 60, 0),
-            GpuVerdict.GpuBusy, DateTimeOffset.Now, null);
-        StutterEvidence.BackgroundTopOverride = () => ["chrome.exe 12%", "steam.exe 5%", "discord.exe 3%"];
+        _sources = new(StutterEvidence.EvidenceRoot, TimeProvider.System,
+            () => new GpuTelemetrySnapshot(
+                new GpuReading("Test GPU", 88, 4096, 8192, 65, 180, 240, 1800, 5000, 60, 0),
+                GpuVerdict.GpuBusy, DateTimeOffset.Now, null),
+            () => Task.FromResult(new StutterEvidence.BackgroundWindow(
+                ["chrome.exe 12%", "steam.exe 5%", "discord.exe 3%"], 3)),
+            StutterEvidence.ReadHags, StutterEvidence.ReadMpo);
     }
 
     public void Dispose()
     {
         UserDataPaths.RootOverride = null;
-        StutterEvidence.GpuReadOverride = null;
-        StutterEvidence.BackgroundTopOverride = null;
-        StutterEvidence.EvidenceRootOverride = null;
         try { Directory.Delete(_root, recursive: true); } catch { }
     }
 
@@ -140,7 +232,7 @@ public sealed class StutterEvidenceTests : IDisposable
     [Fact]
     public async Task Capture_writes_snapshot_with_readings_and_states()
     {
-        var path = await StutterEvidence.CaptureAsync(Context());
+        var path = await StutterEvidence.CaptureAsync(Context(), _sources);
 
         Assert.NotNull(path);
         Assert.StartsWith(Path.Combine(_root, "stutter"), path);
@@ -155,10 +247,94 @@ public sealed class StutterEvidenceTests : IDisposable
     }
 
     [Fact]
+    public async Task Evidence_freezes_frames_before_readers_and_survives_unavailable_sensors()
+    {
+        var frames = new List<double> { 30, 60 };
+        var sensors = _sources with
+        {
+            ReadGpu = () => { frames.Clear(); throw new IOException("GPU offline"); },
+            ReadBackground = () => throw new IOException("process list unavailable")
+        };
+        var path = await StutterEvidence.CaptureAsync(Context() with { StutterFramesMs = frames }, sensors);
+        Assert.NotNull(path);
+        var record = Assert.Single(StutterEvidence.ReadHistory().Records);
+        Assert.Equal(new double[] { 30, 60 }, record.StutterFramesMs);
+        Assert.Null(record.GpuName);
+        Assert.Empty(record.BackgroundTop);
+        Assert.False(record.BackgroundAvailable);
+        Assert.Null(record.GpuSampledAt);
+        Assert.Null(record.BackgroundStartedAt);
+    }
+
+    private sealed class Clock(DateTimeOffset click) : TimeProvider
+    {
+        private int _reads;
+        public override DateTimeOffset GetUtcNow() => click.AddSeconds(Interlocked.Increment(ref _reads) - 1);
+    }
+
+    [Fact]
+    public async Task Evidence_distinguishes_click_cached_gpu_and_following_background_window()
+    {
+        var click = new DateTimeOffset(2026, 3, 12, 10, 0, 0, TimeSpan.Zero);
+        var backgroundStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gpuReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sensors = _sources with
+        {
+            Clock = new Clock(click),
+            ReadGpu = () =>
+            {
+                gpuReady.SetResult();
+                if (!backgroundStarted.Task.Wait(TimeSpan.FromSeconds(4))) throw new TimeoutException();
+                return _sources.ReadGpu() with { At = click.AddSeconds(-2) };
+            },
+            ReadBackground = async () =>
+            {
+                backgroundStarted.SetResult();
+                await gpuReady.Task.WaitAsync(TimeSpan.FromSeconds(4));
+                return new(["fixture 10%"], 3.25);
+            }
+        };
+        var path = await StutterEvidence.CaptureAsync(Context() with { SampleCount = 120, WindowSeconds = 2 }, sensors);
+        Assert.NotNull(path);
+        var record = Assert.Single(StutterEvidence.ReadHistory().Records);
+        Assert.Equal(click, record.At);
+        Assert.Equal(click.AddSeconds(-2), record.GpuSampledAt);
+        Assert.Equal(click.AddSeconds(1), record.BackgroundStartedAt);
+        Assert.Equal(3.25, record.BackgroundSampleSeconds);
+        Assert.True(record.BackgroundAvailable);
+        Assert.True(record.FrameRateAvailable);
+        Assert.True(record.PerFrameAvailable);
+        Assert.Equal(120, record.SampleCount);
+        Assert.Equal(2, record.WindowSeconds);
+    }
+
+    [Fact]
+    public async Task Slow_frame_evidence_keeps_the_visible_spike_even_when_no_rate_can_be_computed()
+    {
+        var live = new LiveFrameWindow(() => 1);
+        live.SetEnabled(true);
+        for (var i = 0; i < 30; i++) live.Add(200);
+        live.Add(500);
+        var observation = LiveFpsObservation.Render(LiveFpsSource.LiveRender, "Game", "actual-game", live, true);
+        Assert.Null(observation.Rate);
+        Assert.NotNull(await StutterEvidence.CaptureAsync(observation.Evidence(), _sources));
+        var record = Assert.Single(StutterEvidence.ReadHistory().Records);
+        Assert.Equal(new double[] { 500 }, record.StutterFramesMs);
+        Assert.True(record.PerFrameAvailable);
+        Assert.Equal(200, record.MedianMs);
+        Assert.Equal(31, record.TimelineSampleCount);
+        Assert.False(record.FrameRateAvailable);
+        Assert.Null(record.WindowSeconds);
+        Assert.Null(record.SampleCount);
+        Assert.Equal(0, record.P1Low);
+        Assert.Equal(0, record.Fps);
+    }
+
+    [Fact]
     public async Task Capture_repeated_writes_distinct_files()
     {
-        var first = await StutterEvidence.CaptureAsync(Context());
-        var second = await StutterEvidence.CaptureAsync(Context());
+        var first = await StutterEvidence.CaptureAsync(Context(), _sources);
+        var second = await StutterEvidence.CaptureAsync(Context(), _sources);
 
         Assert.NotNull(first);
         Assert.NotNull(second);
@@ -172,7 +348,7 @@ public sealed class StutterEvidenceTests : IDisposable
     {
         Assert.False(StutterEvidence.ReadHistory().Unavailable);
         Assert.Empty(StutterEvidence.ReadHistory().Records);
-        var current = await StutterEvidence.CaptureAsync(Context());
+        var current = await StutterEvidence.CaptureAsync(Context(), _sources);
         Assert.NotNull(current);
         var legacy = Path.Combine(StutterEvidence.EvidenceRoot, "stutter-20260101-010203.json");
         var legacyJson = """
@@ -188,14 +364,45 @@ public sealed class StutterEvidenceTests : IDisposable
         Assert.False(history.Unavailable);
         Assert.Equal(1, history.Skipped);
         Assert.Equal(new[] { "UiTestGame", "Earlier game" }, history.Records.Select(record => record.GameName));
+        Assert.Null(history.Records[1].FrameRateAvailable);
+        Assert.Null(history.Records[1].BackgroundSampleSeconds);
+        Assert.Null(history.Records[1].GpuSampledAt);
         Assert.Equal(legacyJson, File.ReadAllText(legacy));
         Assert.Equal("{", File.ReadAllText(broken));
     }
 
     [Fact]
+    public async Task Independent_evidence_requests_do_not_share_directories_readers_or_availability()
+    {
+        var root = Path.Combine(_root, "second");
+        var other = _sources with
+        {
+            Root = root,
+            ReadGpu = () => GpuTelemetrySnapshot.Unavailable("offline"),
+            ReadBackground = () => Task.FromResult(new StutterEvidence.BackgroundWindow([], 3, false)),
+        };
+        var paths = await Task.WhenAll(
+            StutterEvidence.CaptureAsync(Context(), _sources),
+            StutterEvidence.CaptureAsync(default(LiveFpsObservation).Evidence(), other));
+        Assert.All(paths, path => Assert.NotNull(path));
+        var first = Assert.Single(StutterEvidence.ReadHistory().Records);
+        var second = Assert.Single(StutterEvidence.ReadHistory(directory: root).Records);
+        Assert.True(first.FrameRateAvailable);
+        Assert.True(first.BackgroundAvailable);
+        Assert.NotNull(first.GpuSampledAt);
+        Assert.Equal("none", second.Source);
+        Assert.False(second.FrameRateAvailable);
+        Assert.False(second.PerFrameAvailable);
+        Assert.False(second.BackgroundAvailable);
+        Assert.Null(second.GpuSampledAt);
+        Assert.Empty(second.StutterFramesMs);
+        Assert.Null(second.TargetProcess);
+    }
+
+    [Fact]
     public async Task History_uses_capture_time_across_older_files_and_keeps_the_limit()
     {
-        var current = await StutterEvidence.CaptureAsync(Context());
+        var current = await StutterEvidence.CaptureAsync(Context(), _sources);
         Assert.NotNull(current);
         File.SetLastWriteTimeUtc(current, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
         for (var i = 0; i < 130; i++)
@@ -214,12 +421,12 @@ public sealed class StutterEvidenceTests : IDisposable
     [Fact]
     public async Task Capture_failure_returns_null_without_throwing()
     {
-        StutterEvidence.EvidenceRootOverride = Path.Combine(_root, "blocked-file");
-        File.WriteAllText(Path.Combine(_root, "blocked-file"), "not a directory");
+        var blocked = Path.Combine(_root, "blocked-file");
+        File.WriteAllText(blocked, "not a directory");
 
-        var path = await StutterEvidence.CaptureAsync(Context());
+        var path = await StutterEvidence.CaptureAsync(Context(), _sources with { Root = blocked });
 
-        Assert.True(StutterEvidence.ReadHistory().Unavailable);
+        Assert.True(StutterEvidence.ReadHistory(directory: blocked).Unavailable);
         Assert.Null(path); // 目录被文件占位：写入失败如实返回 null，不抛
     }
 

@@ -207,7 +207,7 @@ public static partial class BackupService
             try
             {
                 // 只有 marker 指向的记录已经成功持久化 Restored，才允许清除 marker。
-                ClearRestoreJournal();
+                ClearRestoreJournal(marker.Original);
                 inFlight = null;
             }
             catch (Exception ex)
@@ -309,17 +309,18 @@ public static partial class BackupService
             {
                 try
                 {
-                    VerifyRestorableState(record);
                     // 逆序执行到此处时，同批的电源细项已经还原。指纹不符时尚未写系统，不留未决标记。
                     if (record.Kind == "power-plan" && record.CreatedPlanGuid is { } plan &&
                         (record.CreatedPlanFingerprint is null || NativePowerSettings.Fingerprint(plan) != record.CreatedPlanFingerprint))
                         throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+                    VerifyRestorableState(record);
                 }
                 catch (Exception ex) { result.Failures.Add($"{fileName} / {record.Id}: {ex.Message}"); continue; }
                 var recordIndex = records.IndexOf(record);
+                byte[] journal;
                 try
                 {
-                    WriteRestoreJournal(file, recordIndex, record);
+                    journal = WriteRestoreJournal(file, recordIndex, record);
                 }
                 catch (Exception ex)
                 {
@@ -331,14 +332,23 @@ public static partial class BackupService
 
                 try
                 {
-                    RestoreAndMark(record, verifyOriginal: comparison is not null);
+                    try { RestoreAndMark(record, verifyOriginal: comparison is not null); }
+                    catch (NativeOptimizationEngine.BeforeWriteConflict ex) when (RestoreRecordOverride is null &&
+                        record.Kind is "power-setting" or "power-plan" or "power-tuning" or "power-aspm")
+                    {
+                        // The last probe rejected the target before this row dispatched
+                        // any command. A previous field write must never enter this path.
+                        ClearRestoreJournal(journal);
+                        result.Failures.Add($"{fileName} / {record.Id}: {ex.Message}");
+                        continue;
+                    }
                     result.Restored.Add((file, record.Id));
 
                     // 每项都先持久化 Restored，再清理未决标记；任一步失败都留下标记，
                     // 下次只报告人工核实，绝不再次覆盖系统值。
                     var json = SerializeRecords(file, records);
                     PersistRestoreProgress(file, json);
-                    ClearRestoreJournal();
+                    ClearRestoreJournal(journal);
                 }
                 catch (Exception ex)
                 {
@@ -425,7 +435,8 @@ public static partial class BackupService
                 RestorePowerPlan(r);
                 break;
             case "power-setting":
-                PowerOption.For(r.Id).Set(r.TargetPlanGuid!, r.OldPowerValue!.Value);
+                PowerOption.For(r.Id).Set(r.TargetPlanGuid!, r.OldPowerValue!.Value,
+                    r.MutationState == "legacy" ? null : r.PostPowerValue ?? r.OldPowerValue);
                 break;
             case "power-overlay":
                 RestorePowerOverlay(r);
@@ -536,15 +547,27 @@ public static partial class BackupService
         if (string.IsNullOrWhiteSpace(r.OldActiveGuid))
             throw new InvalidOperationException("备份缺少原电源计划 GUID");
 
-        EnsureNativeSuccess(
-            NativeSystem.Run("powercfg.exe", "-setactive", r.OldActiveGuid),
-            "还原原电源计划");
+        // A switch may already have taken effect even if its reply was lost.
+        // Check again after publishing the journal and do not repeat that write.
+        var active = NativePowerSettings.RequireActiveGuid();
+        var switched = !active.Equals(r.OldActiveGuid, StringComparison.OrdinalIgnoreCase);
+        if (switched)
+        {
+            if (r.CreatedPlanGuid is not null &&
+                (!active.Equals(r.CreatedPlanGuid, StringComparison.OrdinalIgnoreCase) ||
+                 !active.Equals(r.PostActiveGuid, StringComparison.OrdinalIgnoreCase)))
+                throw new NativeOptimizationEngine.BeforeWriteConflict();
+            EnsureNativeSuccess(
+                NativeSystem.Run("powercfg.exe", "-setactive", r.OldActiveGuid),
+                "还原原电源计划");
+        }
         if (!string.Equals(NativePowerSettings.RequireActiveGuid(), r.OldActiveGuid, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException(Str.T("Str.PowerBackupTargetInvalid"));
+            throw PowerRestoreConflict(switched);
         if (r.CreatedPlanGuid is not null)
         {
-            if (NativePowerSettings.Fingerprint(r.CreatedPlanGuid) != r.CreatedPlanFingerprint)
-                throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+            if (NativePowerSettings.Fingerprint(r.CreatedPlanGuid) != r.CreatedPlanFingerprint ||
+                !NativePowerSettings.RequireActiveGuid().Equals(r.OldActiveGuid, StringComparison.OrdinalIgnoreCase))
+                throw PowerRestoreConflict(switched);
             EnsureNativeSuccess(NativeSystem.Run("powercfg.exe", "-delete", r.CreatedPlanGuid), Str.T("Str.PowerRestoreSetting"));
         }
     }
@@ -564,8 +587,8 @@ public static partial class BackupService
     private static void RestorePowerTuning(BackupRecord r)
     {
         RequirePowerTarget(r);
-        RestoreAcValue(r, "2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226", r.OldUsbValue!.Value, r.PostUsbValue);
-        RestoreAcValue(r, "54533251-82be-4824-96c1-47b60b740d00", "be337238-0d82-4146-a960-4f3749d470c7", r.OldBoostValue!.Value, r.PostBoostValue);
+        var wroteUsb = RestoreAcValue(r, "2a737441-1930-4402-8d77-b2bebba308a3", "48e6b7a6-50f5-4782-a5d4-53bb8f07e226", r.OldUsbValue!.Value, r.PostUsbValue);
+        RestoreAcValue(r, "54533251-82be-4824-96c1-47b60b740d00", "be337238-0d82-4146-a960-4f3749d470c7", r.OldBoostValue!.Value, r.PostBoostValue, wroteUsb);
         VerifyRestorableState(r, RequiredState.Original);
         ReapplyIfActive(r.TargetPlanGuid!);
     }
@@ -578,14 +601,20 @@ public static partial class BackupService
         ReapplyIfActive(r.TargetPlanGuid!);
     }
 
-    private static void RestoreAcValue(BackupRecord row, string group, string setting, int original, int? target)
+    private static IOException PowerRestoreConflict(bool priorWrite) => priorWrite
+        ? new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"))
+        : new NativeOptimizationEngine.BeforeWriteConflict();
+
+    private static bool RestoreAcValue(BackupRecord row, string group, string setting, int original, int? target,
+        bool priorWrite = false)
     {
         var plan = row.TargetPlanGuid!;
         var current = NativePowerSettings.ReadAc(plan, group, setting);
-        if (current == original) return;
+        if (current == original) return false;
         if (row.MutationState != "legacy" && current != target)
-            throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+            throw PowerRestoreConflict(priorWrite);
         SetAcValue(plan, group, setting, original);
+        return true;
     }
 
     private static void ReapplyIfActive(string plan)

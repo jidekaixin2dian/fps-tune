@@ -793,6 +793,9 @@
     <s:String x:Key="Str.FpsReasonEventsLost">图形事件被系统拦下了：远程桌面或反作弊会这样，换本机直连显示器再试</s:String>
     <s:String x:Key="Str.FpsReasonParseFailed">采样数据解析失败：重开记录；仍失败就换官方 PresentMon</s:String>
     <s:String x:Key="Str.FpsReasonLimit">FPS 采集达到容量上限，未生成不完整统计；硬件指标继续记录</s:String>
+    <s:String x:Key="Str.FpsReasonNoDisplay">没有足够的有效画面帧，请让游戏保持在前台后重试。硬件指标继续记录。</s:String>
+    <s:String x:Key="Str.SessionHandledReceiptFailed">无法写入会话已处理标记，历史记录已保存，恢复快照仍保留。</s:String>
+    <s:String x:Key="Str.SessionCancelReceiptFailed">无法写入取消标记，会话未取消，恢复快照仍保留。</s:String>
     <s:String x:Key="Str.SessionSaving">正在结束采集并保存会话，请稍候…</s:String>
     <s:String x:Key="Str.SessionSaveFailed">保存会话失败</s:String>
     <s:String x:Key="Str.SessionSaveFailedHint">请检查本地磁盘；已有的恢复快照已保留。</s:String>
@@ -871,6 +874,7 @@
     <s:String x:Key="Str.BackupFormatInvalid">备份格式无法读取，文件已保留。</s:String>
     <s:String x:Key="Str.BackupOtherOrigin">这份备份来自另一安装环境，请先核对目标设置。</s:String>
     <s:String x:Key="Str.PowerBackupTargetInvalid">电源备份的目标或原值不完整。</s:String>
+    <s:String x:Key="Str.PowerPlanSwitchRequired">未能确认已切换到所选电源计划，已跳过这项设置。</s:String>
     <s:String x:Key="Str.PowerLegacyTargetUnknown">旧备份没有记录目标电源计划，请人工核查；其他设置仍可恢复。</s:String>
     <s:String x:Key="Str.PowerRestoreSetting">恢复电源设置</s:String>
     <s:String x:Key="Str.BackupPendingWrite">上次写入尚未完成确认，请在“备份与日志”中点击“核验未完成操作”。</s:String>
@@ -1160,6 +1164,7 @@
     <s:String x:Key="Str.ConditionDurationUnknown">实际采样时长未知</s:String>
     <s:String x:Key="Str.ConditionTargetMissed">实际时长偏离目标</s:String>
     <s:String x:Key="Str.ConditionFpsMissing">至少一个会话未取得真实 FPS</s:String>
+    <s:String x:Key="Str.ConditionFpsTimingInvalid">采帧起点超出会话时段，无法核对 FPS 的实际覆盖范围。</s:String>
     <s:String x:Key="Str.ConditionMatch">已记录的游戏、分辨率、画质与场景一致。</s:String>
     <s:String x:Key="Str.ConditionWarning">对照条件不同：{0}。</s:String>
     <s:String x:Key="Str.ConditionSelectPrevious">先在历史记录中选中一个有测试条件的会话。</s:String>
@@ -1569,6 +1574,10 @@
     <s:String x:Key="Str.RecoveryReviewEmpty">没有需要核验的未完成操作。</s:String>
     <s:String x:Key="Str.RecoveryReviewBody">请核对下方原值与当前检测值。确认后将登记当前状态，保留原始备份和核验记录，再解除中断锁。随后可选择“还原全部”恢复备份原值，或重新应用优化。</s:String>
     <s:String x:Key="Str.RecoveryReviewConfirm">确认并登记当前状态</s:String>
+    <s:String x:Key="Str.RecoveryReviewDeferred">另有 {0} 条导入的电源计划记录缺少指纹，本次保留。再次核验时可单独归档。</s:String>
+    <s:String x:Key="Str.RecoveryArchiveBody">以下导入记录缺少指纹，无法确认电源计划归属。确认后会把原始备份保存在 history 目录，并从待还原列表移除这些记录。之后无法通过这些记录还原计划。本次不会切换或删除任何电源计划。</s:String>
+    <s:String x:Key="Str.RecoveryArchiveConfirm">仅归档所列记录</s:String>
+    <s:String x:Key="Str.RecoveryArchiveDone">已归档 {0} 条导入记录，电源计划未改动。</s:String>
     <s:String x:Key="Str.RecoveryReviewDone">已核验 {0} 项，原始备份已留档。现在可以还原或重新应用。</s:String>
     <s:String x:Key="Str.BundleIdentityUnavailable">无法确认当前电脑和 Windows 用户，未创建迁移备份。</s:String>
     <s:String x:Key="Str.BundleLinkedPath">备份目录包含文件系统链接，请移除链接后重试。</s:String>
@@ -1578,6 +1587,8 @@
     <s:String x:Key="Str.RecoveryReviewAbsent">未设置</s:String>
     <s:String x:Key="Str.RecoveryReviewService">启动类型 {0} · 状态 {1} · 延迟启动 {2}</s:String>
     <s:String x:Key="Str.RecoveryReviewPlan">活动计划 {0} · 工具创建计划 {1}</s:String>
+    <s:String x:Key="Str.RecoveryReviewPlanAbsent">当前已启用原计划 {0}，计划清单中没有 {1}。确认后只登记此项已还原，不再切换或删除计划。</s:String>
+    <s:String x:Key="Str.RecoveryReviewPlanPresent">当前活动计划为 {0}。请核对计划 {1} 确由本工具创建，指纹为 {2}。本次确认只登记状态。之后若选择还原，将切回原计划并删除该副本。</s:String>
 
     <!-- Resolution workspace -->
     <s:String x:Key="Str.ResolutionTitle">分辨率</s:String>
@@ -1928,6 +1939,7 @@
     <s:String x:Key="Str.BgCheckDiskTitle">磁盘活动前 5</s:String>
     <s:String x:Key="Str.BgCheckCpuValue">{0:0.0}%</s:String>
     <s:String x:Key="Str.BgCheckDiskValue">{0:F0} KiB/s</s:String>
+    <s:String x:Key="Str.BgCheckNetworkUnavailable">系统网络吞吐不可用，可能是网络接口变化或计数器重置。</s:String>
     <s:String x:Key="Str.BgCheckNetwork">系统网络吞吐：{0:F0} KiB/s</s:String>
     <s:String x:Key="Str.GuardOtherOwner">另一窗口正在使用自动滤镜，请先在那里暂停护航。</s:String>
     <s:String x:Key="Str.GuardTitle">开局护航 · {0}</s:String>
@@ -2661,7 +2673,8 @@ DNS：{3} · 解析地址：{4}</s:String>
     <!-- 启动读配置失败、准星保存、会话保留上限、游戏时自动化 -->
     <s:String x:Key="Str.SettingsMemoryOnly">原有设置无法读取，改动仅在本次运行中生效。</s:String>
     <s:String x:Key="Str.SettingsLoadFailedTitle">设置读取失败</s:String>
-    <s:String x:Key="Str.SettingsCorruptBody">配置文件读不出来（内容损坏：{0}）。这次启动按默认设置运行，原文件已留档为同目录的 settings.json.corrupt，想找回旧设置就不要删它。配置文件在 {1}。</s:String>
+    <s:String x:Key="Str.SettingsCorruptBody">配置内容损坏（{0}），启动时已使用默认设置。配置文件在 {1}。原内容已留档为同目录的 {2}，请保留该文件以便恢复。</s:String>
+    <s:String x:Key="Str.SettingsRepairConflict">修复期间有其他程序修改了配置，无法确认最终版本。请在配置目录中检查冲突文件 {0}。</s:String>
     <s:String x:Key="Str.SettingsLoadFailedBody">这次启动没能读取配置文件：{0}。为免覆盖原有设置，本轮不会把设置写回磁盘；文件仍在 {1}。</s:String>
     <s:String x:Key="Str.CrosshairSaveFailed">准星设置保存失败</s:String>
     <s:String x:Key="Str.SessionHistoryRetention">保留最近 30 条会话，超出后自动删除最旧的。</s:String>
@@ -2926,6 +2939,7 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.DiagOpsCounts">{0} 项成功、{1} 项失败、{2} 项跳过</s:String>
     <s:String x:Key="Str.DiagOpsFailedItem">失败 {0}：{1}</s:String>
     <s:String x:Key="Str.DiagOpsReadFailed">（操作回执读取失败：{0}）</s:String>
+    <s:String x:Key="Str.DiagSessionsSkipped">有 {0} 份会话文件无法读取或版本不兼容，已跳过，原件和留档未改动。</s:String>
     <s:String x:Key="Str.DiagOutcomeOk">成功</s:String>
     <s:String x:Key="Str.DiagOutcomePartial">部分成功</s:String>
     <s:String x:Key="Str.DiagOutcomeFailed">失败</s:String>
@@ -3238,9 +3252,10 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.HudStutter">卡顿 {0} 帧</s:String>
     <s:String x:Key="Str.BudgetTitle">延迟预算</s:String>
     <s:String x:Key="Str.BudgetNoData">还没有可用的采样数据。开始一次定量采样后，这里会给出输入、帧生成与显示三段的延迟预算。</s:String>
-    <s:String x:Key="Str.BudgetInput">输入段：上报间隔 {0} ms（报告率 {1} Hz · 缓冲深度 {2}，队列约 {3} ms）</s:String>
-    <s:String x:Key="Str.BudgetFrame">帧生成段：帧时间 p50 {0} ms / p99 {1} ms · GPU 忙 p50 {2} ms</s:String>
-    <s:String x:Key="Str.BudgetDisplay">显示段：显示等待 p50 {0} ms / p99 {1} ms · 刷新率 {2} Hz</s:String>
+    <s:String x:Key="Str.BudgetCapture">采样时间 {0} · 应用帧 {1} 帧</s:String>
+    <s:String x:Key="Str.BudgetInput">输入段（按当前设置推算） · 上报间隔 {0}（{1}） · 缓冲深度 {2} · 覆盖时间 {3}</s:String>
+    <s:String x:Key="Str.BudgetFrame">帧生成段 · 帧时间 p50 {0} / p99 {1} · GPU 忙 p50 {2}</s:String>
+    <s:String x:Key="Str.BudgetDisplay">显示段 · 显示等待 p50 {0} / p99 {1} · 当前主屏刷新率 {2}</s:String>
     <s:String x:Key="Str.BudgetUnmeasured">不可测</s:String>
     <s:String x:Key="Str.BudgetAdviceQueueDepth">键鼠缓冲深度低于当前报告率的推荐值；去「常用工具 → 键鼠缓冲区」调到推荐深度。</s:String>
     <s:String x:Key="Str.BudgetAdvicePollingRate">报告率偏低；先用「用实测值」回填真实报告率，再核对缓冲深度。</s:String>
@@ -3249,6 +3264,10 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.GainCi">{0}（95% 置信区间 {1:+0.#;-0.#}% ~ {2:+0.#;-0.#}%）</s:String>
     <s:String x:Key="Str.StutterHistory">卡顿记录</s:String>
     <s:String x:Key="Str.StutterHistoryHint">查看悬浮窗「拍下现场」保存的最近 {0} 条记录。</s:String>
+    <s:String x:Key="Str.StutterRateWindow">{0} · 帧率窗口 {1:F1} 秒，共 {2} 帧</s:String>
+    <s:String x:Key="Str.StutterGpuAt">{0} 采样</s:String>
+    <s:String x:Key="Str.StutterBackgroundQuiet">采样期间未检测到明显的后台 CPU 占用。</s:String>
+    <s:String x:Key="Str.StutterBackgroundWindow">从 {0} 起采样 {1:F1} 秒</s:String>
     <s:String x:Key="Str.StutterHistoryEmpty">暂无记录。记录性能会话时，将悬浮窗切换为卡片样式，再点「拍下现场」。</s:String>
     <s:String x:Key="Str.StutterHistoryUnavailable">无法读取卡顿记录，请检查数据目录后刷新。</s:String>
     <s:String x:Key="Str.StutterHistorySkipped">有 {0} 个文件无法读取。</s:String>

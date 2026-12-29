@@ -12,7 +12,7 @@ namespace FpsTune.Wpf.Tests;
 /// <summary>
 /// HUD 帧时间折线的真渲染：卡片布局露出折线与「拍下现场」、卡顿点标红、紧凑布局隐藏，
 /// 深/浅主题截图存 work/readability-frames/ui/hud-timeline-*.png。
-/// 数据走 HUD 自己的 Timeline 缓冲（Append → Refresh → Analyze → Render 全路径）。
+/// 通过模拟的前台采集送入真实帧窗口，覆盖来源切换、速率、折线与取证的共同读数。
 /// </summary>
 [Collection("DLSS feedback UI")]
 [Trait("Speed", "Slow")]
@@ -21,10 +21,34 @@ public sealed class HudTimelineUiTests
     private static bool Child => Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") == "1";
     private const double SixtyFps = 1000.0 / 60;
 
-    private static void FeedTimeline(PerformanceHudWindow hud, int stutterIndex = 59)
+    private sealed class RenderFeed : ILiveHudFpsMonitor
+    {
+        private readonly LiveFrameWindow _frames = new(() => 0);
+        public LiveFpsSource Source { get; private set; }
+        public string? TargetName => "Fixture";
+        public string? UnavailableReasonKey => null;
+        public event Action<double>? FrameObserved;
+        public event Action? SourceReset;
+        public event Action? StateChanged;
+        public LiveFpsSnapshot? ReadLive() => _frames.Read();
+        public LiveFpsObservation ReadObservation(bool includeFrames) =>
+            LiveFpsObservation.Render(Source, TargetName, "fixture", _frames, includeFrames);
+        public void Start()
+        {
+            Source = LiveFpsSource.LiveRender;
+            _frames.SetEnabled(true);
+            StateChanged?.Invoke();
+        }
+        public void Append(double ms) { _frames.Add(ms); FrameObserved?.Invoke(ms); }
+        public void Clear() { _frames.Clear(); SourceReset?.Invoke(); }
+        public void Stop() { Source = LiveFpsSource.None; _frames.SetEnabled(false); }
+        public void Dispose() => Stop();
+    }
+
+    private static void FeedTimeline(RenderFeed feed, PerformanceHudWindow hud, int stutterIndex = 59)
     {
         for (var i = 0; i < 60; i++)
-            hud.Timeline.Append(i == stutterIndex ? SixtyFps * 4 : SixtyFps);
+            feed.Append(i == stutterIndex ? SixtyFps * 4 : SixtyFps);
         hud.Refresh();
     }
 
@@ -34,9 +58,10 @@ public sealed class HudTimelineUiTests
         if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(HudTimelineUiTests)); return; }
         ReadabilityAndFramesUiTests.RunUi((app, _) =>
         {
+            var feed = new RenderFeed();
             var session = new PerformanceSessionService(
                 (interval, capacity) => new MetricsSampler(interval, capacity),
-                () => new SessionFpsRecorder(findPresentMon: () => null));
+                () => new SessionFpsRecorder(findPresentMon: () => null), () => feed, autoAttachEnabled: false);
             using var metrics = new MetricsSampler(TimeSpan.FromSeconds(1), 60,
                 () => new MetricSample(DateTime.Now, 30, 50, 70, 2UL << 30, 8UL << 30));
             var hud = new PerformanceHudWindow(session, metrics);
@@ -51,13 +76,17 @@ public sealed class HudTimelineUiTests
                 Assert.Equal(Visibility.Visible, area.Visibility);
                 Assert.Equal(Visibility.Visible, button.Visibility);
 
-                FeedTimeline(hud);
+                FeedTimeline(feed, hud);
+                var observation = session.ReadObservation(includeFrames: true);
+                var snap = observation.AnalyzeTimeline();
+                Assert.NotNull(snap);
+                Assert.Equal(60, snap.Frames.Count);
+                Assert.Equal(new double[] { SixtyFps * 4 }, observation.Evidence().StutterFramesMs);
                 var canvas = (Canvas)hud.FindName("TimelineCanvas")!;
                 var areaVis = ((Grid)hud.FindName("TimelineArea")!).Visibility;
                 Assert.True(canvas.Children.OfType<Polyline>().Any(),
-                    $"polyline={canvas.Children.OfType<Polyline>().Count()}, children={canvas.Children.Count}, area={areaVis}, w={canvas.ActualWidth:0.0}, h={canvas.ActualHeight:0.0}, frames={(hud.Timeline.Analyze()?.Frames.Count ?? -1)}");
+                    $"polyline={canvas.Children.OfType<Polyline>().Count()}, children={canvas.Children.Count}, area={areaVis}, w={canvas.ActualWidth:0.0}, h={canvas.ActualHeight:0.0}, frames={snap.Frames.Count}");
                 var dots = canvas.Children.OfType<Ellipse>().Count();
-                var snap = hud.Timeline.Analyze();
                 Assert.True(dots == 1, $"dots={dots}, children={canvas.Children.Count}, stutters=[{string.Join(",", snap?.StutterIndices ?? [])}], frames={snap?.Frames.Count}"); // 1 个卡顿点标红
                 var stutterText = (TextBlock)hud.FindName("StutterText")!;
                 Assert.Contains("1", stutterText.Text);
@@ -89,9 +118,10 @@ public sealed class HudTimelineUiTests
         if (!Child) { DlssFeedbackTests.RunIsolated(testType: typeof(HudTimelineUiTests)); return; }
         ReadabilityAndFramesUiTests.RunUi((app, _) =>
         {
+            var feed = new RenderFeed();
             var session = new PerformanceSessionService(
                 (interval, capacity) => new MetricsSampler(interval, capacity),
-                () => new SessionFpsRecorder(findPresentMon: () => null));
+                () => new SessionFpsRecorder(findPresentMon: () => null), () => feed, autoAttachEnabled: false);
             using var metrics = new MetricsSampler(TimeSpan.FromSeconds(1), 60,
                 () => new MetricSample(DateTime.Now, 30, 50, 70, 2UL << 30, 8UL << 30));
             var hud = new PerformanceHudWindow(session, metrics);
@@ -101,13 +131,20 @@ public sealed class HudTimelineUiTests
                 hud.Show();
                 hud.ApplyAppearance(new HudAppearance("card", 0, "top-right"));
                 DlssFeedbackTests.PumpUntil(() => ((Canvas)hud.FindName("TimelineCanvas")!).ActualWidth > 20);
-                FeedTimeline(hud);
+                FeedTimeline(feed, hud);
                 var canvas = (Canvas)hud.FindName("TimelineCanvas")!;
                 Assert.True(canvas.Children.Count > 0);
-                hud.Timeline.Clear();
+                feed.Clear();
+                Assert.Empty(canvas.Children);
                 hud.Refresh();
                 Assert.Empty(canvas.Children);
                 Assert.Equal("", ((TextBlock)hud.FindName("StutterText")!).Text);
+                for (var i = 0; i < 30; i++) feed.Append(200);
+                feed.Append(500);
+                hud.Refresh();
+                Assert.Single(canvas.Children.OfType<Ellipse>());
+                Assert.Equal("—", ((TextBlock)hud.FindName("FpsText")!).Text);
+                Assert.Equal(new double[] { 500 }, session.ReadObservation(true).Evidence().StutterFramesMs);
             }
             finally
             {

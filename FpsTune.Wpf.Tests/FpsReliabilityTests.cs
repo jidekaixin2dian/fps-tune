@@ -95,6 +95,7 @@ public sealed class FpsReliabilityTests : IDisposable
     {
         var csvOut = Path.Combine(_tempDir, "frames.csv");
         var calls = 0;
+        double firstEnd = 0, secondStart = 0;
         PresentMonSampler.HelpProbeOverride = _ => "--timed --output_stdout --output_file";
         PresentMonSampler.ProcessRunnerOverride = (_, args, _) =>
         {
@@ -102,9 +103,11 @@ public sealed class FpsReliabilityTests : IDisposable
             if (calls == 1)
             {
                 // First attempt exits 0 but only writes CSV header (0 frames) -> must NOT short-circuit!
+                firstEnd = Stopwatch.GetTimestamp() * (1000d / Stopwatch.Frequency);
                 return Task.FromResult((0, new[] { "Application,msBetweenPresents" }, Array.Empty<string>()));
             }
             // Second attempt writes valid frames
+            secondStart = Stopwatch.GetTimestamp() * (1000d / Stopwatch.Frequency);
             var lines = new[] { "Application,msBetweenPresents" }
                 .Concat(Enumerable.Repeat("game.exe,8.0", 40)).ToArray();
             return Task.FromResult((0, lines, Array.Empty<string>()));
@@ -115,6 +118,8 @@ public sealed class FpsReliabilityTests : IDisposable
 
         Assert.True(outcome.Sampled);
         Assert.Equal(2, calls);
+        Assert.InRange(outcome.AttemptStartQpcMs!.Value, firstEnd, secondStart);
+        Assert.True(outcome.SampleElapsedMs >= 0);
         Assert.True(File.Exists(csvOut));
     }
 
