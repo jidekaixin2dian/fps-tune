@@ -38,7 +38,8 @@ function Assert-TrackedFiles {
     $public = @('README.md', 'README.en.md', 'SKILL.md', 'CHANGELOG.md', 'SECURITY.md')
     $blocked = foreach ($path in $Paths) {
         $name = $path.Replace('\', '/')
-        if ($name -match '^(docs|dev-docs|development|work|dist|review-output|\.agents|\.codex|\.cursor)/' -or
+        if ($name.StartsWith('"') -or
+            $name -match '^(docs|dev-docs|development|work|dist|review-output|\.agents|\.codex|\.cursor)/' -or
             $name -eq '.cursorrules' -or
             ($name -match '\.(md|mdc|rst|adoc|docx?|pdf|html?)$' -and $name -notin $public)) {
             $path
@@ -50,16 +51,23 @@ function Assert-TrackedFiles {
 function Get-ReleaseSourceIdentity {
     param([string]$Root, [switch]$Candidate, [switch]$VerifyCandidate)
     if ($VerifyCandidate -and !$Candidate) { throw '-VerifyCandidate requires -Candidate.' }
+    $inputs = @('FpsTune.Wpf', 'catalog', 'licenses', 'installer', 'Directory.Build.*', 'Directory.Packages.props',
+        'LICENSE*', 'THIRD-PARTY*', 'global.json', 'NuGet.Config', 'publish-release.ps1',
+        'build-installer.ps1', 'tools/verify-licenses.ps1', 'tools/generate-installer-art.ps1', 'tools/invoke-cli-check.ps1',
+        'tools/cli-contract.ps1', 'tools/release-build-context.ps1')
+    # Ask Git to match the paths. Parsing "?? <path>" misses quoted names such as Chinese
+    # source files. Match case-insensitively even when validating a Windows checkout elsewhere.
+    $paths = @($inputs | ForEach-Object { ":(icase)$_" })
     # CI candidates retain the clean checkout and publication gates as well as their content hash.
     if (-not $Candidate -or $VerifyCandidate) {
         $head = (& git -C $Root rev-parse HEAD | Out-String).Trim()
         if ($LASTEXITCODE -ne 0 -or $head -notmatch '^[0-9a-f]{40}$') { throw 'Cannot identify committed build source.' }
 
-        $status = @(& git -C $Root status --porcelain --untracked-files=all 2>$null)
+        $status = @(& git -C $Root status --porcelain --untracked-files=no 2>$null)
         if ($LASTEXITCODE -ne 0) { throw 'Cannot read Git worktree state.' }
-        $unexpected = @($status | Where-Object {
-            $_ -and ($_ -notmatch '^\?\?' -or $_ -match '^\?\?\s+(FpsTune\.Wpf/|catalog/|licenses/|installer/|Directory\.Build\.|LICENSE|THIRD-PARTY|global\.json|NuGet\.Config|publish-release\.ps1|build-installer\.ps1|tools/(verify-licenses|generate-installer-art|invoke-cli-check|cli-contract|release-build-context)\.ps1)')
-        })
+        $untracked = @(& git -C $Root -c core.quotePath=false ls-files --others --exclude-standard -- @paths)
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot check untracked build inputs.' }
+        $unexpected = $status + $untracked
         if ($unexpected.Count) {
             throw ("Release builds require clean tracked source and packaging inputs." +
                 [Environment]::NewLine + ($unexpected -join [Environment]::NewLine))
@@ -72,15 +80,12 @@ function Get-ReleaseSourceIdentity {
         if (!$Candidate) { return $head }
     }
 
-    $inputs = @('FpsTune.Wpf', 'catalog', 'licenses', 'installer', 'Directory.Build.*', 'LICENSE',
-        'THIRD-PARTY-NOTICES.txt', 'global.json', 'NuGet.Config', 'publish-release.ps1',
-        'build-installer.ps1', 'tools/verify-licenses.ps1', 'tools/generate-installer-art.ps1', 'tools/invoke-cli-check.ps1',
-        'tools/cli-contract.ps1', 'tools/release-build-context.ps1')
-    [string[]]$files = @(& git -C $Root -c core.quotePath=false ls-files --cached --others --exclude-standard -- @inputs |
+    [string[]]$files = @(& git -C $Root -c core.quotePath=false ls-files --cached --others --exclude-standard -- @paths |
         Select-Object -Unique)
     if ($LASTEXITCODE -ne 0 -or -not $files.Count) { throw 'Cannot identify candidate build inputs.' }
     [Array]::Sort($files, [StringComparer]::Ordinal)
     $manifest = foreach ($relative in $files) {
+        if ($relative.StartsWith('"')) { throw 'Unsupported quoted candidate path.' }
         $path = Join-Path $Root $relative
         if (Test-Path -LiteralPath $path -PathType Leaf) {
             "$( (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash )  $relative"
@@ -95,15 +100,28 @@ function Get-ReleaseSourceIdentity {
 function Get-ReleasePayloadManifest {
     param([string]$Directory)
     $directoryFull = [IO.Path]::GetFullPath($Directory).TrimEnd([IO.Path]::DirectorySeparatorChar)
-    $files = Get-ChildItem -LiteralPath $directoryFull -File -Recurse -Force
-    $entries = foreach ($file in $files) {
-        $relative = $file.FullName.Substring($directoryFull.Length + 1).Replace('\', '/')
-        if ($relative -eq 'fpstune-install-files.txt') { continue }
-        if ($relative -notmatch '^[a-zA-Z0-9_][a-zA-Z0-9_.-]*(/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)*$' -or
-            $relative -match '\.(?:/|$)' -or $file.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw "Unsupported release payload path ($relative)."
+    # Inspect directories as well as files, before traversal. Recursive enumeration may
+    # silently skip a junction or follow it outside the audited payload.
+    $pending = [Collections.Generic.Stack[IO.DirectoryInfo]]::new()
+    $pending.Push([IO.DirectoryInfo]::new($directoryFull))
+    $entries = while ($pending.Count) {
+        $dir = $pending.Pop()
+        if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            throw "Release payload directory is a reparse point ($dir)."
         }
-        "$((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)  $relative"
+        foreach ($file in $dir.GetFileSystemInfos()) {
+            $relative = $file.FullName.Substring($directoryFull.Length + 1).Replace('\', '/')
+            if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Release payload contains a reparse point ($relative)."
+            }
+            if ($relative -notmatch '^[a-zA-Z0-9_][a-zA-Z0-9_.-]*(/[a-zA-Z0-9_][a-zA-Z0-9_.-]*)*$' -or
+                $relative -match '\.(?:/|$)') {
+                throw "Unsupported release payload path ($relative)."
+            }
+            if ($file -is [IO.DirectoryInfo]) { $pending.Push($file); continue }
+            if ($relative -ceq 'fpstune-install-files.txt') { continue }
+            "$((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash)  $relative"
+        }
     }
     [string[]]$sorted = @($entries)
     [Array]::Sort($sorted, [StringComparer]::Ordinal)
@@ -153,7 +171,7 @@ function Get-CiPackageArguments {
 function Assert-ReleasePayloadManifest {
     param([string]$Directory)
     $path = Join-Path $Directory 'fpstune-install-files.txt'
-    $expected = [IO.File]::ReadAllText($path)
     $actual = ((Get-ReleasePayloadManifest $Directory) -join "`n") + "`n"
+    $expected = [IO.File]::ReadAllText($path)
     if ($expected -cne $actual) { throw "Payload contents differ from the manifest ($Directory)." }
 }

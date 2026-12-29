@@ -77,6 +77,47 @@ try {
     Assert-ReleasePayloadManifest $payload
     [IO.File]::WriteAllText($exe, 'different')
     Assert-Fails { Assert-ReleasePayloadManifest $payload } 'differ'
+    $outside = Join-Path $temp 'outside'
+    [void][IO.Directory]::CreateDirectory($outside)
+    [IO.File]::WriteAllText((Join-Path $outside 'unexpected.dll'), 'must never be packaged')
+    $link = Join-Path $payload 'linked'
+    # Creating a junction on Windows does not require Developer Mode or administrator rights.
+    $kind = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+    [void](New-Item -Path $link -ItemType $kind -Target $outside)
+    try { Assert-Fails { Get-ReleasePayloadManifest $payload } 'reparse point' }
+    finally { Remove-Item -LiteralPath $link -Force }
+    if (![IO.File]::Exists((Join-Path $outside 'unexpected.dll'))) { throw 'Junction target was modified.' }
     Write-Host 'Verified CI package selection, formal tag protection, candidate boundaries and payload tamper checks.'
 }
 finally { [IO.Directory]::Delete($temp, $true) }
+
+# Git quotes non-ASCII file names in porcelain status by default. Test the actual Git
+# boundary with a private disposable checkout, including a non-English source file.
+$repo = Join-Path ([IO.Path]::GetTempPath()) ('fpstune-source-' + [guid]::NewGuid().ToString('N'))
+try {
+    git init --quiet $repo
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot create Git fixture.' }
+    $source = Join-Path $repo 'FpsTune.Wpf'
+    [void][IO.Directory]::CreateDirectory($source)
+    [IO.File]::WriteAllText((Join-Path $source 'App.cs'), '// tracked')
+    git -C $repo config core.quotePath true
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot configure Git fixture.' }
+    git -C $repo add -- FpsTune.Wpf
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot stage Git fixture.' }
+    git -C $repo -c user.name=Fixture -c user.email=fixture@localhost commit --quiet --no-gpg-sign -m Initial
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot create fixture commit.' }
+    [IO.File]::WriteAllText((Join-Path $repo 'notes.txt'), 'ignored outside build inputs')
+    $clean = Get-ReleaseSourceIdentity $repo
+    if ($clean -cne (git -C $repo rev-parse HEAD)) { throw 'Wrong clean identity.' }
+    $original = Get-ReleaseSourceIdentity $repo -Candidate -VerifyCandidate
+    $extra = Join-Path $source '本地测试.cs'
+    [IO.File]::WriteAllText($extra, '// untracked')
+    Assert-Fails { Get-ReleaseSourceIdentity $repo } 'clean tracked source'
+    Assert-Fails { Get-ReleaseSourceIdentity $repo -Candidate -VerifyCandidate } 'clean tracked source'
+    if ($original -ceq (Get-ReleaseSourceIdentity $repo -Candidate)) { throw 'Candidate omitted untracked input.' }
+    [IO.File]::Delete($extra)
+    [IO.File]::WriteAllText((Join-Path $source 'App.cs'), '// modified')
+    Assert-Fails { Get-ReleaseSourceIdentity $repo } 'clean tracked source'
+    Write-Host 'Verified clean source, Unicode inputs and local candidate identity.'
+}
+finally { if (Test-Path -LiteralPath $repo) { Remove-Item -LiteralPath $repo -Recurse -Force } }
