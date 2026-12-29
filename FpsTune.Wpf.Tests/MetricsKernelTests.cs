@@ -191,18 +191,21 @@ public class MetricsKernelTests
     public async Task Disposing_during_a_synchronous_probe_does_not_repopulate_the_buffer()
     {
         using var release = new ManualResetEventSlim();
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var entered = new ManualResetEventSlim();
         using var sampler = new MetricsSampler(null, 1, () =>
         {
-            entered.TrySetResult();
+            entered.Set();
             if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
             return new(DateTime.Now, 10, 20, null, null, null);
         });
-        var pending = Task.Run(sampler.SampleOnce);
+        // The blocked probe must not occupy the only worker that can release it.
+        var pending = Task.Factory.StartNew(sampler.SampleOnce, CancellationToken.None,
+            TaskCreationOptions.LongRunning, TaskScheduler.Default);
         try
         {
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
             sampler.Dispose();
+            Assert.False(pending.IsCompleted);
         }
         finally { release.Set(); }
         await pending.WaitAsync(TimeSpan.FromSeconds(5));
