@@ -30,7 +30,7 @@ Services/MetricsSampler.cs	11
 Services/NvapiNative.cs	2
 Services/NvidiaDrs.cs	16
 Services/PerformanceSession.cs	25
-Services/PerformanceSessionService.cs	3
+Services/PerformanceSessionService.cs	1
 Services/PerformanceSessionStore.cs	26
 Services/SessionExporter.cs	5
 Services/StateStore.cs	2

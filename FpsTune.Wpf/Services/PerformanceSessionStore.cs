@@ -514,6 +514,14 @@ public static class PerformanceSessionStore
             var snapshot = LoadActiveSnapshot();
             if (snapshot is null)
                 return null;
+            if (IsCommittedSnapshot(snapshot))
+            {
+                // History was committed before a crash or a failed handled-marker write.
+                // A failed cleanup may be retried without re-importing the same session.
+                if (ownership.ClearSnapshot())
+                    ownership.ClearTombstone();
+                return null;
+            }
             if (snapshot.Samples.Count < Math.Max(0, minSamples))
             {
                 ownership.MarkCancelled();
@@ -558,6 +566,21 @@ public static class PerformanceSessionStore
                 ownership.ClearTombstone();
             return recovered;
         }
+    }
+
+    private static bool IsCommittedSnapshot(PerformanceSession snapshot)
+    {
+        // Legacy autosaves use "active-snapshot". A valid Id alone never authorizes deletion.
+        if (!IsValidSessionId(snapshot.Id)) return false;
+        var path = Path.Combine(SessionsDir, FileNameFor(snapshot.Id));
+        if (!TryLoadFile(path, out var history, out _) || history is null) return false;
+
+        // Only FPS and its reason can arrive after the frozen hardware samples. Compare every
+        // other field and each sample by value, including any FPS data already in the snapshot.
+        if (snapshot.Fps is null && snapshot.FpsNote is null)
+            history = history with { Fps = null, FpsNote = null };
+        return history with { Samples = snapshot.Samples } == snapshot
+            && history.Samples.SequenceEqual(snapshot.Samples);
     }
 
     private static string RecoveryIdFor(PerformanceSession snapshot)
@@ -703,6 +726,34 @@ public static class PerformanceSessionStore
         internal void SaveSnapshot(PerformanceSession session) => WithOwnership(() => WriteActiveSnapshot(session));
 
         internal bool ClearSnapshot() => WithOwnership(DeleteSnapshot);
+        internal void CommitRecording(PerformanceSession session)
+        {
+            try { Save(session); }
+            catch
+            {
+                // Retain the drained FPS result as well if the historical write failed.
+                SaveSnapshot(session);
+                throw;
+            }
+            EnforceRetention();
+            FinishSnapshot(cancelled: false);
+        }
+
+        internal void CancelRecording() => FinishSnapshot(cancelled: true);
+
+        private void FinishSnapshot(bool cancelled)
+        {
+            if (HasActiveSnapshot)
+            {
+                // Keep the durable marker until the snapshot is gone. On marker failure the
+                // caller must see an error and the only recoverable copy must stay intact.
+                if (!(cancelled ? MarkCancelled() : MarkHandled()))
+                    throw new IOException(Str.T(cancelled ? "Str.SessionCancelReceiptFailed" : "Str.SessionHandledReceiptFailed"));
+                if (!ClearSnapshot()) return;
+            }
+            ClearTombstone();
+        }
+
         internal bool MarkCancelled() => WithOwnership(() => WriteTombstone("cancelled"));
         internal bool MarkHandled() => WithOwnership(() => WriteTombstone("handled"));
         internal bool ClearTombstone() => WithOwnership(DeleteTombstone);

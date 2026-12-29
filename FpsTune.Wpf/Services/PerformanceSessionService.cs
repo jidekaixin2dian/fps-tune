@@ -1,5 +1,4 @@
 using System.IO;
-using System.Runtime.ExceptionServices;
 
 namespace FpsTune.Wpf.Services;
 
@@ -355,6 +354,7 @@ public sealed class PerformanceSessionService : IDisposable
         var owner = _activeOwner!;
         _activeOwner = null;
         var recorder = DetachRecorder();
+        var handedOff = false;
         try
         {
             PerformanceSession session;
@@ -368,19 +368,23 @@ public sealed class PerformanceSessionService : IDisposable
             // Only the frozen session and its resources cross the thread boundary. The worker
             // releases the lease even if the dispatcher shuts down before the continuation.
             if (background) NotifyStateChanged();
-            result = background
-                ? await Task.Run(() => Persist(session, recorder, owner, save))
-                : Persist(session, recorder, owner, save);
+            var frozen = new FrozenRecording(session, recorder, owner);
+            handedOff = true;
+            result = background ? await Task.Run(() => frozen.Finish(save)) : frozen.Finish(save);
         }
         catch (Exception ex)
         {
             failure = ex;
-            try { recorder?.Stop(parse: false); }
-            catch (Exception cleanup) { ErrorLog.Write("session-stop", cleanup); }
+            if (!handedOff)
+            {
+                try { recorder?.Stop(parse: false); }
+                catch (Exception cleanup) { ErrorLog.Write("session-stop", cleanup); }
+                try { owner.Dispose(); }
+                catch (Exception cleanup) { ErrorLog.Write("session-release", cleanup); }
+            }
         }
         finally
         {
-            owner.Dispose();
             lock (_stopGate)
             {
                 _running = false;
@@ -423,81 +427,27 @@ public sealed class PerformanceSessionService : IDisposable
         sampler.Dispose();
     }
 
-    private static PerformanceSession? Persist(PerformanceSession session, SessionFpsRecorder? recorder,
-        PerformanceSessionStore.ActiveSessionLease owner, bool save)
+    private sealed record FrozenRecording(PerformanceSession Session, SessionFpsRecorder? Recorder,
+        PerformanceSessionStore.ActiveSessionLease Owner)
     {
-        using var lease = owner;
-        Exception? failure = null;
-        try
+        internal PerformanceSession? Finish(bool save)
         {
-            // Keep the final hardware samples recoverable even if FPS draining or saving is interrupted.
-            if (save) owner.SaveSnapshot(session with { Id = "active-snapshot" });
-            if (recorder is not null)
+            using var lease = Owner;
+            if (!save)
             {
-                var fps = recorder.Stop(parse: save);
-                session = session with { Fps = fps, FpsNote = fps is null ? recorder.UnavailableReasonKey : null };
+                try { Recorder?.Stop(parse: false); }
+                finally { lease.CancelRecording(); }
+                return null;
             }
-        }
-        catch (Exception ex)
-        {
-            failure = ex;
-        }
-        if (save && failure is null)
-        {
-            var sessionPersisted = false;
-            try
-            {
-                PerformanceSessionStore.Save(session);
-                sessionPersisted = true;
-                PerformanceSessionStore.EnforceRetention();
-                if (PerformanceSessionStore.HasActiveSnapshot)
-                {
-                    // The historical save is complete, so persist a durable
-                    // "handled" tombstone before attempting active cleanup.
-                    if (owner.MarkHandled() != true)
-                        throw new IOException("无法写入会话已处理标记；active 快照仍保留。");
-                    if (owner.ClearSnapshot() == true)
-                        owner.ClearTombstone();
-                }
-                else
-                {
-                    owner.ClearTombstone();
-                }
-            }
-            catch (Exception ex)
-            {
-                failure = ex;
-                if (!sessionPersisted)
-                {
-                    // Keep a complete fallback snapshot for the next launch when
-                    // the final historical write fails (for example, disk full).
-                    owner.SaveSnapshot(session with { Id = "active-snapshot" });
-                }
-            }
-        }
-        else if (!save)
-        {
-            // Write the tombstone before deleting. If deletion fails, the next
-            // process will honor the cancellation and only retry cleanup.
-            if (PerformanceSessionStore.HasActiveSnapshot &&
-                owner.MarkCancelled() != true)
-            {
-                failure ??= new IOException("无法写入取消标记；会话未取消，active 快照仍保留。");
-            }
-            else if (PerformanceSessionStore.HasActiveSnapshot &&
-                     owner.ClearSnapshot() == true)
-            {
-                owner.ClearTombstone();
-            }
-            else if (!PerformanceSessionStore.HasActiveSnapshot)
-            {
-                owner.ClearTombstone();
-            }
-        }
 
-        if (failure is not null)
-            ExceptionDispatchInfo.Capture(failure).Throw();
-        return save ? session : null;
+            // The final snapshot carries the destination Id. If the process dies after saving
+            // history but before marking it handled, recovery can verify that exact copy.
+            lease.SaveSnapshot(Session);
+            var fps = Recorder?.Stop(parse: true);
+            var completed = Session with { Fps = fps, FpsNote = fps is null ? Recorder?.UnavailableReasonKey : null };
+            lease.CommitRecording(completed);
+            return completed;
+        }
     }
 
     public void Cancel() => Stop(save: false);
@@ -514,10 +464,10 @@ public sealed class PerformanceSessionService : IDisposable
             {
                 Stop(save: true);
             }
-            catch
+            catch (Exception ex)
             {
-                // Dispose is used by application shutdown and must not abort
-                // exit. Saving failures leave the active snapshot for startup recovery.
+                // Shutdown must continue. The active snapshot remains available for recovery.
+                ErrorLog.Write("session-shutdown", ex);
             }
         }
     }

@@ -793,6 +793,8 @@
     <s:String x:Key="Str.FpsReasonEventsLost">图形事件被系统拦下了：远程桌面或反作弊会这样，换本机直连显示器再试</s:String>
     <s:String x:Key="Str.FpsReasonParseFailed">采样数据解析失败：重开记录；仍失败就换官方 PresentMon</s:String>
     <s:String x:Key="Str.FpsReasonLimit">FPS 采集达到容量上限，未生成不完整统计；硬件指标继续记录</s:String>
+    <s:String x:Key="Str.SessionHandledReceiptFailed">无法写入会话已处理标记，历史记录已保存，恢复快照仍保留。</s:String>
+    <s:String x:Key="Str.SessionCancelReceiptFailed">无法写入取消标记，会话未取消，恢复快照仍保留。</s:String>
     <s:String x:Key="Str.SessionSaving">正在结束采集并保存会话，请稍候…</s:String>
     <s:String x:Key="Str.SessionSaveFailed">保存会话失败</s:String>
     <s:String x:Key="Str.SessionSaveFailedHint">请检查本地磁盘；已有的恢复快照已保留。</s:String>

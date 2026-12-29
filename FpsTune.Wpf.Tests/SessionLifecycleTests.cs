@@ -251,6 +251,55 @@ public sealed class SessionLifecycleTests : IDisposable
     }
 
     [Fact]
+    public async Task History_committed_before_marker_failure_is_not_promoted_a_second_time()
+    {
+        var feed = new Feed();
+        using var service = new PerformanceSessionService((_, _) => feed, () =>
+            new SessionFpsRecorder(() => "fixture", _ => Process.GetCurrentProcess(), _ => new Process(),
+                _ => Task.FromResult<string[]>(["FrameTime", .. Enumerable.Repeat("10", 40)]), _ => { }));
+        Assert.True(service.Start("already saved"));
+        for (var i = 0; i < 8; i++) feed.Publish();
+        PerformanceSessionStore.WriteActiveTombstoneOverride = _ => throw new IOException("read-only");
+        try { await Assert.ThrowsAsync<IOException>(() => service.StopAsync()); }
+        finally { PerformanceSessionStore.WriteActiveTombstoneOverride = null; }
+        Assert.False(PerformanceSessionStore.HasActiveSessionOwnership);
+        Assert.True(PerformanceSessionStore.HasActiveSnapshot);
+        Assert.False(File.Exists(PerformanceSessionStore.ActiveCancellationPath));
+        var original = Assert.Single(PerformanceSessionStore.LoadAll());
+        Assert.Equal(40, original.Fps!.Samples);
+        PerformanceSessionStore.DeleteFileOverride = _ => throw new IOException("still locked");
+        try { Assert.Null(PerformanceSessionStore.RecoverInterruptedSession()); }
+        finally { PerformanceSessionStore.DeleteFileOverride = null; }
+        Assert.True(PerformanceSessionStore.HasActiveSnapshot);
+        Assert.Null(PerformanceSessionStore.RecoverInterruptedSession());
+        Assert.False(PerformanceSessionStore.HasActiveSnapshot);
+        var only = Assert.Single(PerformanceSessionStore.LoadAll());
+        Assert.Equal(original.Id, only.Id);
+        Assert.Equal(original.Fps, only.Fps);
+        Assert.Equal(8, only.Samples.Count);
+    }
+
+    [Fact]
+    public void Matching_id_without_matching_sample_data_does_not_authorize_discard()
+    {
+        var feed = new Feed();
+        using var service = new PerformanceSessionService((_, _) => feed, NoFps);
+        Assert.True(service.Start("id collision"));
+        for (var i = 0; i < 8; i++) feed.Publish();
+        var history = service.Stop()!;
+        var samples = history.Samples.ToArray();
+        samples[1] = samples[1] with { CpuPct = 7 };
+        PerformanceSessionStore.SaveActiveSnapshot(history with { Samples = samples });
+        var recovered = PerformanceSessionStore.RecoverInterruptedSession();
+        Assert.NotNull(recovered);
+        Assert.NotEqual(history.Id, recovered.Id);
+        Assert.Equal(7, recovered.Samples[1].CpuPct);
+        var sessions = PerformanceSessionStore.LoadAll();
+        Assert.Equal(2, sessions.Count);
+        Assert.Equal(42, sessions.Single(s => s.Id == history.Id).Samples[1].CpuPct);
+    }
+
+    [Fact]
     public async Task Failed_cancellation_keeps_the_snapshot_and_propagates_the_error_to_every_caller()
     {
         var feed = new Feed();
