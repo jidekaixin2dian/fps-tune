@@ -1078,6 +1078,8 @@ Restart as administrator and restore afterwards?</s:String>
     <s:String x:Key="Str.ConditionDurationUnknown">Actual duration unknown</s:String>
     <s:String x:Key="Str.ConditionTargetMissed">Actual duration differs from the target</s:String>
     <s:String x:Key="Str.ConditionFpsMissing">At least one session has no real FPS capture</s:String>
+    <s:String x:Key="Str.ConditionFpsTimingInvalid">The FPS start time falls outside a recording. Its coverage cannot be verified.</s:String>
+    <s:String x:Key="Str.ConditionFpsPartialCoverage">Frame capture began late and the sampling windows differ. Direct FPS comparisons may be misleading.</s:String>
     <s:String x:Key="Str.ConditionMatch">已记录的游戏、分辨率、画质与场景一致。</s:String>
     <s:String x:Key="Str.ConditionWarning">Conditions differ: {0}.</s:String>
     <s:String x:Key="Str.ConditionSelectPrevious">Select one past session with recorded test conditions first.</s:String>

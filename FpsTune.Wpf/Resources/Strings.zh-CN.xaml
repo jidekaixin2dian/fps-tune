@@ -1162,6 +1162,7 @@
     <s:String x:Key="Str.ConditionDurationUnknown">实际采样时长未知</s:String>
     <s:String x:Key="Str.ConditionTargetMissed">实际时长偏离目标</s:String>
     <s:String x:Key="Str.ConditionFpsMissing">至少一个会话未取得真实 FPS</s:String>
+    <s:String x:Key="Str.ConditionFpsTimingInvalid">采帧起点超出会话时段，无法核对 FPS 的实际覆盖范围。</s:String>
     <s:String x:Key="Str.ConditionMatch">已记录的游戏、分辨率、画质与场景一致。</s:String>
     <s:String x:Key="Str.ConditionWarning">对照条件不同：{0}。</s:String>
     <s:String x:Key="Str.ConditionSelectPrevious">先在历史记录中选中一个有测试条件的会话。</s:String>
