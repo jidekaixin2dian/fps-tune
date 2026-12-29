@@ -487,6 +487,27 @@ public class CoreLogicTests
         }
     }
 
+    // Restore validation reconstructs the allow-listed target, so the snapshot must
+    // cover both the original capture and all retries, including the mutex worker.
+    private sealed class DesktopRegistryScope : IDisposable
+    {
+        private readonly Func<RegistryHive, string, string, RegistryHelper.Snapshot>? _previous = RegistryHelper.SnapshotOverride;
+        internal DesktopRegistryScope() => RegistryHelper.SnapshotOverride = (hive, path, name) =>
+        {
+            Assert.Equal(RegistryHive.CurrentUser, hive);
+            var value = (path, name) switch
+            {
+                (@"Control Panel\Mouse", "MouseSpeed") => "1",
+                (@"Control Panel\Mouse", "MouseThreshold1") => "6",
+                (@"Control Panel\Mouse", "MouseThreshold2") => "10",
+                (@"Control Panel\Desktop", "MenuShowDelay") => "400",
+                _ => throw new InvalidOperationException("Unexpected registry read in restore fixture.")
+            };
+            return new(true, value, RegistryValueKind.String);
+        };
+        public void Dispose() => RegistryHelper.SnapshotOverride = _previous;
+    }
+
     [Fact]
     public void RestoreAll_keeps_inflight_journal_and_never_repeats_uncertain_write()
     {
@@ -499,6 +520,7 @@ public class CoreLogicTests
             throw new IOException("simulated progress persistence failure");
         try
         {
+            using var registry = new DesktopRegistryScope();
             var file = BackupService.Capture(new[] { "mouse-accel-off" }, null);
 
             var first = BackupService.RestoreSystemBackups(new[] { "mouse-accel-off" });
@@ -537,6 +559,7 @@ public class CoreLogicTests
             throw new IOException("simulated progress persistence failure");
         try
         {
+            using var registry = new DesktopRegistryScope();
             var fileB = BackupService.Capture(new[] { "menu-delay-off" }, null);
             var fileA = BackupService.Capture(new[] { "mouse-accel-off" }, null);
             var now = DateTime.UtcNow;
@@ -591,6 +614,7 @@ public class CoreLogicTests
         };
         try
         {
+            using var registry = new DesktopRegistryScope();
             var file = BackupService.Capture(new[] { "menu-delay-off" }, null);
 
             var first = BackupService.RestoreSystemBackups();
@@ -647,11 +671,19 @@ public class CoreLogicTests
         };
         try
         {
+            using var registry = new DesktopRegistryScope();
             BackupService.Capture(new[] { "mouse-accel-off" }, null);
-            var first = Task.Run(() => BackupService.RestoreSystemBackups(new[] { "mouse-accel-off" }));
+            var first = Task.Factory.StartNew(() => BackupService.RestoreSystemBackups(new[] { "mouse-accel-off" }),
+                CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             await entered.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
-            var second = Task.Run(() => BackupService.RestoreSystemBackups(new[] { "mouse-accel-off" }));
+            var competing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var second = Task.Factory.StartNew(() =>
+            {
+                competing.SetResult();
+                return BackupService.RestoreSystemBackups(new[] { "mouse-accel-off" });
+            }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            await competing.Task.WaitAsync(TimeSpan.FromSeconds(2));
             await Task.Delay(150);
             Assert.Equal(1, Volatile.Read(ref calls));
             Assert.Equal(1, Volatile.Read(ref maxActive));
