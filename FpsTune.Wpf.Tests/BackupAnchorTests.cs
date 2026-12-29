@@ -1,6 +1,7 @@
 using System.Text.Json;
 using FpsTune.Wpf.Core;
 using FpsTune.Wpf.Services;
+using Microsoft.Win32;
 using Xunit;
 
 namespace FpsTune.Wpf.Tests;
@@ -11,8 +12,36 @@ namespace FpsTune.Wpf.Tests;
 /// 那等于把别的步骤/别的日期的原值当成自己的原值写回系统。
 /// </summary>
 [Collection("BackupService serial")]
-public sealed class BackupAnchorTests
+public sealed class BackupAnchorTests : IDisposable
 {
+    private readonly Func<RegistryHive, string, string, RegistryHelper.Snapshot>? _read = RegistryHelper.SnapshotOverride;
+    private readonly Action<RegistryHive, string, string, object, RegistryValueKind>? _set = RegistryHelper.SetOverride;
+    private readonly Action<RegistryHive, string, string>? _delete = RegistryHelper.DeleteOverride;
+
+    public BackupAnchorTests()
+    {
+        // Capture real backup documents without reading the runner's accessibility preferences.
+        RegistryHelper.SnapshotOverride = (hive, path, name) => (hive, path, name) switch
+        {
+            (RegistryHive.CurrentUser, @"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency")
+                => new(true, 1, RegistryValueKind.DWord),
+            (RegistryHive.CurrentUser, @"Control Panel\Accessibility\StickyKeys", "Flags")
+                => new(true, "510", RegistryValueKind.String),
+            (RegistryHive.CurrentUser, @"Control Panel\Accessibility\ToggleKeys", "Flags")
+                => new(false, null, RegistryValueKind.None),
+            _ => throw new InvalidOperationException($"Unexpected registry read: {hive}\\{path}\\{name}")
+        };
+        RegistryHelper.SetOverride = (_, _, _, _, _) => throw new InvalidOperationException("Unexpected registry write");
+        RegistryHelper.DeleteOverride = (_, _, _) => throw new InvalidOperationException("Unexpected registry delete");
+    }
+
+    public void Dispose()
+    {
+        RegistryHelper.SnapshotOverride = _read;
+        RegistryHelper.SetOverride = _set;
+        RegistryHelper.DeleteOverride = _delete;
+    }
+
     [Fact]
     public void Anchored_restore_only_consumes_the_given_backup_file()
     {
@@ -59,6 +88,12 @@ public sealed class BackupAnchorTests
         {
             string[] ids = ["transparency-off", "sticky-keys-off"];
             var file = BackupService.Capture(ids, null);
+            var records = BackupService.ReadRecords(file);
+            Assert.Equal(3, records.Count);
+            Assert.Equal(1, Assert.IsType<JsonElement>(records[0].OldValue).GetInt32());
+            Assert.Equal("510", Assert.IsType<JsonElement>(records[1].OldValue).GetString());
+            Assert.False(records[2].Existed);
+            Assert.Null(records[2].OldValue);
             var first = BackupService.RestoreOperationBackup(file, [ids[0]]);
             Assert.Empty(first.Failures);
             Assert.Contains(ids[0], restored);
@@ -201,6 +236,42 @@ public sealed class BackupAnchorTests
         finally
         {
             Reset(dir);
+        }
+    }
+
+    [Fact]
+    public void Cli_inline_backup_path_with_spaces_remains_bound_to_its_own_receipt_on_retry()
+    {
+        var root = NewDir();
+        var dir = Path.Combine(root, "backup with spaces");
+        Directory.CreateDirectory(dir);
+        BackupService.BackupDirOverride = dir;
+        var restored = new List<string>();
+        BackupService.RestoreRecordOverride = record => restored.Add(record.Id);
+        try
+        {
+            var older = BackupService.Capture(["transparency-off"], null);
+            var original = File.ReadAllBytes(older);
+            var newer = BackupService.Capture(["transparency-off"], null);
+            string[] args = ["-Restore", "-Items", "transparency-off", "-BackupFile=" + newer, "-Json"];
+            using var first = new StringWriter();
+            Assert.Equal(0, CliHost.Run(args, first));
+            using var receipt = JsonDocument.Parse(first.ToString());
+            Assert.Equal(newer, receipt.RootElement.GetProperty("backupFile").GetString());
+            Assert.Equal("transparency-off", Assert.Single(receipt.RootElement.GetProperty("restored")
+                .EnumerateArray()).GetProperty("id").GetString());
+            Assert.True(File.Exists(newer + ".restored"));
+            using var retry = new StringWriter();
+            Assert.Equal(1, CliHost.Run(args, retry));
+            using var failure = JsonDocument.Parse(retry.ToString());
+            Assert.Empty(failure.RootElement.GetProperty("restored").EnumerateArray());
+            Assert.NotEmpty(failure.RootElement.GetProperty("failures").EnumerateArray());
+            Assert.Equal("transparency-off", Assert.Single(restored));
+            Assert.Equal(original, File.ReadAllBytes(older));
+        }
+        finally
+        {
+            Reset(root);
         }
     }
 
