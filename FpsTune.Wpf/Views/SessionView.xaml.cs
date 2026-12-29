@@ -61,17 +61,7 @@ public partial class SessionView : UserControl
             var unknown = Str.T("Str.BudgetUnmeasured");
             BudgetSummaryText.Text = Str.T("Str.BudgetCapture",
                     result.SampleStartedAt?.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") ?? unknown, result.Frames)
-                + "\n" + Str.T("Str.BudgetInput",
-                    budget.InputInterval.ValueMs?.ToString("0.###") ?? unknown, input.PollingRateHz?.ToString() ?? unknown,
-                    input.MouseQueueDepth?.ToString() ?? unknown, budget.InputQueue.ValueMs?.ToString("0.#") ?? unknown)
-                + "\n" + Str.T("Str.BudgetFrame",
-                    budget.FrameP50.ValueMs?.ToString("0.##") ?? Str.T("Str.BudgetUnmeasured"),
-                    budget.FrameP99.ValueMs?.ToString("0.##") ?? Str.T("Str.BudgetUnmeasured"),
-                    budget.GpuBusyP50.ValueMs?.ToString("0.##") ?? Str.T("Str.BudgetUnmeasured"))
-                + "\n" + Str.T("Str.BudgetDisplay",
-                    budget.DisplayLatencyP50.ValueMs?.ToString("0.##") ?? Str.T("Str.BudgetUnmeasured"),
-                    budget.DisplayLatencyP99.ValueMs?.ToString("0.##") ?? Str.T("Str.BudgetUnmeasured"),
-                    budget.RefreshMeasured ? $"{budget.RefreshHz:0}" : Str.T("Str.BudgetUnmeasured"));
+                + "\n" + string.Join("\n", LatencyBudgetText.Segments(budget, input, CultureInfo.CurrentCulture, Str.T));
             BudgetAdviceText.Text = budget.AdviceKeys.Count == 0
                 ? ""
                 : string.Join("\n", budget.AdviceKeys.Select(Str.T));

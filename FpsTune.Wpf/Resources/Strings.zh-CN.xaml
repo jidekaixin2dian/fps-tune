@@ -3245,9 +3245,9 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.BudgetTitle">延迟预算</s:String>
     <s:String x:Key="Str.BudgetNoData">还没有可用的采样数据。开始一次定量采样后，这里会给出输入、帧生成与显示三段的延迟预算。</s:String>
     <s:String x:Key="Str.BudgetCapture">采样时间 {0} · 应用帧 {1} 帧</s:String>
-    <s:String x:Key="Str.BudgetInput">输入段（按设置推算）：上报间隔 {0} ms（{1} Hz · 缓冲深度 {2}，可覆盖约 {3} ms）</s:String>
-    <s:String x:Key="Str.BudgetFrame">帧生成段：帧时间 p50 {0} ms / p99 {1} ms · GPU 忙 p50 {2} ms</s:String>
-    <s:String x:Key="Str.BudgetDisplay">显示段：显示等待 p50 {0} ms / p99 {1} ms · 当前主屏刷新率 {2} Hz</s:String>
+    <s:String x:Key="Str.BudgetInput">输入段（按当前设置推算） · 上报间隔 {0}（{1}） · 缓冲深度 {2} · 覆盖时间 {3}</s:String>
+    <s:String x:Key="Str.BudgetFrame">帧生成段 · 帧时间 p50 {0} / p99 {1} · GPU 忙 p50 {2}</s:String>
+    <s:String x:Key="Str.BudgetDisplay">显示段 · 显示等待 p50 {0} / p99 {1} · 当前主屏刷新率 {2}</s:String>
     <s:String x:Key="Str.BudgetUnmeasured">不可测</s:String>
     <s:String x:Key="Str.BudgetAdviceQueueDepth">键鼠缓冲深度低于当前报告率的推荐值；去「常用工具 → 键鼠缓冲区」调到推荐深度。</s:String>
     <s:String x:Key="Str.BudgetAdvicePollingRate">报告率偏低；先用「用实测值」回填真实报告率，再核对缓冲深度。</s:String>

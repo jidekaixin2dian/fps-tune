@@ -1,3 +1,4 @@
+using System.Globalization;
 using FpsTune.Wpf.Core;
 
 namespace FpsTune.Wpf.Services;
@@ -117,7 +118,7 @@ public static class LatencyBudget
             advice);
     }
 
-    /// <summary>最近秩百分位（与 FrameTimeStats 的 p99 口径一致）。</summary>
+    /// <summary>预算使用最近秩百分位。实时窗口沿用其原有的分位索引规则。</summary>
     private static double Percentile(IReadOnlyList<double> sorted, double fraction)
         => sorted[Math.Clamp((int)Math.Ceiling(sorted.Count * fraction) - 1, 0, sorted.Count - 1)];
 
@@ -130,5 +131,28 @@ public static class LatencyBudget
             return new WindowsDisplayModeApi().Read(display).Hz;
         }
         catch { return null; }
+    }
+}
+
+/// <summary>One presentation for the session page and plain-text CLI. Units belong only to available numbers.</summary>
+internal static class LatencyBudgetText
+{
+    internal static string[] Segments(LatencyBudgetResult budget, BudgetInput input, CultureInfo culture,
+        Func<string, string> text)
+    {
+        var missing = text("Str.BudgetUnmeasured");
+        string Milliseconds(LatencyBudgetItem item, string format = "0.##") =>
+            item.ValueMs is { } value ? value.ToString(format, culture) + " ms" : missing;
+        string Hertz(double? rate) => rate is { } hz ? hz.ToString("0", culture) + " Hz" : missing;
+        return
+        [
+            string.Format(culture, text("Str.BudgetInput"), Milliseconds(budget.InputInterval, "0.###"),
+                Hertz(input.PollingRateHz), input.MouseQueueDepth?.ToString(culture) ?? missing,
+                Milliseconds(budget.InputQueue, "0.#")),
+            string.Format(culture, text("Str.BudgetFrame"), Milliseconds(budget.FrameP50),
+                Milliseconds(budget.FrameP99), Milliseconds(budget.GpuBusyP50)),
+            string.Format(culture, text("Str.BudgetDisplay"), Milliseconds(budget.DisplayLatencyP50),
+                Milliseconds(budget.DisplayLatencyP99), Hertz(budget.RefreshMeasured ? budget.RefreshHz : null))
+        ];
     }
 }

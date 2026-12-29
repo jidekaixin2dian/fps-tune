@@ -391,12 +391,13 @@ public static class CliHost
             .GetAwaiter().GetResult();
         // 采样成功时补一份延迟预算（0.5.0 M5）：输入/帧生成/显示三段，随 -Out JSON 一起输出。
         LatencyBudgetResult? budget = null;
+        var input = BudgetInput.Current;
         if (run.Error is null && File.Exists(run.CsvPath))
         {
             try
             {
                 if (LatencyBudgetCapture.FromRun(run) is { } capture)
-                    budget = LatencyBudget.Evaluate(capture.Columns, BudgetInput.Current, LatencyBudget.ReadRefreshHz());
+                    budget = LatencyBudget.Evaluate(capture.Columns, input, LatencyBudget.ReadRefreshHz());
             }
             catch (Exception ex) { FailureLog.Record("capture.latency-budget", ex); }
         }
@@ -422,8 +423,8 @@ public static class CliHost
             output.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"采样完成: {run.Frames} 帧, 平均 {run.AvgFps:0.##} FPS, 1% low {run.P1Low:0.##}, p99 {run.P99Ms:0.##} ms, 卡顿 {run.Stutters}"));
             if (budget is not null)
-                output.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                    $"延迟预算: 输入 {budget.InputInterval.ValueMs:0.###} ms + 队列 {budget.InputQueue.ValueMs:0.#} ms → 帧时间 p50 {budget.FrameP50.ValueMs:0.##} ms / p99 {budget.FrameP99.ValueMs:0.##} ms → 显示等待 p50 {budget.DisplayLatencyP50.ValueMs:0.##} ms ({(budget.RefreshMeasured ? $"{budget.RefreshHz:0} Hz" : "刷新率不可测")})"));
+                output.WriteLine(Str.T("Str.BudgetTitle") + " · " + string.Join(" / ",
+                    LatencyBudgetText.Segments(budget, input, CultureInfo.InvariantCulture, Str.T)));
             output.WriteLine("数据已保存: " + run.JsonPath);
         }
         return 0;

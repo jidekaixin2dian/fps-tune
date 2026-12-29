@@ -18,7 +18,7 @@ Core/NativeOptimizationEngine.Operations.cs	7
 Core/NativeSystem.cs	3
 Core/OptimizationCatalog.cs	7
 Services/AutoProfileActivityStore.cs	5
-Services/CliHost.cs	73
+Services/CliHost.cs	72
 Services/DiagnosticReportExporter.cs	78
 Services/DialogService.cs	4
 Services/DigitalVibranceService.cs	6

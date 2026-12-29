@@ -96,6 +96,38 @@ public sealed class LatencyBudgetTests
             Enumerable.Range(0, frames).Select(i => displayMs + (i % 2)).ToList());
 
     [Fact]
+    public void Missing_budget_values_have_no_orphan_or_duplicate_units_in_either_view()
+    {
+        var missing = LatencyBudget.Evaluate(null, default(BudgetInput), null);
+        var empty = LatencyBudgetText.Segments(missing, default,
+            System.Globalization.CultureInfo.InvariantCulture, OptimizationCatalog.CatalogText);
+        Assert.Equal(3, empty.Length);
+        Assert.All(empty, line =>
+        {
+            Assert.Contains("不可测", line);
+            Assert.DoesNotContain(" ms", line);
+            Assert.DoesNotContain(" Hz", line);
+        });
+
+        var input = new BudgetInput(2000, 64);
+        var sample = LatencyBudget.Evaluate(Series(), input, 144);
+        var summary = LatencyBudgetText.Segments(sample, input,
+            System.Globalization.CultureInfo.InvariantCulture, OptimizationCatalog.CatalogText);
+        Assert.Contains("推算", summary[0]);
+        Assert.Contains("0.5 ms", summary[0]);
+        Assert.Contains("2000 Hz", summary[0]);
+        Assert.Contains("缓冲深度 64", summary[0]);
+        Assert.Contains("32 ms", summary[0]);
+        Assert.Contains("GPU 忙 p50 10 ms", summary[1]);
+        Assert.Contains("144 Hz", summary[2]);
+        Assert.All(summary, line =>
+        {
+            Assert.DoesNotContain("ms ms", line);
+            Assert.DoesNotContain("Hz Hz", line);
+        });
+    }
+
+    [Fact]
     public void Evaluate_marks_all_segments_measured_when_columns_present()
     {
         var budget = LatencyBudget.Evaluate(Series(), 1000, 128, 240);

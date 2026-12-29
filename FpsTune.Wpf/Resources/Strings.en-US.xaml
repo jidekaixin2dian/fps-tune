@@ -2931,9 +2931,9 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.BudgetTitle">Latency budget</s:String>
     <s:String x:Key="Str.BudgetNoData">No usable capture yet. After one quantitative capture, the input, frame-generation and display segments of your latency budget show up here.</s:String>
     <s:String x:Key="Str.BudgetCapture">Captured {0} · {1} application frames</s:String>
-    <s:String x:Key="Str.BudgetInput">Input estimated from settings. Report interval {0} ms ({1} Hz, depth {2}, queue covers ≈ {3} ms)</s:String>
-    <s:String x:Key="Str.BudgetFrame">Frame generation: frame time p50 {0} ms / p99 {1} ms · GPU busy p50 {2} ms</s:String>
-    <s:String x:Key="Str.BudgetDisplay">Display latency p50 {0} ms / p99 {1} ms · current primary refresh rate {2} Hz</s:String>
+    <s:String x:Key="Str.BudgetInput">Input estimated from current settings · report interval {0} ({1}) · queue depth {2} · coverage {3}</s:String>
+    <s:String x:Key="Str.BudgetFrame">Frame generation · frame time p50 {0} / p99 {1} · GPU busy p50 {2}</s:String>
+    <s:String x:Key="Str.BudgetDisplay">Display latency p50 {0} / p99 {1} · current primary refresh rate {2}</s:String>
     <s:String x:Key="Str.BudgetUnmeasured">not measurable</s:String>
     <s:String x:Key="Str.BudgetAdviceQueueDepth">Mouse buffer depth is below the recommended value for your polling rate; set it on Tools → Mouse buffer.</s:String>
     <s:String x:Key="Str.BudgetAdvicePollingRate">Polling rate is low; fill in a measured value first, then recheck the buffer depth.</s:String>
