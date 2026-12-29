@@ -36,8 +36,9 @@ internal readonly record struct BudgetInput(int? PollingRateHz, int? MouseQueueD
         var rate = settings.MousePollingRate;
         var depth = settings.MouseQueueDepth;
         var pending = settings.InputQueueNeedsConfirmation;
+        var rateKnown = !pending || settings.PollingRateConfirmedDuringRecovery || rate != AppSettings.DefaultMousePollingRate;
         return new(
-            InputQueuePolicy.IsPollingRate(rate) && (!pending || rate != AppSettings.DefaultMousePollingRate) ? rate : null,
+            InputQueuePolicy.IsPollingRate(rate) && rateKnown ? rate : null,
             InputQueuePolicy.IsValidDepth(depth) && (!pending || depth != AppSettings.DefaultMouseQueueDepth) ? depth : null);
     }
 }

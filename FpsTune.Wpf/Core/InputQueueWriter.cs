@@ -15,6 +15,21 @@ internal static class InputQueueWriter
     internal static Func<int, int, Task<IReadOnlyList<OptimizationApplyResult>>>? WriteOverride { get; set; }
     internal static bool NeedsAdministrator => WriteOverride is null && !AdminHelper.IsAdministrator();
 
+    internal static SettingsSaveDisposition RememberMeasuredRate(int rate)
+    {
+        if (!InputQueuePolicy.IsPollingRate(rate)) throw new ArgumentOutOfRangeException(nameof(rate));
+        var settings = SettingsService.Current;
+        var previous = (settings.MousePollingRate, settings.PollingRateConfirmedDuringRecovery);
+        settings.MousePollingRate = rate;
+        settings.PollingRateConfirmedDuringRecovery = settings.InputQueueNeedsConfirmation;
+        try { return SettingsService.Save(settings); }
+        catch
+        {
+            (settings.MousePollingRate, settings.PollingRateConfirmedDuringRecovery) = previous;
+            throw;
+        }
+    }
+
     internal static async Task<IReadOnlyList<OptimizationApplyResult>> WriteAsync(
         int keyboardDepth, int mouseDepth, int pollingRate)
     {
@@ -26,11 +41,12 @@ internal static class InputQueueWriter
 
         var settings = SettingsService.Current;
         var previous = (settings.KeyboardQueueDepth, settings.MouseQueueDepth, settings.MousePollingRate,
-            settings.InputQueueNeedsConfirmation);
+            settings.InputQueueNeedsConfirmation, settings.PollingRateConfirmedDuringRecovery);
         settings.KeyboardQueueDepth = InputQueuePolicy.Normalize(keyboardDepth);
         settings.MouseQueueDepth = InputQueuePolicy.Normalize(mouseDepth);
         settings.MousePollingRate = pollingRate;
         settings.InputQueueNeedsConfirmation = false;
+        settings.PollingRateConfirmedDuringRecovery = false;
         try
         {
             if (SettingsService.Save(settings) != SettingsSaveDisposition.Saved)
@@ -39,7 +55,7 @@ internal static class InputQueueWriter
         catch
         {
             (settings.KeyboardQueueDepth, settings.MouseQueueDepth, settings.MousePollingRate,
-                settings.InputQueueNeedsConfirmation) = previous;
+                settings.InputQueueNeedsConfirmation, settings.PollingRateConfirmedDuringRecovery) = previous;
             throw;
         }
 

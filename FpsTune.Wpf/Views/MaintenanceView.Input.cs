@@ -238,11 +238,9 @@ public partial class MaintenanceView
     {
         if (_lastPolling?.SnappedRate is not { } rate) return;
         SelectPollingRate(rate);
-        var settings = SettingsService.Current;
-        settings.MousePollingRate = rate;
         try
         {
-            var disposition = SettingsService.Save(settings);
+            var disposition = InputQueueWriter.RememberMeasuredRate(rate);
             PollingMeasureStatus.Text = disposition == SettingsSaveDisposition.MemoryOnly
                 ? Str.T("Str.SettingsMemoryOnly") : Str.T("Str.InputQueueMeasureApplied", rate);
         }

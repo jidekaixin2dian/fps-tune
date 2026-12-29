@@ -126,6 +126,10 @@ public sealed class AppSettings
     // recovery defaults to the two drivers, even on the next launch.
     [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     internal bool InputQueueNeedsConfirmation { get; set; }
+    // An explicitly accepted measurement can equal the default. It confirms
+    // the rate alone, never the queue depths lost with the old settings.
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal bool PollingRateConfirmedDuringRecovery { get; set; }
 
     // 音频：跟随系统默认输出设备（换耳机/音箱后把均衡器写到新的默认端点）。
     public bool AudioFollowDefaultOutput { get; set; } = true;

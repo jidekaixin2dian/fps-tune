@@ -138,6 +138,7 @@ public sealed class SettingsRecoveryTests : IDisposable
         NativeOptimizationEngine.EnsureInputQueueSettings(InputQueueWriter.ItemIds);
         Assert.Equal(SettingsSaveDisposition.Saved, SettingsService.Save(SettingsService.Current));
         Assert.DoesNotContain("InputQueueNeedsConfirmation", File.ReadAllText(FilePath));
+        Assert.DoesNotContain("PollingRateConfirmedDuringRecovery", File.ReadAllText(FilePath));
         Assert.Empty(_root.GetFiles("*.corrupt"));
     }
 
@@ -185,6 +186,38 @@ public sealed class SettingsRecoveryTests : IDisposable
     }
 
     [Fact]
+    public void Missing_input_defaults_never_become_trusted_by_saving_an_unrelated_preference()
+    {
+        File.WriteAllText(FilePath, "{lost inputs");
+        SettingsService.Load();
+        SettingsService.Current.ThemeMode = "light";
+        Assert.Equal(SettingsSaveDisposition.Saved, SettingsService.Save(SettingsService.Current));
+        Assert.Equal(default, BudgetInput.Current);
+        Assert.Throws<InvalidDataException>(() =>
+            NativeOptimizationEngine.EnsureInputQueueSettings(["mouse-latency"]));
+    }
+
+    [Theory]
+    [InlineData(500)]
+    [InlineData(1000)]
+    public void A_measured_polling_rate_can_be_confirmed_independently_of_lost_driver_depths(int rate)
+    {
+        File.WriteAllText(FilePath, "{lost inputs");
+        SettingsService.Load();
+        Assert.Equal(SettingsSaveDisposition.Saved, InputQueueWriter.RememberMeasuredRate(rate));
+        Assert.Equal(new BudgetInput(rate, null), BudgetInput.Current);
+        SettingsService.Load();
+        Assert.Equal(new BudgetInput(rate, null), BudgetInput.Current);
+        Assert.Throws<InvalidDataException>(() =>
+            NativeOptimizationEngine.EnsureInputQueueSettings(["mouse-latency"]));
+        Assert.Throws<InvalidDataException>(() =>
+            NativeOptimizationEngine.EnsureInputQueueSettings(["keyboard-latency"]));
+        Assert.Equal("{lost inputs", File.ReadAllText(FilePath + ".corrupt"));
+        Assert.Throws<ArgumentOutOfRangeException>(() => InputQueueWriter.RememberMeasuredRate(-1));
+        Assert.Equal(new BudgetInput(rate, null), BudgetInput.Current);
+    }
+
+    [Fact]
     public async Task Saving_an_unrelated_preference_cannot_authorize_queue_defaults_after_corruption()
     {
         File.WriteAllText(FilePath, "{lost inputs");
@@ -196,6 +229,9 @@ public sealed class SettingsRecoveryTests : IDisposable
         Assert.Equal(default, BudgetInput.Current);
         Assert.Throws<InvalidDataException>(() => NativeOptimizationEngine.ApplyAll(["mouse-latency"], null,
             beforeApply: _ => throw new InvalidOperationException("unexpected capture")));
+        Assert.Equal(SettingsSaveDisposition.Saved, InputQueueWriter.RememberMeasuredRate(1000));
+        Assert.Equal(new BudgetInput(1000, null), BudgetInput.Current);
+        Assert.Throws<InvalidDataException>(() => NativeOptimizationEngine.EnsureInputQueueSettings(InputQueueWriter.ItemIds));
         var original = InputQueueWriter.WriteOverride;
         var calls = 0;
         try
@@ -209,6 +245,8 @@ public sealed class SettingsRecoveryTests : IDisposable
             SettingsService.Load();
             Assert.Equal(1, calls);
             Assert.Equal(new BudgetInput(1000, 104), BudgetInput.Current);
+            Assert.DoesNotContain("PollingRateConfirmedDuringRecovery", File.ReadAllText(FilePath));
+            Assert.DoesNotContain("InputQueueNeedsConfirmation", File.ReadAllText(FilePath));
             NativeOptimizationEngine.EnsureInputQueueSettings(InputQueueWriter.ItemIds);
             Assert.Equal("{lost inputs", File.ReadAllText(FilePath + ".corrupt"));
         }
