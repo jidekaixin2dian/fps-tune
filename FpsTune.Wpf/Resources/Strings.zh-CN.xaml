@@ -1581,6 +1581,8 @@
     <s:String x:Key="Str.RecoveryReviewAbsent">未设置</s:String>
     <s:String x:Key="Str.RecoveryReviewService">启动类型 {0} · 状态 {1} · 延迟启动 {2}</s:String>
     <s:String x:Key="Str.RecoveryReviewPlan">活动计划 {0} · 工具创建计划 {1}</s:String>
+    <s:String x:Key="Str.RecoveryReviewPlanAbsent">当前已启用原计划 {0}，计划清单中没有 {1}。确认后只登记此项已还原，不再切换或删除计划。</s:String>
+    <s:String x:Key="Str.RecoveryReviewPlanPresent">当前活动计划为 {0}。请核对计划 {1} 确由本工具创建，指纹为 {2}。本次确认只登记状态。之后若选择还原，将切回原计划并删除该副本。</s:String>
 
     <!-- Resolution workspace -->
     <s:String x:Key="Str.ResolutionTitle">分辨率</s:String>

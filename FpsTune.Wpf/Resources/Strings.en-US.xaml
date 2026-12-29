@@ -1452,6 +1452,8 @@ Restart as administrator and restore afterwards?</s:String>
     <s:String x:Key="Str.RecoveryReviewAbsent">Not set</s:String>
     <s:String x:Key="Str.RecoveryReviewService">Startup {0} · State {1} · Delayed startup {2}</s:String>
     <s:String x:Key="Str.RecoveryReviewPlan">Active plan {0} · Tool-created plan {1}</s:String>
+    <s:String x:Key="Str.RecoveryReviewPlanAbsent">The original plan {0} is active and plan {1} is absent from the list. Confirming marks this item as restored without switching or deleting a plan.</s:String>
+    <s:String x:Key="Str.RecoveryReviewPlanPresent">Plan {0} is active. Verify that FPS Tune created plan {1} with fingerprint {2}. Confirmation records this state only. A later restore will switch to the original plan and delete this copy.</s:String>
 
     <!-- Resolution workspace -->
     <s:String x:Key="Str.ResolutionTitle">分辨率</s:String>

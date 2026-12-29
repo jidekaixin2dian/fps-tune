@@ -72,8 +72,14 @@ public static partial class BackupService
                 break;
             case "power-ultimate":
                 EnsureNonRegistry(record, "power-plan", allowGuid: true);
-                Reject(!Guid.TryParse(record.OldActiveGuid, out _), "原电源计划 GUID 不合法");
-                Reject(record.CreatedPlanGuid is not null && !Guid.TryParse(record.CreatedPlanGuid, out _), Str.T("Str.PowerBackupTargetInvalid"));
+                Reject(!Guid.TryParse(record.OldActiveGuid, out var original) || original == Guid.Empty, "原电源计划 GUID 不合法");
+                if (record.CreatedPlanGuid is { } created)
+                {
+                    Reject(!Guid.TryParseExact(created, "D", out var target) || target == Guid.Empty || target == original
+                        || IsBuiltInScheme(target), Str.T("Str.PowerBackupTargetInvalid"));
+                    Reject(record.PostActiveGuid is { } current && (!Guid.TryParse(current, out var post)
+                        || (post != original && post != target)), Str.T("Str.BackupTargetChanged"));
+                }
                 break;
             case "power-overlay-perf":
                 EnsureNonRegistry(record, "power-overlay", allowOverlay: true);
@@ -194,6 +200,11 @@ public static partial class BackupService
         Reject(!CreateBackupRecords(record.Id, gamePath).Any(candidate => SameTarget(record, candidate)),
             "备份注册表目标不在 Capture 白名单中");
     }
+
+    // No built-in plan can be the private GUID allocated for a copied Ultimate plan.
+    private static bool IsBuiltInScheme(Guid id) => id.ToString("D") is
+        "381b4222-f694-41f0-9685-ff5bb260df2e" or "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+        or "a1841308-3541-4fab-bc81-f71556f20b4a" or "e9a42b02-d5df-448d-aa00-03f14749eb61";
 
     private static void RequirePowerTarget(BackupRecord record)
     {

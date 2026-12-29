@@ -490,16 +490,24 @@ public static partial class NativeOptimizationEngine
     private static (bool Ok, bool Changed, bool Skipped, string Message) ApplyPowerUltimate(BackupRecord? backup)
     {
         var active = NativeSystem.GetActivePowerSchemeGuid();
+        if (backup is not null && (active is null || !active.Equals(backup.OldActiveGuid, StringComparison.OrdinalIgnoreCase)))
+            throw new BeforeWriteConflict();
         if (string.Equals(active, UltimatePowerGuid, StringComparison.OrdinalIgnoreCase))
             return (true, false, false, "本就使用卓越性能电源计划");
 
-        if (backup?.CreatedPlanGuid is not { } newGuid || !Guid.TryParse(newGuid, out _))
-            throw new InvalidOperationException("A durable target plan is required.");
+        if (backup?.CreatedPlanGuid is not { } newGuid || backup.SaveCreatedPlanFingerprint is not { } saveIdentity)
+            throw new BeforeWriteConflict();
+        BackupService.ValidateRecord(backup);
         var dup = NativeSystem.Run("powercfg.exe", "-duplicatescheme", UltimatePowerGuid, newGuid);
         if (!dup.Success)
             throw new NativeExecutionException(dup);
 
         var rename = NativeSystem.Run("powercfg.exe", "-changename", newGuid, "FPS 帧律 · 卓越性能");
+        // Persist the exact plan we created before requesting a switch. A later
+        // timeout must never grant permission to delete whatever now has this GUID.
+        saveIdentity(NativePowerSettings.Fingerprint(newGuid));
+        if (!NativePowerSettings.RequireActiveGuid().Equals(active, StringComparison.OrdinalIgnoreCase))
+            throw new ReadbackFailure();
         var activate = NativeSystem.Run("powercfg.exe", "-setactive", newGuid);
         if (!activate.Success)
             throw new NativeExecutionException(activate, previousWrite: true);

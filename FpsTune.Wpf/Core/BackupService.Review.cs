@@ -10,25 +10,27 @@ public static partial class BackupService
 {
     internal sealed record InterruptedReview(string Fingerprint, string Summary, int Count);
     private sealed record ReviewedFile(string Path, byte[] Original, string Updated);
-    private sealed record ReviewPlan(List<ReviewedFile> Files, string? Journal, string Summary, int Count)
+    private sealed record ReviewPlan(List<ReviewedFile> Files, string? Journal, string Summary, int Count, bool ProgressOnly)
     {
         internal string Fingerprint => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            JsonSerializer.Serialize(new { Files, Journal }))));
+            JsonSerializer.Serialize(new { Files, Journal, ProgressOnly }))));
     }
 
-    internal static InterruptedReview ReviewInterrupted()
+    internal static InterruptedReview ReviewInterrupted() => ReviewInterrupted(NativePowerSettings.SchemeIds);
+
+    internal static InterruptedReview ReviewInterrupted(Func<IReadOnlyList<Guid>> powerPlans)
     {
         using var gate = SystemMutationGate.Acquire();
-        var plan = PrepareInterruptedReview();
+        var plan = PrepareInterruptedReview(powerPlans);
         return new(plan.Fingerprint, plan.Summary, plan.Count);
     }
 
     // Explicit confirmation registers observed post-values; it never writes the system.
     // Normal RestoreAll still checks the physical target and drift immediately before each write.
-    internal static int ConfirmInterruptedReview(InterruptedReview review)
+    internal static int ConfirmInterruptedReview(InterruptedReview review, Func<IReadOnlyList<Guid>>? powerPlans = null)
     {
         using var gate = SystemMutationGate.Acquire();
-        var plan = PrepareInterruptedReview();
+        var plan = PrepareInterruptedReview(powerPlans ?? NativePowerSettings.SchemeIds);
         if (plan.Fingerprint != review.Fingerprint) throw new InvalidOperationException(Str.T("Str.RecoveryReviewChanged"));
         var history = Path.Combine(BackupDir, "history", "review-" + Guid.NewGuid().ToString("N"));
         foreach (var file in plan.Files)
@@ -38,17 +40,25 @@ public static partial class BackupService
             AtomicFile.WriteAllTextDurable(Path.Combine(history, RestoreJournalFileName), plan.Journal, new UTF8Encoding(false));
             // Clear the old fingerprint only after retaining its exact bytes and explicit review.
             // A crash here leaves the old receipts, whose ordinary ownership checks remain in force.
-            ClearRestoreJournal();
+            // When a completed delete only changes the Restored bit, the journal
+            // fingerprint remains valid. Do not unlock before persisting the bit.
+            if (!plan.ProgressOnly) ClearRestoreJournal();
         }
         foreach (var file in plan.Files)
-            AtomicFile.WriteAllTextDurable(file.Path, file.Updated, new UTF8Encoding(false));
+        {
+            if (!AtomicFile.Matches(file.Path, SHA256.HashData(file.Original)))
+                throw new InvalidOperationException(Str.T("Str.RecoveryReviewChanged"));
+            PersistRestoreProgress(file.Path, file.Updated);
+        }
+        if (plan.ProgressOnly) ClearRestoreJournal();
         return plan.Count;
     }
 
-    private static ReviewPlan PrepareInterruptedReview()
+    private static ReviewPlan PrepareInterruptedReview(Func<IReadOnlyList<Guid>> powerPlans)
     {
         if (!TryLoadRestoreJournal(out var marker, out var error)) throw new InvalidDataException(error);
         var journal = marker is null ? null : File.ReadAllText(RestoreJournalPath());
+        var progressOnly = false;
         var files = new List<ReviewedFile>(); var text = new StringBuilder(); var count = 0; var matchedMarker = marker is null;
         foreach (var file in ListBackups())
         {
@@ -66,33 +76,43 @@ public static partial class BackupService
                         throw new InvalidDataException(Str.T("Str.BackupTargetChanged"));
                     matchedMarker = true;
                 }
-                if (!marked && (record.Restored || record.MutationState != "pending")) continue;
+                if (!marked && (record.Restored || !NeedsWriteReview(record))) continue;
                 ValidateRecord(record);
                 if (record.Id == GpuIdentityService.BackupId) GpuIdentityService.VerifyIdentity(record);
                 var before = DescribeReviewValue(record, true);
-                if (!record.Restored)
+                string? planSummary = null;
+                if (!record.Restored && record.Kind == "power-plan" && record.CreatedPlanGuid is { } created)
+                {
+                    planSummary = ReviewPowerPlan(record, created, marked, file, original, powerPlans);
+                    if (marked && record.Restored)
+                    {
+                        if (RecordFingerprint(record) != marker!.RecordFingerprint)
+                            throw new InvalidDataException(Str.T("Str.BackupTargetChanged"));
+                        progressOnly = true;
+                    }
+                }
+                else if (!record.Restored)
                 {
                     try { CapturePostState(record); }
                     catch (NativeOptimizationEngine.ReadbackFailure ex)
                     {
                         throw new InvalidOperationException(Str.T("Str.RecoveryReviewChanged"), ex);
                     }
-                    if (record.Kind == "power-plan" && record.CreatedPlanGuid is not null)
-                        record.CreatedPlanFingerprint = NativePowerSettings.Fingerprint(record.CreatedPlanGuid);
                     record.MutationState = "uncertain";
                     VerifyRestorableState(record);
                 }
                 text.AppendLine(Path.GetFileName(file) + " / " + (OptimizationCatalog.MetadataFor(record.Id)?.Name ?? record.Id));
                 if (record.Kind == "registry") text.AppendLine(record.Hive + "\\" + record.Path);
                 text.AppendLine(Str.T("Str.RecoveryReviewOriginal") + before);
-                text.AppendLine(record.Restored ? Str.T("Str.RecoveryReviewAlreadyRestored") : Str.T("Str.RecoveryReviewCurrent") + DescribeReviewValue(record, false));
+                text.AppendLine(planSummary ?? (record.Restored ? Str.T("Str.RecoveryReviewAlreadyRestored") :
+                    Str.T("Str.RecoveryReviewCurrent") + DescribeReviewValue(record, false)));
                 text.AppendLine();
                 count++; touched = true;
             }
             if (touched) files.Add(new(file, original, SerializeRecords(file, records)));
         }
         if (!matchedMarker) throw new InvalidDataException(Str.T("Str.BackupTargetChanged"));
-        return new(files, journal, text.ToString(), count);
+        return new(files, journal, text.ToString(), count, progressOnly);
     }
 
     private static string DescribeReviewValue(BackupRecord r, bool original) => r.Kind switch

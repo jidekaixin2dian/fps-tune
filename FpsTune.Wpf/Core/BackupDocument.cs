@@ -119,9 +119,25 @@ public static partial class BackupService
         var records = ReadRecords(file, requireLocalOrigin: true);
         var captured = CreateBackupRecords(id, gamePath);
         string? published = null;
+        void PersistIntent()
+        {
+            if (File.ReadAllText(file) != published)
+                throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+            var next = SerializeRecords(file, records);
+            AtomicFile.WriteAllTextDurable(file, next, new UTF8Encoding(false));
+            published = next;
+        }
         foreach (var record in captured)
         {
             record.MutationState = "pending";
+            if (record.Kind == "power-plan")
+            {
+                record.SaveCreatedPlanFingerprint = fingerprint =>
+                {
+                    record.CreatedPlanFingerprint = fingerprint;
+                    PersistIntent();
+                };
+            }
             // Start with no authority to restore any field. Persist each intent separately
             // so an interruption after USB cannot claim an unrelated boost change.
             if (record.Kind is "power-tuning" or "power-aspm")
@@ -131,14 +147,10 @@ public static partial class BackupService
                 record.PostAspmValue = record.OldAspmValue;
                 record.SavePowerIntent = (index, value) =>
                 {
-                    if (File.ReadAllText(file) != published)
-                        throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
                     if (record.Kind == "power-aspm") record.PostAspmValue = value;
                     else if (index == 0) record.PostUsbValue = value;
                     else record.PostBoostValue = value;
-                    var next = SerializeRecords(file, records);
-                    AtomicFile.WriteAllTextDurable(file, next, new UTF8Encoding(false));
-                    published = next;
+                    PersistIntent();
                 };
             }
         }
@@ -160,7 +172,7 @@ public static partial class BackupService
         foreach (var file in ListBackups())
         {
             foreach (var record in ReadRecords(file))
-                if (!record.Restored && record.MutationState == "pending" && ids.Contains(record.Id))
+                if (!record.Restored && NeedsWriteReview(record) && ids.Contains(record.Id))
                     throw new InvalidOperationException(Str.T("Str.BackupPendingWrite"));
         }
     }
@@ -177,11 +189,21 @@ public static partial class BackupService
                 record.MutationState = "unchanged";
                 continue;
             }
+            // A lost reply can mean the plan was created and even activated. Retain
+            // the sealed identity and require an explicit review before any retry.
+            if (record.Kind == "power-plan" && !result.Ok)
+            {
+                // AppendCapture already published this pending row. Do not replace
+                // the on-disk evidence after an interrupted or conflicting write.
+                return;
+            }
             record.MutationState = result.Ok ? "applied" : "uncertain";
             // Keep the exact authorized power values, never an external readback on failure.
             if (record.Kind is not ("power-tuning" or "power-aspm")) CapturePostState(record);
-            if (record.Kind == "power-plan" && result.Ok && result.Changed && record.CreatedPlanGuid is not null)
-                record.CreatedPlanFingerprint = NativePowerSettings.Fingerprint(record.CreatedPlanGuid);
+            if (record.Kind == "power-plan" && record.CreatedPlanGuid is { } created &&
+                (!created.Equals(record.PostActiveGuid, StringComparison.OrdinalIgnoreCase) ||
+                 record.CreatedPlanFingerprint is null || NativePowerSettings.Fingerprint(created) != record.CreatedPlanFingerprint))
+                throw new NativeOptimizationEngine.ReadbackFailure();
         }
         AtomicFile.WriteAllTextDurable(file, SerializeRecords(file, records), new UTF8Encoding(false));
     }
@@ -320,7 +342,9 @@ public static partial class BackupService
         else if (record.Kind == "power-plan")
         {
             var current = NativePowerSettings.RequireActiveGuid();
-            if (current != record.PostActiveGuid && current != record.OldActiveGuid)
+            if (!Accept(current.Equals(record.OldActiveGuid, StringComparison.OrdinalIgnoreCase),
+                current.Equals(record.PostActiveGuid, StringComparison.OrdinalIgnoreCase) &&
+                (record.CreatedPlanGuid is null || current.Equals(record.CreatedPlanGuid, StringComparison.OrdinalIgnoreCase))))
                 throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
         }
         else if (record.Kind == "power-setting")
