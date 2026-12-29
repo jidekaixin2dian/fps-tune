@@ -528,6 +528,82 @@ public sealed class SessionLifecycleTests : IDisposable
     }
 
     [Fact]
+    public void A_second_unknown_marker_does_not_replace_the_previous_quarantine()
+    {
+        var marker = PerformanceSessionStore.ActiveCancellationPath;
+        File.WriteAllText(marker, "first");
+        Assert.Null(PerformanceSessionStore.RecoverInterruptedSession());
+        Assert.Equal("first", File.ReadAllText(marker + ".corrupt"));
+        File.WriteAllText(marker, "second");
+        using var owner = PerformanceSessionStore.TryAcquireActiveSessionOwnership();
+        Assert.NotNull(owner);
+        Assert.True(owner.PrepareForNewSession());
+        Assert.False(File.Exists(marker));
+        Assert.Equal("first", File.ReadAllText(marker + ".corrupt"));
+        Assert.Equal("second", File.ReadAllText(Assert.Single(_directory.EnumerateFiles("_active.cancelled.*.corrupt")).FullName));
+    }
+
+    [Fact]
+    public void A_temporarily_locked_marker_is_not_a_corrupt_marker_or_permission_to_start()
+    {
+        var marker = PerformanceSessionStore.ActiveCancellationPath;
+        Assert.True(PerformanceSessionStore.MarkActiveSnapshotCancelled());
+        using (File.Open(marker, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.Null(PerformanceSessionStore.RecoverInterruptedSession());
+            using var owner = PerformanceSessionStore.TryAcquireActiveSessionOwnership();
+            Assert.NotNull(owner);
+            Assert.False(owner.PrepareForNewSession());
+            Assert.True(File.Exists(marker));
+            Assert.Empty(_directory.EnumerateFiles("*.corrupt"));
+        }
+        Assert.Equal("cancelled\n", File.ReadAllText(marker));
+        Assert.Null(PerformanceSessionStore.RecoverInterruptedSession());
+        Assert.False(File.Exists(marker));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Occupied_session_paths_are_not_proof_of_cleanup(bool active)
+    {
+        var path = active ? PerformanceSessionStore.ActiveSessionPath : PerformanceSessionStore.ActiveCancellationPath;
+        Directory.CreateDirectory(path);
+        if (active) Assert.True(PerformanceSessionStore.MarkActiveSnapshotCancelled());
+        Assert.Null(PerformanceSessionStore.RecoverInterruptedSession());
+        using var owner = PerformanceSessionStore.TryAcquireActiveSessionOwnership();
+        Assert.NotNull(owner);
+        Assert.False(owner.PrepareForNewSession());
+        Assert.True(Directory.Exists(path));
+        if (active) Assert.True(PerformanceSessionStore.HasActiveCancellation);
+    }
+
+    [Theory]
+    [InlineData("handled")]
+    [InlineData("cancelled")]
+    public void New_session_requires_explicit_archive_for_damaged_active_data_even_after_cleanup_was_requested(string marker)
+    {
+        var active = PerformanceSessionStore.ActiveSessionPath;
+        var receipt = PerformanceSessionStore.ActiveCancellationPath;
+        File.WriteAllText(active, "{ truncated");
+        File.WriteAllText(receipt, marker);
+        Assert.Null(PerformanceSessionStore.RecoverInterruptedSession());
+        using (var owner = PerformanceSessionStore.TryAcquireActiveSessionOwnership())
+        {
+            Assert.NotNull(owner);
+            Assert.False(owner.PrepareForNewSession());
+        }
+        Assert.Equal("{ truncated", File.ReadAllText(active));
+        Assert.Equal(marker, File.ReadAllText(receipt));
+        Assert.True(PerformanceSessionStore.TryArchiveUnreadableActiveSnapshot(out var archived, out var error), error);
+        Assert.Equal("{ truncated", File.ReadAllText(archived!));
+        Assert.False(File.Exists(receipt));
+        using var ready = PerformanceSessionStore.TryAcquireActiveSessionOwnership();
+        Assert.NotNull(ready);
+        Assert.True(ready.PrepareForNewSession());
+    }
+
+    [Fact]
     public void Create_only_history_publication_refuses_a_late_collision_and_removes_only_its_temporary_file()
     {
         var path = Path.Combine(_directory.FullName, "history.json");

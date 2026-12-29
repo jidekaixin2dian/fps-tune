@@ -369,13 +369,13 @@ public static class PerformanceSessionStore
 
     private static bool DeleteSnapshot()
     {
-        if (!File.Exists(ActiveSessionPath))
+        if (!HasActiveSnapshot)
             return true;
         if (DeleteFileOverride is { } delete)
             delete(ActiveSessionPath);
         else
             File.Delete(ActiveSessionPath);
-        return !File.Exists(ActiveSessionPath);
+        return !HasActiveSnapshot;
     }
 
     public static bool MarkActiveSnapshotCancelled()
@@ -402,29 +402,36 @@ public static class PerformanceSessionStore
 
     private static bool DeleteTombstone()
     {
-        if (File.Exists(ActiveCancellationPath))
+        if (HasActiveCancellation)
             File.Delete(ActiveCancellationPath);
-        return !File.Exists(ActiveCancellationPath);
+        return !HasActiveCancellation;
     }
 
-    internal static bool HasActiveSnapshot => File.Exists(ActiveSessionPath);
-    internal static bool HasActiveCancellation => File.Exists(ActiveCancellationPath);
+    internal static bool HasActiveSnapshot => Occupied(ActiveSessionPath);
+    internal static bool HasActiveCancellation => Occupied(ActiveCancellationPath);
+
+    // File.Exists also returns false for access errors and directories. Only a
+    // genuinely absent path allows us to forget the corresponding receipt.
+    private static bool Occupied(string path)
+    {
+        try { _ = File.GetAttributes(path); return true; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
+    }
 
     private enum ActiveTombstoneKind
     {
         None,
         Cancelled,
         Handled,
-        Unknown
+        Unknown,
+        Unreadable
     }
 
     private static ActiveTombstoneKind ReadActiveTombstone()
     {
         try
         {
-            if (!File.Exists(ActiveCancellationPath))
-                return ActiveTombstoneKind.None;
-
             return File.ReadAllText(ActiveCancellationPath, Encoding.UTF8) switch
             {
                 "cancelled" or "cancelled\n" or "cancelled\r\n" => ActiveTombstoneKind.Cancelled,
@@ -432,11 +439,14 @@ public static class PerformanceSessionStore
                 _ => ActiveTombstoneKind.Unknown
             };
         }
-        catch
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            // An unreadable marker is not evidence that the active data may be
-            // discarded. Keep it and let the next launch retry/quarantine it.
-            return ActiveTombstoneKind.Unknown;
+            return ActiveTombstoneKind.None;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A sharing violation gives no information about the marker's bytes.
+            return ActiveTombstoneKind.Unreadable;
         }
     }
 
@@ -464,42 +474,26 @@ public static class PerformanceSessionStore
 
     private static bool QuarantineUnknownActiveTombstone()
     {
-        try
-        {
-            if (!File.Exists(ActiveCancellationPath))
-                return true;
-            File.Move(ActiveCancellationPath, ActiveCancellationPath + ".corrupt", overwrite: true);
-            return !File.Exists(ActiveCancellationPath);
-        }
-        catch
-        {
-            return false;
-        }
+        var path = ActiveCancellationPath;
+        var archive = path + ".corrupt";
+        if (Occupied(archive)) archive = path + "." + Guid.NewGuid().ToString("N") + ".corrupt";
+        File.Move(path, archive);
+        return !HasActiveCancellation;
     }
 
     /// <summary>
-    /// 新会话开始前清理上次取消但未能删除的快照；没有取消标记的 active
-    /// 必须保留给启动恢复流程，不能被新会话覆盖。
+    /// 启动恢复与新录制共用清理规则。仅对已确认取消或已处理且本版本可读的快照重试删除。
+    /// 返回值表示路径已可供新会话使用。无法解释的快照仍须由用户明确归档。
     /// </summary>
-    private static bool PrepareForNewSession(ActiveSessionLease ownership)
+    private static bool TryFinishCleanup(ActiveSessionLease ownership, ActiveTombstoneKind tombstone)
     {
-        var tombstone = ReadActiveTombstone();
-        if (tombstone == ActiveTombstoneKind.Unknown)
-        {
-            if (!ownership.QuarantineMarker())
-                return false;
-            return !HasActiveSnapshot;
-        }
-        if (tombstone is ActiveTombstoneKind.Cancelled or ActiveTombstoneKind.Handled)
-        {
-            // A current build must never delete data written by a newer schema,
-            // even when an older cancellation/handled marker is beside it.
-            if (IsFutureSchemaActiveSnapshot())
-                return false;
-            if (!ownership.ClearSnapshot() || !ownership.ClearTombstone())
-                return false;
-        }
-        return !HasActiveSnapshot;
+        if (tombstone == ActiveTombstoneKind.None) return !HasActiveSnapshot;
+        if (tombstone == ActiveTombstoneKind.Unknown) return ownership.QuarantineMarker() && !HasActiveSnapshot;
+        if (tombstone is not (ActiveTombstoneKind.Cancelled or ActiveTombstoneKind.Handled)) return false;
+
+        if (HasActiveSnapshot && (IsFutureSchemaActiveSnapshot() || LoadActiveSnapshot() is null || !ownership.ClearSnapshot()))
+            return false;
+        return ownership.ClearTombstone() && !HasActiveSnapshot;
     }
 
     /// <summary>
@@ -515,27 +509,9 @@ public static class PerformanceSessionStore
         using (ownership)
         {
             var tombstone = ReadActiveTombstone();
-            if (tombstone == ActiveTombstoneKind.Unknown)
+            if (tombstone != ActiveTombstoneKind.None)
             {
-                // Unknown/garbled marker content is not authorization to drop
-                // recoverable data. Isolate only the marker for inspection.
-                ownership.QuarantineMarker();
-                return null;
-            }
-
-            // A cancel tombstone wins over recovery. If deletion previously
-            // failed, retry only the cleanup and never promote the data.
-            if (tombstone is ActiveTombstoneKind.Cancelled or ActiveTombstoneKind.Handled)
-            {
-                // Preserve a newer build's active snapshot regardless of the
-                // marker beside it; only that build can interpret its schema.
-                if (IsFutureSchemaActiveSnapshot())
-                    return null;
-                var cancelledSnapshot = LoadActiveSnapshot();
-                if (!HasActiveSnapshot)
-                    ownership.ClearTombstone();
-                else if (cancelledSnapshot is not null && ownership.ClearSnapshot())
-                    ownership.ClearTombstone();
+                TryFinishCleanup(ownership, tombstone);
                 return null;
             }
 
@@ -798,7 +774,7 @@ public static class PerformanceSessionStore
         internal bool MarkHandled() => WithOwnership(() => WriteTombstone("handled"));
         internal bool ClearTombstone() => WithOwnership(DeleteTombstone);
         internal bool QuarantineMarker() => WithOwnership(QuarantineUnknownActiveTombstone);
-        internal bool PrepareForNewSession() => WithOwnership(() => PerformanceSessionStore.PrepareForNewSession(this));
+        internal bool PrepareForNewSession() => WithOwnership(() => TryFinishCleanup(this, ReadActiveTombstone()));
 
         private bool WithOwnership(Func<bool> action)
         {
