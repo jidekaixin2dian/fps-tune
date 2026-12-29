@@ -27,6 +27,8 @@ internal interface ILiveHudFpsMonitor : IDisposable
     void Start();
     void Stop();
     LiveFpsSnapshot? ReadLive();
+    LiveFpsObservation ReadObservation(bool includeFrames)
+        => new(Source, TargetName, ReadLive(), UnavailableReasonKey);
 }
 
 /// <summary>
@@ -137,6 +139,11 @@ internal sealed class LiveHudFpsMonitor : ILiveHudFpsMonitor
         LiveFpsSource.DesktopPresent => _desktopRate.Read(),
         _ => null,
     };
+
+    public LiveFpsObservation ReadObservation(bool includeFrames)
+        => _source == LiveFpsSource.LiveRender
+            ? LiveFpsObservation.Render(_source, _targetName, null, _live, includeFrames)
+            : new(_source, _targetName, ReadLive(), _unavailableReasonKey);
 
     public void Dispose()
     {

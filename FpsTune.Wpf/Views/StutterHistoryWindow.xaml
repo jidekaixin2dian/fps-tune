@@ -35,7 +35,7 @@
                     <Border x:Name="Details" Style="{StaticResource CardStyle}" Visibility="Collapsed" Margin="0,0,6,0" Padding="18">
                         <StackPanel>
                             <TextBlock x:Name="GameText" Style="{StaticResource CardTitleStyle}" TextWrapping="Wrap"/>
-                            <TextBlock x:Name="TimeText" Style="{StaticResource MutedTextStyle}" Margin="0,4,0,14"/>
+                            <TextBlock x:Name="TimeText" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,4,0,14"/>
                             <UniformGrid Columns="3" Margin="0,0,0,14">
                                 <StackPanel Margin="0,0,8,0">
                                     <TextBlock Text="{DynamicResource Str.StutterPeak}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap"/>

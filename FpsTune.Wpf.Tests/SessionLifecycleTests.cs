@@ -71,6 +71,19 @@ public sealed class SessionLifecycleTests : IDisposable
     private static SessionFpsRecorder NoFps() => new(findPresentMon: () => null);
 
     [Fact]
+    public void Unattached_recording_does_not_claim_game_render_frames_or_a_target_process()
+    {
+        using var service = new PerformanceSessionService((_, _) => new Feed(), NoFps);
+        Assert.True(service.Start("personal note"));
+        var observation = service.ResolveEvidenceAttribution();
+        Assert.Equal("none", observation.Source);
+        Assert.Null(observation.TargetProcess);
+        Assert.False(observation.HasPerFrameStutter);
+        Assert.DoesNotContain("personal note", observation.GameName);
+        service.Cancel();
+    }
+
+    [Fact]
     public void Subscription_changes_stop_only_the_last_standalone_consumer()
     {
         var monitor = new Monitor();

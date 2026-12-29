@@ -118,20 +118,13 @@ public sealed class PerformanceSessionService : IDisposable
         SyncStandaloneMonitor();
     }
 
+    internal LiveFpsObservation ReadObservation(bool includeFrames = false)
+        => IsRunning
+            ? _fpsRecorder?.ReadObservation(Conditions?.GameName ?? SessionName, includeFrames) ?? default
+            : _liveMonitor?.ReadObservation(includeFrames) ?? default;
+
     internal (string GameName, string Source, string? TargetProcess, bool HasPerFrameStutter) ResolveEvidenceAttribution()
-    {
-        if (IsRunning)
-        {
-            var game = Conditions?.GameName ?? SessionName;
-            return (game, "session-render", game, true);
-        }
-        return CurrentLiveFpsSource switch
-        {
-            LiveFpsSource.LiveRender => (CurrentLiveFpsTargetName ?? "", "live-render", CurrentLiveFpsTargetName, true),
-            LiveFpsSource.DesktopPresent => (Str.T("Str.HudDesktopSourceName"), "desktop-present", null, false),
-            _ => ("", "none", null, false),
-        };
-    }
+        => ReadObservation().Attribution;
 
     private void SyncStandaloneMonitor()
     {

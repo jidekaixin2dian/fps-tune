@@ -268,6 +268,7 @@ public sealed class Evolution040Tests : IDisposable
         var result = await Replay(Snapshot(0, 0, idle) with { Unavailable = 3 },
             Snapshot(3, 0, idle) with { Unavailable = 1 });
         Assert.Equal(3, result.Unavailable);
+        Assert.Equal(1, result.ComparableProcessCount);
         Assert.True(result.NetworkAvailable);
         Assert.Empty(result.TopCpu);
         Assert.Empty(result.TopDisk);
@@ -280,6 +281,7 @@ public sealed class Evolution040Tests : IDisposable
         var first = Snapshot(0, 10, [new(7, "sync", TimeSpan.Zero, 10, 120)]);
         var second = Snapshot(3, 1_000_010, [new(7, "sync", TimeSpan.FromSeconds(2), 400000, 121)], "B");
         var result = await Replay(first, second);
+        Assert.Equal(0, result.ComparableProcessCount);
         Assert.Empty(result.TopCpu);
         Assert.Empty(result.TopDisk);
         Assert.False(result.NetworkAvailable);

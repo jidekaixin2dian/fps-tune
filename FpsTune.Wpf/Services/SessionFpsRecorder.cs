@@ -25,6 +25,7 @@ public sealed class SessionFpsRecorder
     private readonly bool _verifyExecutable;
 
     private Process? _proc;
+    private string? _targetProcessName;
     private Task<string[]>? _readTask;
     private Task? _captureTask;
     private Task<string?>? _errorTask;
@@ -38,6 +39,13 @@ public sealed class SessionFpsRecorder
     internal void SetLiveMonitoring(bool enabled) => _live.SetEnabled(enabled);
     internal LiveFpsSnapshot? ReadLive() => UnavailableReasonKey is null ? _live.Read() : null;
     internal bool IsAttached => _proc is not null;
+    internal LiveFpsObservation ReadObservation(string? label, bool includeFrames)
+    {
+        var reason = UnavailableReasonKey;
+        return IsAttached && reason is null
+            ? LiveFpsObservation.Render(LiveFpsSource.SessionRender, label, _targetProcessName, _live, includeFrames)
+            : new(LiveFpsSource.None, null, null, reason);
+    }
 
     /// <summary>每收到一帧触发的钩子（0.5.0 M4：HUD 帧时间折线的数据源）。仅在采集进行中有事件。</summary>
     internal event Action<double>? FrameObserved;
@@ -101,6 +109,7 @@ public sealed class SessionFpsRecorder
         Volatile.Write(ref _abortReason, null);
         Interlocked.Exchange(ref _stopping, 0);
         Interlocked.Exchange(ref _framesObserved, 0);
+        _targetProcessName = null;
         var pm = _findPresentMon();
         if (pm is null)
         {
@@ -130,6 +139,9 @@ public sealed class SessionFpsRecorder
             _unavailableReasonKey = "Str.FpsReasonNoGameProcess";
             return false;
         }
+
+        try { _targetProcessName = game.ProcessName; }
+        catch { /* Never substitute the recording name for an unreadable process identity. */ }
 
         try
         {

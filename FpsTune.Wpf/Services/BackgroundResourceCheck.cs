@@ -16,6 +16,7 @@ public sealed record BackgroundCheckResult(
 {
     // Preserve the original numeric API. Only display it when both interface sets are comparable.
     public bool NetworkAvailable { get; init; } = true;
+    internal int ComparableProcessCount { get; init; }
 }
 
 /// <summary>
@@ -78,7 +79,7 @@ internal static class BackgroundResourceCheck
         var topDisk = samples.Where(s => s.DiskBytesPerSecond is >= DiskNoiseFloorBytesPerSecond)
             .OrderByDescending(s => s.DiskBytesPerSecond).Take(5).ToArray();
         return new(topCpu, topDisk, network ?? 0, seconds, second.Processes.Count, Math.Max(first.Unavailable, second.Unavailable))
-        { NetworkAvailable = network.HasValue };
+        { NetworkAvailable = network.HasValue, ComparableProcessCount = samples.Count };
     }
 
     private static double? NetworkRate(IReadOnlyDictionary<string, Traffic>? first,
