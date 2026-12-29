@@ -414,7 +414,7 @@ internal sealed class LiveHudFpsMonitor : ILiveHudFpsMonitor
             {
                 try
                 {
-                    await StreamSingleSwapChainAsync(proc.StandardOutput, onFrame, onAmbiguousSwapChain)
+                    await StreamSingleSwapChainAsync(proc.StandardOutput, onFrame, onAmbiguousSwapChain, pid)
                         .ConfigureAwait(false);
                 }
                 catch { }
@@ -445,85 +445,12 @@ internal sealed class LiveHudFpsMonitor : ILiveHudFpsMonitor
     /// ignores one-off secondary surfaces (&lt;3 active frames) and signals ambiguity if two distinct
     /// swapchains actively present concurrently so HUD never mixes two frame streams into a bogus rate.
     /// </summary>
-    internal static async Task StreamSingleSwapChainAsync(TextReader input, Action<double> onFrame, Action onAmbiguousSwapChain)
+    internal static async Task StreamSingleSwapChainAsync(TextReader input, Action<double> onFrame,
+        Action onAmbiguousSwapChain, int? targetPid = null)
     {
-        const int minActiveFrames = 3;
-        var headerLine = await input.ReadLineAsync().ConfigureAwait(false);
-        if (headerLine is null) return;
-        var header = FrameTimeStats.ReadHeader(headerLine);
-        var frameCol = FrameTimeStats.FindColumn(header);
-        if (frameCol < 0) return;
-        var isFps = header[frameCol].Equals("FPS", StringComparison.OrdinalIgnoreCase);
-        var chainCol = Array.FindIndex(header, h => h.Equals("SwapChainAddress", StringComparison.OrdinalIgnoreCase));
-        var dropCol = Array.FindIndex(header, h => h.Equals("Dropped", StringComparison.OrdinalIgnoreCase));
-        var dispCol = Array.FindIndex(header, h => h.Equals("DisplayedTime", StringComparison.OrdinalIgnoreCase)
-            || h.Equals("MsBetweenDisplayChange", StringComparison.OrdinalIgnoreCase));
-
-        string? primaryChain = null;
-        var activeCounts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-        while (await input.ReadLineAsync().ConfigureAwait(false) is { } line)
-        {
-            if (line.Length == 0 || line.Length > FrameTimeStats.MaxCsvLineChars) continue;
-            var pos = 0;
-            double? ms = null;
-            string? chain = null;
-            bool? dropped = null;
-            bool? displayed = null;
-            for (var i = 0; FrameTimeStats.NextField(line, ref pos, out var field); i++)
-            {
-                if (i == frameCol)
-                {
-                    if (double.TryParse(field, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var val)
-                        && double.IsFinite(val) && val > 0)
-                    {
-                        var converted = isFps ? 1000.0 / val : val;
-                        if (double.IsFinite(converted) && converted > 0) ms = converted;
-                    }
-                }
-                else if (i == chainCol && !field.IsEmpty)
-                {
-                    chain = field.ToString();
-                }
-                else if (i == dropCol)
-                {
-                    if (field.SequenceEqual("1") || field.Equals("true", StringComparison.OrdinalIgnoreCase)) dropped = true;
-                    else if (field.SequenceEqual("0") || field.Equals("false", StringComparison.OrdinalIgnoreCase)) dropped = false;
-                }
-                else if (i == dispCol)
-                {
-                    if (double.TryParse(field, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d)
-                        && double.IsFinite(d) && d > 0)
-                        displayed = true;
-                }
-            }
-            if (ms is not { } validMs) continue;
-
-            if (chainCol >= 0 && !string.IsNullOrEmpty(chain))
-            {
-                var isActiveFrame = dropped.HasValue ? !dropped.Value : (displayed ?? true);
-                if (isActiveFrame)
-                {
-                    activeCounts.TryGetValue(chain, out var count);
-                    count++;
-                    activeCounts[chain] = count;
-                    if (count >= minActiveFrames)
-                    {
-                        if (primaryChain is null)
-                            primaryChain = chain;
-                        else if (!primaryChain.Equals(chain, StringComparison.OrdinalIgnoreCase))
-                        {
-                            onAmbiguousSwapChain();
-                            return;
-                        }
-                    }
-                }
-                if (primaryChain is not null && !primaryChain.Equals(chain, StringComparison.OrdinalIgnoreCase))
-                    continue;
-            }
-
-            onFrame(validMs);
-        }
+        var error = await LiveFrameStream.ReadAsync(input, ms => { onFrame(ms); return true; },
+            targetPid: targetPid).ConfigureAwait(false);
+        if (error == FrameParseError.AmbiguousSwapChain) onAmbiguousSwapChain();
     }
 
     private bool IsEtwProcessExited()

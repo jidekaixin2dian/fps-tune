@@ -29,7 +29,7 @@ public sealed class SessionFpsRecorder
     private Task? _captureTask;
     private Task<string?>? _errorTask;
     private FileStream? _outputFile;
-    private int _limitReached;
+    private string? _abortReason;
     private int _stopping;
     private long _framesObserved;
     private string? _unavailableReasonKey;
@@ -86,7 +86,7 @@ public sealed class SessionFpsRecorder
     }
 
     /// <summary>不可用原因的资源键（Start 失败或 Stop 解析失败时非空）。</summary>
-    public string? UnavailableReasonKey => Volatile.Read(ref _limitReached) != 0 ? "Str.FpsReasonLimit" : Volatile.Read(ref _unavailableReasonKey);
+    public string? UnavailableReasonKey => Volatile.Read(ref _abortReason) ?? Volatile.Read(ref _unavailableReasonKey);
     /// <summary>解析失败的原始细节（随 FpsNote 落库，供诊断）。</summary>
     public string? ParseError => _parseError;
 
@@ -98,7 +98,7 @@ public sealed class SessionFpsRecorder
         if (_proc is not null) return false;
         Volatile.Write(ref _unavailableReasonKey, null);
         _parseError = null;
-        Interlocked.Exchange(ref _limitReached, 0);
+        Volatile.Write(ref _abortReason, null);
         Interlocked.Exchange(ref _stopping, 0);
         Interlocked.Exchange(ref _framesObserved, 0);
         var pm = _findPresentMon();
@@ -172,11 +172,16 @@ public sealed class SessionFpsRecorder
                 {
                     try
                     {
-                        await CaptureOutputAsync(process.StandardOutput, output, MaxOutputBytes, MaxOutputLines, () =>
+                        void Abort(string reason)
                         {
-                            Interlocked.Exchange(ref _limitReached, 1);
+                            Volatile.Write(ref _abortReason, reason);
+                            _live.Clear();
                             _kill(process);
-                        }, ObserveFrame).ConfigureAwait(false);
+                            StateChanged?.Invoke();
+                        }
+                        await CaptureOutputAsync(process.StandardOutput, output, MaxOutputBytes, MaxOutputLines,
+                            () => Abort("Str.FpsReasonLimit"), ObserveFrame,
+                            () => Abort("Str.CaptureAmbiguousSwapChain"), gameId).ConfigureAwait(false);
                     }
                     catch
                     {
@@ -234,7 +239,7 @@ public sealed class SessionFpsRecorder
             {
                 file.Position = 0;
                 using var reader = new StreamReader(file, leaveOpen: true);
-                parsed = Volatile.Read(ref _limitReached) != 0 ? FrameTimeStats.Parse([]) : FrameTimeStats.Parse(Lines(reader));
+                parsed = Volatile.Read(ref _abortReason) is not null ? FrameTimeStats.Parse([]) : FrameTimeStats.Parse(Lines(reader));
             }
             else
                 parsed = FrameTimeStats.Parse([]);
@@ -249,10 +254,9 @@ public sealed class SessionFpsRecorder
             CleanupOutput(file, capture);
         }
 
-        if (Volatile.Read(ref _limitReached) != 0)
+        if (Volatile.Read(ref _abortReason) is { } reason)
         {
-            _unavailableReasonKey = "Str.FpsReasonLimit";
-            _parseError = "output-limit";
+            _parseError = reason == "Str.FpsReasonLimit" ? "output-limit" : "ambiguous-swap-chain";
             return null;
         }
         if (parsed.Frame is null)
@@ -276,60 +280,32 @@ public sealed class SessionFpsRecorder
         return new SessionFpsStats(frame.Samples, frame.AvgFps, frame.P1Low, frame.P99Ms, frame.Stutters);
     }
 
-    internal static async Task CaptureOutputAsync(TextReader input, Stream output, long maxBytes, int maxLines, Action limitReached,
-        Action<double>? frameReceived = null)
+    internal static async Task CaptureOutputAsync(TextReader input, Stream output, long maxBytes, int maxLines,
+        Action limitReached, Action<double>? frameReceived = null, Action? ambiguous = null, int? targetPid = null)
     {
-        // Store only round-trip frame times, using the same column/conversion rules as experiments.
-        // Unrelated PresentMon columns consume no disk; fixed input chunks bound malformed single lines.
+        // Keep only round-trip frame times. A rejected row never reaches the HUD or the recording.
         using var writer = new StreamWriter(output, new UTF8Encoding(false), 65536, leaveOpen: true) { NewLine = "\n" };
-        var buffer = new char[4096];
         long bytes = 0;
         var lines = 0;
-        var line = new StringBuilder();
-        var column = -1;
-        var isFps = false;
-        int count;
-        while ((count = await input.ReadAsync(buffer.AsMemory()).ConfigureAwait(false)) > 0)
-        {
-            for (var i = 0; i < count; i++)
-            {
-                if (buffer[i] == '\n')
-                {
-                    if (!WriteRecord(line.ToString().TrimEnd('\r'))) return;
-                    line.Clear();
-                }
-                else
-                {
-                    if (line.Length >= FrameTimeStats.MaxCsvLineChars) { limitReached(); return; }
-                    line.Append(buffer[i]);
-                }
-            }
-        }
-        if (line.Length > 0) WriteRecord(line.ToString().TrimEnd('\r'));
+        var error = await LiveFrameStream.ReadAsync(input, WriteFrame, () => Write("FrameTime"), targetPid)
+            .ConfigureAwait(false);
+        if (error == FrameParseError.TooManyFrames) limitReached();
+        else if (error == FrameParseError.AmbiguousSwapChain && ambiguous is not null) ambiguous();
+        else if (error.HasValue) throw new InvalidDataException($"Invalid PresentMon frame stream: {error}.");
 
-        bool WriteRecord(string record)
+        bool WriteFrame(double ms)
         {
-            string value;
-            double? frame = null;
-            if (column < 0)
-            {
-                var header = FrameTimeStats.ReadHeader(record);
-                column = FrameTimeStats.FindColumn(header);
-                if (column < 0) throw new InvalidDataException("Unrecognized PresentMon frame column.");
-                isFps = header[column].Equals("FPS", StringComparison.OrdinalIgnoreCase);
-                value = "FrameTime";
-            }
-            else
-            {
-                if (!FrameTimeStats.TryReadFrame(record, column, isFps, out var ms)) return true;
-                value = ms.ToString("R", CultureInfo.InvariantCulture);
-                frame = ms;
-            }
-            if (lines >= maxLines || bytes + value.Length + 1 > maxBytes) { limitReached(); return false; }
+            if (!Write(ms.ToString("R", CultureInfo.InvariantCulture))) return false;
+            frameReceived?.Invoke(ms);
+            return true;
+        }
+
+        bool Write(string value)
+        {
+            if (lines >= maxLines || bytes + value.Length + 1 > maxBytes) return false;
             writer.WriteLine(value);
             bytes += value.Length + 1;
             lines++;
-            if (frame is { } valid) frameReceived?.Invoke(valid);
             return true;
         }
     }

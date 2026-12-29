@@ -1,3 +1,5 @@
+using System.Buffers;
+
 namespace FpsTune.Wpf.Services;
 
 public sealed record LiveFpsSnapshot(int Samples, double WindowSeconds, double Fps, double P1Low, bool HasPerFrameMetrics = true);
@@ -13,22 +15,30 @@ internal sealed class LiveFrameWindow(Func<long>? milliseconds = null)
     private double _total;
     private long _lastFrame;
     private bool _enabled;
+    private long _revision;
+    private LiveFpsSnapshot? _snapshot;
 
     internal void SetEnabled(bool enabled)
     {
         lock (_gate)
         {
             if (_enabled == enabled) return;
-            _enabled = enabled; _frames = null; _start = _count = 0; _total = 0;
+            Volatile.Write(ref _enabled, enabled);
+            _frames = null;
+            Reset();
         }
     }
 
     internal void Clear()
     {
-        lock (_gate)
-        {
-            _start = _count = 0; _total = 0; _lastFrame = 0;
-        }
+        lock (_gate) Reset();
+    }
+
+    private void Reset()
+    {
+        _start = _count = 0; _total = 0; _lastFrame = 0;
+        _snapshot = null;
+        _revision++;
     }
 
     internal void Add(double ms)
@@ -38,30 +48,46 @@ internal sealed class LiveFrameWindow(Func<long>? milliseconds = null)
         {
             if (!_enabled) return;
             _frames ??= new double[Capacity];
-            if (_count > 0 && _milliseconds() - _lastFrame > 3000) { _start = _count = 0; _total = 0; }
+            var now = _milliseconds();
+            if (_count > 0 && now - _lastFrame > 3000) Reset();
             while (_count > 0 && (_count == Capacity || _total + ms > 5000))
             {
                 _total -= _frames[_start]; _start = (_start + 1) % Capacity; _count--;
                 if (_count == 0) _total = 0;
             }
             _frames[(_start + _count) % Capacity] = ms; _count++; _total += ms;
-            _lastFrame = _milliseconds();
+            _lastFrame = now;
+            _snapshot = null;
+            _revision++;
         }
     }
 
     internal LiveFpsSnapshot? Read()
     {
-        double[] values; double total;
+        double[] values; double total; int count; long revision;
         lock (_gate)
         {
             if (!_enabled || _count < 30 || _milliseconds() - _lastFrame > 3000) return null;
-            values = new double[_count]; total = _total;
-            for (var i = 0; i < _count; i++) values[i] = _frames![(_start + i) % Capacity];
+            if (_snapshot is not null) return _snapshot;
+            revision = _revision;
+            count = _count;
+            total = _total;
+            values = ArrayPool<double>.Shared.Rent(count);
+            var first = Math.Min(count, Capacity - _start);
+            Array.Copy(_frames!, _start, values, 0, first);
+            if (first < count) Array.Copy(_frames!, 0, values, first, count - first);
         }
-        Array.Sort(values);
-        return new(values.Length, total / 1000, values.Length * 1000 / total,
-            1000 / values[Math.Min((int)Math.Floor(values.Length * .99), values.Length - 1)],
-            HasPerFrameMetrics: true);
+        try
+        {
+            // Sorting must not hold up the frame reader. Never cache a result across a reset or append.
+            Array.Sort(values, 0, count);
+            var snapshot = new LiveFpsSnapshot(count, total / 1000, count * 1000 / total,
+                1000 / values[Math.Min((int)Math.Floor(count * .99), count - 1)]);
+            lock (_gate)
+                if (revision == _revision) _snapshot = snapshot;
+            return snapshot;
+        }
+        finally { ArrayPool<double>.Shared.Return(values); }
     }
 }
 

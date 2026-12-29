@@ -46,8 +46,6 @@ internal static class FrameCaptureSeriesReader
         double? DisplayedTime, CapturedFrameKind Kind, bool? IsDisplayed);
     private readonly record struct Chain(int? Pid, string? Address);
     private const int MinFrames = 30;
-    // Ignore a one-off surface lifetime or compositor transition.
-    private const int MinActiveDisplayFrames = 3;
     // The real bundled 2.5.1 export uses the InMs suffix. Legacy v1 names the unit explicitly.
     private static readonly (string Name, double Scale, bool AbsoluteQpc)[] TimeColumns =
         [("CPUStartQPCTimeInMs", 1, true), ("CPUStartQPCTime", 1, true), ("CPUStartTimeInMs", 1, false),
@@ -62,19 +60,19 @@ internal static class FrameCaptureSeriesReader
         if (!rows.MoveNext()) return new(null, FrameParseError.TooFewLines, 0, header);
 
         var frameColumn = FrameTimeStats.FindColumn(header);
-        if (frameColumn < 0) frameColumn = Find(header, "MsBetweenAppStart");
+        if (frameColumn < 0) frameColumn = FrameTimeStats.FindColumn(header, "MsBetweenAppStart");
         if (frameColumn < 0) return new(null, FrameParseError.UnknownColumns, 0, header);
         var fps = header[frameColumn].Equals("FPS", StringComparison.OrdinalIgnoreCase);
-        var time = TimeColumns.Select(column => (Index: Find(header, column.Name), column.Scale, column.AbsoluteQpc))
+        var time = TimeColumns.Select(column => (Index: FrameTimeStats.FindColumn(header, column.Name), column.Scale, column.AbsoluteQpc))
             .FirstOrDefault(column => column.Index >= 0, (Index: -1, Scale: 1d, AbsoluteQpc: false));
-        var pidColumn = Find(header, "ProcessID");
-        var chainColumn = Find(header, "SwapChainAddress");
+        var pidColumn = FrameTimeStats.FindColumn(header, "ProcessID");
+        var chainColumn = FrameTimeStats.FindColumn(header, "SwapChainAddress");
         // MsInPresentAPI is how long Present itself took and is not a v1 CPU busy measurement.
-        var cpuColumn = Find(header, "MsCPUBusy", "CPUBusy");
-        var gpuColumn = Find(header, "MsGPUBusy", "GPUBusy", "msGPUActive");
-        var displayedColumn = Find(header, "DisplayedTime", "MsBetweenDisplayChange");
-        var kindColumn = Find(header, "FrameType");
-        var dropColumn = Find(header, "Dropped");
+        var cpuColumn = FrameTimeStats.FindColumn(header, "MsCPUBusy", "CPUBusy");
+        var gpuColumn = FrameTimeStats.FindColumn(header, "MsGPUBusy", "GPUBusy", "msGPUActive");
+        var displayedColumn = FrameTimeStats.FindColumn(header, "DisplayedTime", "MsBetweenDisplayChange");
+        var kindColumn = FrameTimeStats.FindColumn(header, "FrameType");
+        var dropColumn = FrameTimeStats.FindColumn(header, "Dropped");
 
         var chains = new Dictionary<Chain, List<Row>>();
         var generatedChains = new HashSet<Chain>();
@@ -92,24 +90,16 @@ internal static class FrameCaptureSeriesReader
             bool? dropped = null;
             for (var i = 0; FrameTimeStats.NextField(line, ref position, out var field); i++)
             {
-                if (i == frameColumn)
-                {
-                    var number = Number(field, positive: true);
-                    frame = fps && number is { } f ? 1000d / f : number;
-                }
-                if (i == time.Index) timestamp = Number(field) * time.Scale;
-                if (i == cpuColumn) cpu = Number(field);
-                if (i == gpuColumn) gpu = Number(field);
-                if (i == displayedColumn) displayed = Number(field, positive: true);
+                if (i == frameColumn) frame = FrameTimeStats.FrameDuration(field, fps);
+                if (i == time.Index) timestamp = FrameTimeStats.Number(field) * time.Scale;
+                if (i == cpuColumn) cpu = FrameTimeStats.Number(field);
+                if (i == gpuColumn) gpu = FrameTimeStats.Number(field);
+                if (i == displayedColumn) displayed = FrameTimeStats.Number(field, positive: true);
                 if (i == pidColumn && int.TryParse(field, NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0)
                     pid = id;
                 if (i == chainColumn && !field.IsEmpty) chain = field.ToString();
                 if (i == kindColumn) kind = GetKind(field);
-                if (i == dropColumn)
-                {
-                    if (field.SequenceEqual("1") || field.Equals("true", StringComparison.OrdinalIgnoreCase)) dropped = true;
-                    if (field.SequenceEqual("0") || field.Equals("false", StringComparison.OrdinalIgnoreCase)) dropped = false;
-                }
+                if (i == dropColumn) dropped = FrameTimeStats.Dropped(field);
             }
             if (targetPid is { } expected && pidColumn >= 0 && pid != expected) continue;
             var key = new Chain(pid, chain);
@@ -125,7 +115,7 @@ internal static class FrameCaptureSeriesReader
         } while (rows.MoveNext());
 
         var displayedChains = chains.Where(chain => chain.Value.Count(row =>
-            row.IsDisplayed == true && row.Kind != CapturedFrameKind.Repeated) >= MinActiveDisplayFrames).Take(2).ToArray();
+            row.IsDisplayed == true && row.Kind != CapturedFrameKind.Repeated) >= FrameTimeStats.MinActiveDisplayFrames).Take(2).ToArray();
         var candidates = displayedChains.Length > 0
             ? displayedChains
             : chains.Where(chain => chain.Value.Count >= MinFrames
@@ -166,20 +156,6 @@ internal static class FrameCaptureSeriesReader
         }
         return frames[^1].Time > frames[0].Time;
     }
-
-    private static int Find(string[] header, params string[] names)
-    {
-        foreach (var name in names)
-        {
-            var index = Array.FindIndex(header, value => value.Equals(name, StringComparison.OrdinalIgnoreCase));
-            if (index >= 0) return index;
-        }
-        return -1;
-    }
-
-    private static double? Number(ReadOnlySpan<char> value, bool positive = false) =>
-        double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var number) && double.IsFinite(number)
-        && number >= 0 && (!positive || number > 0) ? number : null;
 
     private static CapturedFrameKind GetKind(ReadOnlySpan<char> field)
     {
