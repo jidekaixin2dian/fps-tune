@@ -27,7 +27,7 @@ internal static class GpuTelemetryService
 
     internal static readonly TimeSpan CacheWindow = TimeSpan.FromSeconds(2);
 
-    private static volatile GpuTelemetrySnapshot? _cached;
+    private static readonly PreviewCache Preview = new(() => ReadDevice(null), TimeProvider.System);
     private static readonly object CounterGate = new();
     private static readonly Lazy<MetricsSampler> Counters = new(() => new MetricsSampler(capacity: 1));
     private static long? _lastCounterRead;
@@ -35,24 +35,45 @@ internal static class GpuTelemetryService
     internal static GpuTelemetrySnapshot Read(bool allowCache = true, string? adapter = null)
     {
         if (ReadOverride is { } injected) return injected();
-        if (adapter is null && NvidiaTelemetry.Override is null && allowCache && _cached is { } cached && DateTimeOffset.Now >= cached.At
-            && DateTimeOffset.Now - cached.At < CacheWindow) return cached;
+        // Target-bound measurements must never join or populate the unbound preview cache.
+        if (adapter is not null || NvidiaTelemetry.Override is not null) return ReadDevice(adapter);
+        return Preview.Read(allowCache);
+    }
 
-        GpuTelemetrySnapshot snapshot;
+    internal sealed class PreviewCache(Func<GpuTelemetrySnapshot> read, TimeProvider clock)
+    {
+        private readonly object _gate = new();
+        private GpuTelemetrySnapshot? _cached;
+        private long _completed;
+
+        internal GpuTelemetrySnapshot Read(bool allowCache)
+        {
+            // Serialize only unbound reads. The panel and evidence requests can share one
+            // in-flight query. Use elapsed time, never the wall clock printed in the report.
+            lock (_gate)
+            {
+                if (allowCache && _cached is { } cached && clock.GetElapsedTime(_completed) < CacheWindow)
+                    return cached;
+                var snapshot = read();
+                _completed = clock.GetTimestamp();
+                return _cached = snapshot;
+            }
+        }
+    }
+
+    private static GpuTelemetrySnapshot ReadDevice(string? adapter)
+    {
         try
         {
-            snapshot = NvidiaTelemetry.Shared.Read(adapter) is { } reading
+            return NvidiaTelemetry.Shared.Read(adapter) is { } reading
                 ? new GpuTelemetrySnapshot(reading, GpuTelemetry.Evaluate(reading), DateTimeOffset.Now, null)
                 : adapter is null ? ReadCounters() : GpuTelemetrySnapshot.Unavailable(Str.T("Str.GpuSourcesMissing"));
         }
         catch (Exception ex)
         {
             ErrorLog.Write("gpu-telemetry", ex);
-            snapshot = GpuTelemetrySnapshot.Unavailable(PrivacyScrub.Sanitize(ex.Message));
+            return GpuTelemetrySnapshot.Unavailable(PrivacyScrub.Sanitize(ex.Message));
         }
-
-        if (adapter is null && NvidiaTelemetry.Override is null) _cached = snapshot;
-        return snapshot;
     }
 
     internal static GpuTelemetrySnapshot ReadCounters()
@@ -79,7 +100,9 @@ internal static class GpuTelemetryService
         if (util is null && used is null) return GpuTelemetrySnapshot.Unavailable(Str.T("Str.GpuSourcesMissing"));
         var reading = new GpuReading(Str.T("Str.GpuSystemName"), util, used, null, null, null, null,
             null, null, null, 0) { SystemWide = true, HasThrottleData = false };
-        return new(reading, GpuVerdict.SystemWide, DateTimeOffset.Now, null);
+        // Default timestamps come from offset-only trace replay and have no wall-clock meaning.
+        return new(reading, GpuVerdict.SystemWide,
+            sample.Timestamp == default ? default : new DateTimeOffset(sample.Timestamp), null);
     }
 
     internal static string? FindGraphicsAdapter(int pid)
