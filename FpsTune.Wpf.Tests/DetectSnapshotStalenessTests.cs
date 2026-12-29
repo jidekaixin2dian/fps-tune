@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using FpsTune.Wpf.Core;
 using FpsTune.Wpf.Services;
 using Xunit;
@@ -48,6 +49,49 @@ public class DetectSnapshotStalenessTests
             OptimizationCatalog.Items.Count);
 
         Assert.True(StateStore.IsDetectSnapshotOutdated(meta));
+    }
+
+    [Fact]
+    public void Saved_detection_and_diagnostic_counts_use_verified_metadata_without_unrelated_live_probes()
+    {
+        var root = Directory.CreateTempSubdirectory("fpstune-detect-meta-");
+        var previous = StateStore.BaseDirOverride;
+        var oldProbe = NativePowerOverlay.SupportedOverride;
+        try
+        {
+            StateStore.BaseDirOverride = root.FullName;
+            NativePowerOverlay.SupportedOverride = () => true;
+            OptimizationCatalog.Invalidate();
+            var savedFingerprint = CurrentFingerprint();
+            var rows = new JsonArray();
+            foreach (var id in OptimizationCatalog.ItemOrder)
+                rows.Add(new JsonObject { ["id"] = id, ["name"] = "legacy", ["optimized"] = true });
+            var snapshot = new JsonObject { ["gamePath"] = null, ["items"] = rows };
+            StateStore.SaveDetect(snapshot);
+            StateStore.SaveDetectMeta(DateTime.Now, 42);
+
+            NativePowerOverlay.SupportedOverride = () => throw new IOException("independent probe");
+            OptimizationCatalog.Invalidate();
+            var meta = StateStore.CurrentDetectMeta(DateTime.Now, 51);
+            Assert.Equal(savedFingerprint, meta.CatalogFingerprint);
+            Assert.Equal(rows.Count, new DiagnosticSources(root.FullName).CatalogCount());
+            var read = StateStore.LoadCurrentDetection(null);
+            Assert.NotNull(read);
+            Assert.Equal(42, read.Meta.ElapsedMs);
+            Assert.False(read.Items.Single(i => i.Id == MemoryCompression.Id).Optimized);
+            Assert.True(StateStore.IsDetectSnapshotOutdated(meta with { CatalogFingerprint = "invalid" }));
+            rows[0]!["id"] = "not-in-the-catalog";
+            StateStore.SaveDetect(snapshot);
+            Assert.Null(StateStore.LoadCurrentDetection(null));
+            Assert.Throws<IOException>(() => OptimizationCatalog.Items);
+        }
+        finally
+        {
+            NativePowerOverlay.SupportedOverride = oldProbe;
+            OptimizationCatalog.Invalidate();
+            StateStore.BaseDirOverride = previous;
+            root.Delete(true);
+        }
     }
 
     [Fact]

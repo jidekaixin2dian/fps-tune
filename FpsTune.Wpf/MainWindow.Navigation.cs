@@ -209,7 +209,7 @@ public partial class MainWindow
         {
             var item = section.SubItems[i];
             var tab = (RadioButton)SubNavTabs.Children[i];
-            if (item.IncludeCatalogCount) tab.Content = Str.T(item.LabelKey, OptimizationCatalog.Items.Count);
+            if (item.IncludeCatalogCount) tab.Content = Str.T(item.LabelKey, OptimizationCatalog.ItemOrder.Count);
             else tab.SetResourceReference(ContentControl.ContentProperty, item.LabelKey);
         }
     }

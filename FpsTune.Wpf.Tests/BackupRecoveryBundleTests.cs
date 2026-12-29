@@ -66,6 +66,36 @@ public sealed class BackupRecoveryBundleTests : IDisposable
     }
 
     [Fact]
+    public void Change_audit_preserves_the_backup_when_the_target_or_an_unrelated_probe_fails()
+    {
+        var file = Pending();
+        var original = File.ReadAllBytes(file);
+        var before = NativePowerOverlay.SupportedOverride;
+        var read = RegistryHelper.SnapshotOverride;
+        try
+        {
+            NativePowerOverlay.SupportedOverride = () => throw new IOException("unrelated power key changed");
+            OptimizationCatalog.Invalidate();
+            var current = Assert.Single(ChangeAudit.CollectPending());
+            Assert.Equal("transparency-off", current.ItemId);
+            Assert.True(current.OptimizedNow);
+            RegistryHelper.SnapshotOverride = (_, _, _) => throw new IOException("target unavailable");
+            var unreadable = Assert.Single(ChangeAudit.CollectPending());
+            Assert.Equal(current.BackupFileName, unreadable.BackupFileName);
+            Assert.False(unreadable.OptimizedNow);
+            Assert.Equal(Str.T("Str.AuditUnread"), unreadable.CurrentNow);
+            Assert.Equal(original, File.ReadAllBytes(file));
+            Assert.Equal(0, _restores);
+        }
+        finally
+        {
+            RegistryHelper.SnapshotOverride = read;
+            NativePowerOverlay.SupportedOverride = before;
+            OptimizationCatalog.Invalidate();
+        }
+    }
+
+    [Fact]
     public void Reviewing_an_interrupted_registry_write_only_probes_the_target_being_recovered()
     {
         var file = Pending();

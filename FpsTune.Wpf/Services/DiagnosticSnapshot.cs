@@ -6,7 +6,7 @@ namespace FpsTune.Wpf.Services;
 internal sealed record DiagnosticSources(string Root)
 {
     internal Func<MetricsSampler> CreateSampler { get; init; } = () => new MetricsSampler();
-    internal Func<int> CatalogCount { get; init; } = () => OptimizationCatalog.Items.Count;
+    internal Func<int> CatalogCount { get; init; } = () => OptimizationCatalog.ItemOrder.Count;
     internal Func<string, FileAttributes> ReadMetadata { get; init; } = File.GetAttributes;
 }
 

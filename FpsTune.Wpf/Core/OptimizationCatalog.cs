@@ -50,13 +50,12 @@ public static class OptimizationCatalog
         get { return Ensure().Order; }
     }
 
-    // A backup's allowed registry address comes from the verified asset, independent of this machine.
-    internal static SimpleRegistryTweak? RegistryTargetFor(string id)
-        => DefinitionFor(id)?.Targets?.Single();
+    internal static string Fingerprint => CatalogLock.ComputeFingerprint(Ensure().Items);
 
-    internal static string? NameFor(string id) => DefinitionFor(id)?.Name;
-
-    private static OptimizationItemDefinition? DefinitionFor(string id)
+    /// <summary>
+    /// 仅用于静态目标校验、历史记录与展示。当前机器可用性由 Items 提供，检测和写入仍须经过能力检查。
+    /// </summary>
+    internal static OptimizationItemDefinition? MetadataFor(string id)
         => Ensure().Items.FirstOrDefault(i => i.Id == id);
 
     /// <summary>catalog 中定义的预设名（供 CLI 校验与帮助信息使用）。</summary>

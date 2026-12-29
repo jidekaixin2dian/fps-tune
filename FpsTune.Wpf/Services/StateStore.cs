@@ -70,7 +70,7 @@ public static class StateStore
 
     internal static DetectMeta CurrentDetectMeta(DateTime at, long elapsedMs)
         => new(at, elapsedMs, OptimizationCatalog.CatalogVersion,
-            CatalogLock.ComputeFingerprint(OptimizationCatalog.Items), OptimizationCatalog.Items.Count);
+            OptimizationCatalog.Fingerprint, OptimizationCatalog.ItemOrder.Count);
 
     public static void SaveDetectMeta(DateTime at, long elapsedMs)
         => SaveDetectMeta(CurrentDetectMeta(at, elapsedMs));
@@ -109,9 +109,8 @@ public static class StateStore
 
     public static bool IsDetectSnapshotOutdated(DetectMeta? meta)
         => meta is null || meta.CatalogVersion != OptimizationCatalog.CatalogVersion
-            || meta.ItemCount != OptimizationCatalog.Items.Count
-            || !string.Equals(meta.CatalogFingerprint,
-                CatalogLock.ComputeFingerprint(OptimizationCatalog.Items), StringComparison.Ordinal);
+            || meta.ItemCount != OptimizationCatalog.ItemOrder.Count
+            || !string.Equals(meta.CatalogFingerprint, OptimizationCatalog.Fingerprint, StringComparison.Ordinal);
 
     internal sealed record DetectSnapshot(JsonObject Root, List<OptimizationItem> Items, DetectMeta Meta);
 
@@ -129,7 +128,7 @@ public static class StateStore
                 root["items"] is not JsonArray rows || rows.Count != meta.ItemCount) return null;
             var items = DetectionData.ParseItems(root);
             if (!items.Select(item => item.Id).ToHashSet(StringComparer.Ordinal)
-                .SetEquals(OptimizationCatalog.Items.Select(item => item.Id))) return null;
+                .SetEquals(OptimizationCatalog.ItemOrder)) return null;
             return new(root, items, meta);
         }
         catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException)

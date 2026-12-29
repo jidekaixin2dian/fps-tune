@@ -38,7 +38,7 @@ public static class DetectionData
             if (id == MemoryCompression.Id)
             {
                 // 老快照来自占位项，不代表 Windows 的压缩状态。
-                var def = OptimizationCatalog.Items.First(i => i.Id == id);
+                var def = OptimizationCatalog.MetadataFor(id) ?? throw new InvalidOperationException(Str.T("Str.AssetUntrusted"));
                 if ((name != def.Name && name != def.NameEn) ||
                     (root["admin"] is JsonValue flag && flag.TryGetValue<bool>(out var adminScan) && adminScan != AdminHelper.IsAdministrator()))
                 {

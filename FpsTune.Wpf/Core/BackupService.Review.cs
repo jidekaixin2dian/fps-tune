@@ -82,7 +82,7 @@ public static partial class BackupService
                     record.MutationState = "uncertain";
                     VerifyRestorableState(record);
                 }
-                text.AppendLine(Path.GetFileName(file) + " / " + (OptimizationCatalog.NameFor(record.Id) ?? record.Id));
+                text.AppendLine(Path.GetFileName(file) + " / " + (OptimizationCatalog.MetadataFor(record.Id)?.Name ?? record.Id));
                 if (record.Kind == "registry") text.AppendLine(record.Hive + "\\" + record.Path);
                 text.AppendLine(Str.T("Str.RecoveryReviewOriginal") + before);
                 text.AppendLine(record.Restored ? Str.T("Str.RecoveryReviewAlreadyRestored") : Str.T("Str.RecoveryReviewCurrent") + DescribeReviewValue(record, false));

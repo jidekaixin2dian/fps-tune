@@ -62,7 +62,7 @@ public static class ChangeAudit
         {
             var best = group.OrderByDescending(g => g.BackedUpAt).First();
             var record = best.Record;
-            var def = OptimizationCatalog.Items.FirstOrDefault(x => x.Id == record.Id);
+            var def = OptimizationCatalog.MetadataFor(record.Id);
             if (def is null)
                 continue;
 
