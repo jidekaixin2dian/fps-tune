@@ -45,6 +45,7 @@ public sealed class AppSettings
 
     // 更新完成后「这个版本改了什么」的弹窗只弹一次：记下已经看过的版本。
     public string WhatsNewSeenVersion { get; set; } = "";
+    // 兼容旧配置。任意版本看完或跳过新手教程后，只从「更多」手动重播。
     public string TourSeenVersion { get; set; } = "";
     public List<string> DismissedPageTips { get; set; } = [];
 
