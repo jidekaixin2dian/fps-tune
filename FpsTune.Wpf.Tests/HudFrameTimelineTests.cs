@@ -66,6 +66,38 @@ public sealed class HudFrameTimelineTests
     }
 
     [Fact]
+    public void Timeline_keeps_the_visible_sixty_frames_across_a_rate_eviction_and_ring_wrap()
+    {
+        long now = 1;
+        var frames = new LiveFrameWindow(() => now);
+        frames.SetEnabled(true);
+        for (var i = 0; i < 32761; ++i) frames.Add(10);
+        frames.Add(250);
+        for (var i = 1; i < 60; ++i) frames.Add(100);
+
+        var observation = LiveFpsObservation.Render(LiveFpsSource.SessionRender, "Game", "pid", frames, true);
+        var evidence = observation.Evidence();
+        Assert.Equal(50, evidence.SampleCount);
+        Assert.Equal(5, evidence.WindowSeconds);
+        Assert.Equal(10, evidence.Fps);
+        Assert.Equal(10, evidence.P1Low);
+        Assert.Equal(60, evidence.TimelineSampleCount);
+        Assert.Equal(new double[] { 250 }, evidence.StutterFramesMs);
+        Assert.Equal(250, observation.RecentFrames![0]);
+        Assert.Null(LiveFpsObservation.Render(LiveFpsSource.SessionRender, "Game", "pid", frames, false).RecentFrames);
+
+        now += 3001;
+        Assert.Null(frames.Read(60, out var stale));
+        Assert.Null(stale);
+        for (var i = 0; i < 29; ++i) frames.Add(50);
+        Assert.Null(LiveFpsObservation.Render(LiveFpsSource.LiveRender, "Next", null, frames, true).Evidence().TimelineSampleCount);
+        frames.SetEnabled(false);
+        frames.SetEnabled(true);
+        frames.Add(500);
+        Assert.Null(LiveFpsObservation.Render(LiveFpsSource.LiveRender, "Third", null, frames, true).Evidence().TimelineSampleCount);
+    }
+
+    [Fact]
     public void Desktop_evidence_has_no_process_or_synthetic_low_or_spikes()
     {
         var desktop = new LiveFpsObservation(LiveFpsSource.DesktopPresent, "previous",
@@ -274,6 +306,28 @@ public sealed class StutterEvidenceTests : IDisposable
         Assert.True(record.PerFrameAvailable);
         Assert.Equal(120, record.SampleCount);
         Assert.Equal(2, record.WindowSeconds);
+    }
+
+    [Fact]
+    public async Task Slow_frame_evidence_keeps_the_visible_spike_even_when_no_rate_can_be_computed()
+    {
+        var live = new LiveFrameWindow(() => 1);
+        live.SetEnabled(true);
+        for (var i = 0; i < 30; i++) live.Add(200);
+        live.Add(500);
+        var observation = LiveFpsObservation.Render(LiveFpsSource.LiveRender, "Game", "actual-game", live, true);
+        Assert.Null(observation.Rate);
+        Assert.NotNull(await StutterEvidence.CaptureAsync(observation.Evidence(), _sources));
+        var record = Assert.Single(StutterEvidence.ReadHistory().Records);
+        Assert.Equal(new double[] { 500 }, record.StutterFramesMs);
+        Assert.True(record.PerFrameAvailable);
+        Assert.Equal(200, record.MedianMs);
+        Assert.Equal(31, record.TimelineSampleCount);
+        Assert.False(record.FrameRateAvailable);
+        Assert.Null(record.WindowSeconds);
+        Assert.Null(record.SampleCount);
+        Assert.Equal(0, record.P1Low);
+        Assert.Equal(0, record.Fps);
     }
 
     [Fact]

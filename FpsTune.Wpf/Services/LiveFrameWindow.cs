@@ -4,15 +4,16 @@ namespace FpsTune.Wpf.Services;
 
 public sealed record LiveFpsSnapshot(int Samples, double WindowSeconds, double Fps, double P1Low, bool HasPerFrameMetrics = true);
 
-/// <summary>At most five seconds / 32768 frame times; allocated only while the HUD requests data.</summary>
+/// <summary>One ring for a five-second rate and a chronological frame tail, allocated on demand.</summary>
 internal sealed class LiveFrameWindow(Func<long>? milliseconds = null)
 {
     internal const int FreshMilliseconds = 3000;
+    internal const int MinFrames = 30;
     private const int Capacity = 32768;
     private readonly object _gate = new();
     private readonly Func<long> _milliseconds = milliseconds ?? (() => Environment.TickCount64);
     private double[]? _frames;
-    private int _start, _count;
+    private int _start, _count, _tailCount;
     private double _total;
     private long _lastFrame;
     private bool _enabled;
@@ -37,7 +38,7 @@ internal sealed class LiveFrameWindow(Func<long>? milliseconds = null)
 
     private void Reset()
     {
-        _start = _count = 0; _total = 0; _lastFrame = 0;
+        _start = _count = _tailCount = 0; _total = 0; _lastFrame = 0;
         _snapshot = null;
         _revision++;
     }
@@ -57,6 +58,9 @@ internal sealed class LiveFrameWindow(Func<long>? milliseconds = null)
                 if (_count == 0) _total = 0;
             }
             _frames[(_start + _count) % Capacity] = ms; _count++; _total += ms;
+            // Rate evictions advance _start but keep the same insertion position.
+            // Slow frames can span more than five seconds and still belong on the chart.
+            if (_tailCount < Capacity) _tailCount++;
             _lastFrame = now;
             _snapshot = null;
             _revision++;
@@ -73,12 +77,13 @@ internal sealed class LiveFrameWindow(Func<long>? milliseconds = null)
         double[] values; double total; int count; long revision;
         lock (_gate)
         {
-            if (!_enabled || _count < 30 || _milliseconds() - _lastFrame > FreshMilliseconds) return null;
+            if (!_enabled || _tailCount < MinFrames || _milliseconds() - _lastFrame > FreshMilliseconds) return null;
             if (recentCount > 0)
             {
-                recent = new double[Math.Min(recentCount, _count)];
+                recent = new double[Math.Min(recentCount, _tailCount)];
                 CopyTail(recent, recent.Length);
             }
+            if (_count < MinFrames) return null;
             if (_snapshot is not null) return _snapshot;
             revision = _revision;
             count = _count;
@@ -101,7 +106,7 @@ internal sealed class LiveFrameWindow(Func<long>? milliseconds = null)
 
     private void CopyTail(double[] destination, int length)
     {
-        var start = (_start + _count - length) % Capacity;
+        var start = (_start + _count + Capacity - length) % Capacity;
         var first = Math.Min(length, Capacity - start);
         Array.Copy(_frames!, start, destination, 0, first);
         if (first < length) Array.Copy(_frames!, 0, destination, first, length - first);

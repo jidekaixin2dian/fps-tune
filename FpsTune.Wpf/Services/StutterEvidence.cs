@@ -107,7 +107,8 @@ public static class StutterEvidence
                 BackgroundSampleSeconds = background.Window?.Seconds,
                 BackgroundAvailable = background.Window?.Available == true,
                 FrameRateAvailable = context.Fps > 0,
-                PerFrameAvailable = context.P1Low > 0 && context.Source is not ("desktop-present" or "none"),
+                PerFrameAvailable = (context.P1Low > 0 || context.TimelineSampleCount >= LiveFrameWindow.MinFrames)
+                    && context.Source is not ("desktop-present" or "none"),
                 SampleCount = context.SampleCount,
                 WindowSeconds = context.WindowSeconds,
                 TimelineSampleCount = context.TimelineSampleCount,

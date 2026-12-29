@@ -103,7 +103,7 @@ public sealed class SessionFpsRecorder
             : new(LiveFpsSource.None, null, null, reason);
     }
 
-    /// <summary>每收到一帧触发的钩子（0.5.0 M4：HUD 帧时间折线的数据源）。仅在采集进行中有事件。</summary>
+    /// <summary>每收到一帧触发的钩子。仅在采集进行中有事件。</summary>
     internal event Action<double>? FrameObserved;
     /// <summary>Fires when live stderr or early child exit changes the capture availability state.</summary>
     internal event Action? StateChanged;

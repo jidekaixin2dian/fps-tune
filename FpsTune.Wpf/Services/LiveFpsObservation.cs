@@ -16,11 +16,17 @@ internal readonly record struct LiveFpsObservation(
         return new(source, label, rate, ProcessName: process, RecentFrames: recent);
     }
 
+    private bool HasFrames => RecentFrames is { Length: >= LiveFrameWindow.MinFrames } || Rate?.HasPerFrameMetrics == true;
+
+    internal HudTimelineSnapshot? AnalyzeTimeline()
+        => Source is LiveFpsSource.SessionRender or LiveFpsSource.LiveRender
+            ? HudFrameTimeline.Analyze(RecentFrames) : null;
+
     internal (string GameName, string Source, string? TargetProcess, bool HasPerFrameStutter) Attribution
         => Source switch
         {
-            LiveFpsSource.SessionRender => (TargetName ?? "", "session-render", ProcessName, Rate?.HasPerFrameMetrics == true),
-            LiveFpsSource.LiveRender => (TargetName ?? "", "live-render", ProcessName, Rate?.HasPerFrameMetrics == true),
+            LiveFpsSource.SessionRender => (TargetName ?? "", "session-render", ProcessName, HasFrames),
+            LiveFpsSource.LiveRender => (TargetName ?? "", "live-render", ProcessName, HasFrames),
             LiveFpsSource.DesktopPresent => (Str.T("Str.HudDesktopSourceName"), "desktop-present", null, false),
             _ => ("", "none", null, false),
         };
@@ -28,10 +34,10 @@ internal readonly record struct LiveFpsObservation(
     internal StutterEvidenceContext Evidence()
     {
         var (name, source, process, perFrame) = Attribution;
-        var timeline = perFrame ? HudFrameTimeline.Analyze(RecentFrames) : null;
+        var timeline = AnalyzeTimeline();
         var spikes = timeline is null ? [] : timeline.StutterIndices.Select(i => timeline.Frames[i]).ToArray();
         return new(name, spikes, timeline?.MedianMs ?? 0, Source == LiveFpsSource.None ? 0 : Rate?.Fps ?? 0,
-            perFrame ? Rate!.P1Low : 0, source, process)
+            perFrame && Rate is { HasPerFrameMetrics: true } ? Rate.P1Low : 0, source, process)
         {
             WindowSeconds = Source == LiveFpsSource.None ? null : Rate?.WindowSeconds,
             SampleCount = Source == LiveFpsSource.None ? null : Rate?.Samples,

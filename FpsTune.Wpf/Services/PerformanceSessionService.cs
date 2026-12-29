@@ -68,7 +68,7 @@ public sealed class PerformanceSessionService : IDisposable
         && !string.IsNullOrWhiteSpace(_sessionGamePath)
         && _fpsRecorder is { IsAttached: false, UnavailableReasonKey: "Str.FpsReasonNoGameProcess" };
 
-    /// <summary>会话采集或独立 HUD 监视期间的逐帧钩子（0.5.0 M4：HUD 帧时间折线）。</summary>
+    /// <summary>会话采集或独立 HUD 监视期间的逐帧通知。折线与现场取证使用同一来源的窗口快照。</summary>
     public event Action<double>? FrameObserved;
     /// <summary>Fires whenever the active live FPS source or target changes so HUD clears stale frame timelines.</summary>
     public event Action? LiveFpsReset;
@@ -117,7 +117,7 @@ public sealed class PerformanceSessionService : IDisposable
             : _liveMonitor?.ReadObservation(includeFrames) ?? default;
 
     internal (string GameName, string Source, string? TargetProcess, bool HasPerFrameStutter) ResolveEvidenceAttribution()
-        => ReadObservation().Attribution;
+        => ReadObservation(includeFrames: true).Attribution;
 
     private void SyncStandaloneMonitor()
     {

@@ -17,10 +17,6 @@ public partial class PerformanceHudWindow : Window
     private readonly PerformanceSessionService _session;
     private readonly MetricsSampler _metrics;
     private readonly DispatcherTimer _ticker;
-    private readonly HudFrameTimeline _timeline = new();
-
-    /// <summary>帧时间缓冲（测试注入逐帧用；生产路径走 FrameObserved 钩子）。</summary>
-    internal HudFrameTimeline Timeline => _timeline;
     private MetricSample? _sample;
     private long _sampleReceived;
     private nint _handle;
@@ -72,39 +68,14 @@ public partial class PerformanceHudWindow : Window
         App.UpdateLiveMetrics();
     }
 
-    /// <summary>折线数据流：HUD 可见时才订阅逐帧钩子（关闭即零采样），并在来源切换时清空旧缓冲。</summary>
-    private void ObserveFrames(bool visible)
-    {
-        if (visible)
-        {
-            _session.FrameObserved += OnFrame;
-            _session.LiveFpsReset += OnLiveFpsReset;
-        }
-        else
-        {
-            _session.FrameObserved -= OnFrame;
-            _session.LiveFpsReset -= OnLiveFpsReset;
-        }
-        _timeline.Clear();
-        RenderTimeline(null);
-    }
-
-    private void OnFrame(double ms) => _timeline.Append(ms);
-
-    private void OnLiveFpsReset()
-    {
-        _timeline.Clear();
-        if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke(() => { RenderTimeline(null); Refresh(); }); return; }
-        RenderTimeline(null);
-        Refresh();
-    }
     private void Observe(bool visible)
     {
         if (_observing == visible) return;
         _observing = visible;
-        ObserveFrames(visible);
+        RenderTimeline(null);
         if (visible)
         {
+            _session.LiveFpsReset += Refresh;
             _metrics.Sampled += OnSample; _session.StateChanged += Refresh; ThemeManager.ThemeApplied += OnThemeApplied;
             if (_metrics.Buffer.LastOrDefault() is { } latest)
             {
@@ -112,7 +83,12 @@ public partial class PerformanceHudWindow : Window
                 if (age >= TimeSpan.Zero && age.TotalMilliseconds <= Math.Max(5000, _metrics.Interval.TotalMilliseconds * 2)) OnSample(latest);
             }
         }
-        else { _metrics.Sampled -= OnSample; _session.StateChanged -= Refresh; ThemeManager.ThemeApplied -= OnThemeApplied; _sample = null; }
+        else
+        {
+            _session.LiveFpsReset -= Refresh;
+            _metrics.Sampled -= OnSample; _session.StateChanged -= Refresh; ThemeManager.ThemeApplied -= OnThemeApplied;
+            _sample = null;
+        }
     }
 
     private void OnThemeApplied()
@@ -145,7 +121,9 @@ public partial class PerformanceHudWindow : Window
         MemoryText.Text = Str.T("Str.HudRam", Percent(current?.MemoryPercent));
         VramText.Text = Str.T("Str.HudVram", vram);
         var compact = HudLayout.For(_appearance.Layout).Compact;
-        var observation = _session.ReadObservation();
+        // The graph and evidence share the same source-bound tail. A desktop fallback
+        // or target change cannot leave the previous game's spikes beside a new rate.
+        var observation = _session.ReadObservation(includeFrames: !compact);
         var fps = observation.Rate;
         var source = observation.Source;
         FpsLabel.Text = source switch
@@ -156,7 +134,7 @@ public partial class PerformanceHudWindow : Window
         };
         FpsText.Text = fps is null ? "—" : fps.Fps.ToString("F0");
         LowText.Text = fps is { HasPerFrameMetrics: true } ? fps.P1Low.ToString("F0") : "—";
-        RenderTimeline(_timeline.Analyze());
+        RenderTimeline(observation.AnalyzeTimeline());
 
         var waitingAttach = _session.IsWaitingForGameAttach;
         var noGameSelected = _session.IsRunning && !waitingAttach

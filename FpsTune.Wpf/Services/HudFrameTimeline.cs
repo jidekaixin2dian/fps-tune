@@ -52,7 +52,7 @@ public sealed class HudFrameTimeline
         double[] frames;
         lock (_gate)
         {
-            if (_count < 30 || _milliseconds() - _lastFrame > LiveFrameWindow.FreshMilliseconds) return null;
+            if (_count < LiveFrameWindow.MinFrames || _milliseconds() - _lastFrame > LiveFrameWindow.FreshMilliseconds) return null;
             frames = new double[_count];
             var start = _count == WindowFrames ? _next : 0;
             var first = Math.Min(_count, WindowFrames - start);
@@ -64,7 +64,7 @@ public sealed class HudFrameTimeline
 
     internal static HudTimelineSnapshot? Analyze(double[]? frames)
     {
-        if (frames is not { Length: >= 30 }) return null;
+        if (frames is not { Length: >= LiveFrameWindow.MinFrames }) return null;
         var sorted = frames.ToArray();
         Array.Sort(sorted);
         var median = sorted.Length % 2 == 1
