@@ -3389,13 +3389,13 @@ DNS：{3} · 解析地址：{4}</s:String>
     <s:String x:Key="Str.PageTipBackup">要撤销某一项，在改动总览里点「还原此项」。要恢复所有模块，请用「还原全部」。</s:String>
     <s:String x:Key="Str.PageTipTools">集合了内存清理、DPC 延迟排查、磁盘与网络检测等实用工具，不用开游戏也能随时排查电脑状态。</s:String>
     <s:String x:Key="Str.PageTipSettings">在这里调整深浅主题、开机自启、关闭进托盘、全局快捷键和游戏自动化选项，改动自动保存。</s:String>
-    <s:String x:Key="Str.TourBadge">新版引导 · {0} / {1}</s:String>
+    <s:String x:Key="Str.TourBadge">新手教程 · {0} / {1}</s:String>
     <s:String x:Key="Str.TourSkip">跳过引导</s:String>
     <s:String x:Key="Str.TourPrev">上一步</s:String>
     <s:String x:Key="Str.TourNext">下一步</s:String>
     <s:String x:Key="Str.TourFinish">开始使用</s:String>
-    <s:String x:Key="Str.TourStep1Title">新版帧律已就绪</s:String>
-    <s:String x:Key="Str.TourStep1Body">界面已全面升级为全新蓝图风格，所有功能都归整到了底部 6 个大按钮，不再需要去「全部功能」里翻找。</s:String>
+    <s:String x:Key="Str.TourStep1Title">从控制台开始</s:String>
+    <s:String x:Key="Str.TourStep1Body">先花一分钟看看常用功能在哪儿。也可以直接跳过，以后想再看，点右上角「更多」里的「新手教程」。</s:String>
     <s:String x:Key="Str.TourStep2Title">控制台主页与一键整理内存</s:String>
     <s:String x:Key="Str.TourStep2Body">这里一眼看清硬件配置、体检瓶颈和实时负载；不用开游戏也能直接点「一键整理内存」，开打前点「开局准备」一次就绪。</s:String>
     <s:String x:Key="Str.TourStep3Title">游戏库：管理、调校与掉帧修复</s:String>

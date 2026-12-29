@@ -2,6 +2,11 @@
 
 此文件记录功能、行为和兼容性变化。版本号采用 `主版本.次版本.修订版本`。
 
+## 未发布 / Unreleased
+
+- 看完或跳过新手教程后，升级不再自动重播。想再看时，打开「更多」里的「新手教程」。每个版本的更新说明仍会单独显示。
+- Once you finish or skip the tutorial, updates no longer restart it. You can replay it from the More menu. Release notes still appear separately.
+
 ## [2.0.1] — 2026-12-29
 
 - **帧率与录制**。悬浮窗与录制共用画面来源筛选和 1% Low 算法。单个画面来源暂时缺少显示时间时，可使用渲染帧时间。检测到多个活跃来源时停止统计 FPS，硬件指标继续记录。

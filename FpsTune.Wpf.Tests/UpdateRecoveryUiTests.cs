@@ -16,6 +16,53 @@ namespace FpsTune.Wpf.Tests;
 public sealed class UpdateRecoveryUiTests
 {
     [Fact]
+    public void Upgrading_preserves_tour_dismissal_and_allows_manual_replay()
+    {
+        if (Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") != "1")
+        {
+            DlssFeedbackTests.RunIsolated(testType: typeof(UpdateRecoveryUiTests));
+            return;
+        }
+        ReadabilityAndFramesUiTests.RunUi((application, _) =>
+        {
+            var owner = new MainWindow { Width = 1180, Height = 720 };
+            application.MainWindow = owner;
+            DlssFeedbackTests.PrepareBackgroundWindow(owner);
+            owner.Show();
+            try
+            {
+                var tour = Assert.IsType<OnboardingTourOverlay>(owner.FindName("TourOverlay"));
+                owner.ShowStartupVersionIntro();
+                Assert.True(tour.IsActive);
+                var skip = Assert.IsType<Button>(tour.FindName("SkipButton"));
+                skip.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                SettingsService.Load();
+                Assert.Equal(UpdateService.DisplayVersion, SettingsService.Current.TourSeenVersion);
+
+                // Simulate an upgrade from a profile that already dismissed the tutorial.
+                SettingsService.Current.TourSeenVersion = "0.9.4";
+                SettingsService.Save(SettingsService.Current);
+                SettingsService.Load();
+                owner.ShowStartupVersionIntro();
+                Assert.False(tour.IsActive);
+                Assert.Equal("0.9.4", SettingsService.Current.TourSeenVersion);
+
+                var replay = Assert.IsType<MenuItem>(owner.FindName("GuideMenuItem"));
+                replay.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                Assert.True(tour.IsActive);
+                var next = Assert.IsType<Button>(tour.FindName("NextButton"));
+                for (var i = 0; i < 7; i++) next.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Assert.False(tour.IsActive);
+                SettingsService.Load();
+                Assert.Equal(UpdateService.DisplayVersion, SettingsService.Current.TourSeenVersion);
+                owner.ShowStartupVersionIntro();
+                Assert.False(tour.IsActive);
+            }
+            finally { owner.Close(); }
+        });
+    }
+
+    [Fact]
     public void Startup_version_notes_close_before_the_tour_and_english_uses_chinese_for_new_keys()
     {
         if (Environment.GetEnvironmentVariable("FPSTUNE_DLSS_UI_TEST_CHILD") != "1")

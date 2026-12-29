@@ -130,7 +130,7 @@ public partial class MainWindow
         }
     }
 
-    // ---------- 版本升级大新手引导（聚光灯高亮） ----------
+    // ---------- 更新说明与首次使用引导 ----------
 
     private Action? _deferredStartupVersionIntro;
 
@@ -146,7 +146,7 @@ public partial class MainWindow
         catch { /* 弹窗失败不影响主界面，下次启动还会再试。 */ }
         if (IsVisible) showWarnings?.Invoke();
         if (!IsLoaded || !IsVisible) return;
-        if (!string.Equals(SettingsService.Current.TourSeenVersion, UpdateService.DisplayVersion, StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(SettingsService.Current.TourSeenVersion))
             StartOnboardingTour(afterFinish: ContinueStartupChecks);
         else ContinueStartupChecks();
 
