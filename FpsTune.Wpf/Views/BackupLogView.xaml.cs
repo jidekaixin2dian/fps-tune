@@ -202,20 +202,12 @@ public partial class BackupLogView : UserControl
         string message;
         try
         {
-            var file = Path.Combine(_backupDir, source.BackupFileName);
-            var result = await Task.Run(() =>
-            {
-                using var gate = SystemMutationGate.Acquire();
-                ChangeAudit.VerifyAuditTarget(source, BackupService.ReadRecords(file, requireLocalOrigin: true));
-                return BackupService.RestoreOperationBackup(file, [source.ItemId]);
-            });
-            var definition = OptimizationCatalog.Items.First(i => i.Id == source.ItemId);
+            var (definition, result) = await Task.Run(() => NativeOptimizationEngine.RestoreAuditItem(source, _backupDir));
             message = result.Failures.Count > 0 ? PrivacyScrub.Sanitize(string.Join(Environment.NewLine, result.Failures))
                 : result.Restored.Count == 0 ? Str.T("Str.AuditNothing")
                 : Str.T(definition.Reboot ? "Str.AuditDoneReboot" : "Str.AuditDoneOne", model.Title);
             if (result.Restored.Count > 0)
             {
-                GainArchiveService.MarkRestoredFromResults(result.Restored, result.Failures);
                 var game = AppState.GamePath;
                 (bool Optimized, string Current) state;
                 try { state = await Task.Run(() => DetectionService.GetItemState(definition, game)); }
@@ -226,8 +218,9 @@ public partial class BackupLogView : UserControl
             }
         }
         catch (Exception ex) { message = PrivacyScrub.Sanitize(ex.Message); }
-        await Task.WhenAll(RefreshBackupListAsync(), RefreshAuditAsync());
-        IsEnabled = true;
+        try { await Task.WhenAll(RefreshBackupListAsync(), RefreshAuditAsync()); }
+        catch (Exception ex) { FailureLog.Record("backup.refresh-after-restore", ex); }
+        finally { IsEnabled = true; }
         AuditFeedback.Text = StatusText.Text = LogBox.Text = message;
         AuditFeedback.Visibility = Visibility.Visible;
         AuditFeedback.BringIntoView();

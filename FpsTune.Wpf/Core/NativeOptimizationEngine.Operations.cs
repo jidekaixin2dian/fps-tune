@@ -17,6 +17,28 @@ public static partial class NativeOptimizationEngine
     internal static IReadOnlyList<string> GetPresetIds(string preset)
         => OptimizationCatalog.ResolvePreset(preset);
 
+    /// <summary>仅在用户确认后调用。恢复完成后先同步凭证，再由界面单独刷新实时状态。</summary>
+    internal static (OptimizationItemDefinition Definition, BackupService.RestoreAllResult Result)
+        RestoreAuditItem(ChangeAuditRow source, string directory)
+    {
+        var definition = OptimizationCatalog.MetadataFor(source.ItemId)
+            ?? throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+        if (string.IsNullOrWhiteSpace(source.BackupFileName) || Path.GetFileName(source.BackupFileName) != source.BackupFileName)
+            throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+        if ((source.RequiresAdmin || definition.Admin) && !AdminHelper.IsAdministrator())
+            throw new UnauthorizedAccessException(Str.T("Str.RestoreNeedsAdminBody"));
+        var file = Path.Combine(directory, source.BackupFileName);
+        BackupService.RestoreAllResult result;
+        using (SystemMutationGate.Acquire())
+        {
+            ChangeAudit.VerifyAuditTarget(source, BackupService.ReadRecords(file, requireLocalOrigin: true));
+            result = BackupService.RestoreOperationBackup(file, [source.ItemId]);
+        }
+        if (result.Restored.Count > 0)
+            GainArchiveService.MarkRestoredFromResults(result.Restored, result.Failures);
+        return (definition, result);
+    }
+
     public static Task<RunResult> RestoreAsync()
         => Task.Run(() =>
         {

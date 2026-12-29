@@ -66,6 +66,51 @@ public sealed class BackupRecoveryBundleTests : IDisposable
     }
 
     [Fact]
+    public void Restoring_an_audit_item_marks_its_gain_receipt_even_if_machine_probes_fail()
+    {
+        var file = Pending();
+        BackupService.CompleteCapture(file, new("transparency-off", "", true, true, false, "ok"));
+        GainArchiveService.Append(new GainArchiveEntry("game.exe", DateTimeOffset.Now, ["transparency-off"],
+            "keep", 100, 105, 5, 4, 6, 2, -3, 6, 6, 60, file, false, "test"));
+        var original = File.ReadAllBytes(file);
+        var before = NativePowerOverlay.SupportedOverride;
+        try
+        {
+            NativePowerOverlay.SupportedOverride = () => throw new IOException("unrelated power key changed");
+            OptimizationCatalog.Invalidate();
+            var row = Assert.Single(ChangeAudit.CollectPending());
+            var directory = Path.GetDirectoryName(file)!;
+            var admin = AdminHelper.IsAdministratorOverride;
+            try
+            {
+                AdminHelper.IsAdministratorOverride = () => false;
+                Assert.Throws<UnauthorizedAccessException>(() =>
+                    NativeOptimizationEngine.RestoreAuditItem(row with { RequiresAdmin = true }, directory));
+            }
+            finally { AdminHelper.IsAdministratorOverride = admin; }
+            Assert.Throws<BackupCompatibilityException>(() =>
+                NativeOptimizationEngine.RestoreAuditItem(row with { BackupFileName = "../different.json" }, directory));
+            Assert.Throws<BackupCompatibilityException>(() =>
+                NativeOptimizationEngine.RestoreAuditItem(row with { Kind = "power-plan" }, directory));
+            Assert.Equal(original, File.ReadAllBytes(file));
+            Assert.False(Assert.Single(GainArchiveService.Load().Entries).RolledBack);
+            Assert.Equal(0, _restores);
+            var (definition, result) = NativeOptimizationEngine.RestoreAuditItem(row, directory);
+            Assert.Equal(row.ItemId, definition.Id);
+            Assert.Empty(result.Failures);
+            Assert.Equal(row.ItemId, Assert.Single(result.Restored).Id);
+            Assert.Equal(1, _restores);
+            Assert.True(File.Exists(file + ".restored"));
+            Assert.True(Assert.Single(GainArchiveService.Load().Entries).RolledBack);
+        }
+        finally
+        {
+            NativePowerOverlay.SupportedOverride = before;
+            OptimizationCatalog.Invalidate();
+        }
+    }
+
+    [Fact]
     public void Change_audit_preserves_the_backup_when_the_target_or_an_unrelated_probe_fails()
     {
         var file = Pending();
