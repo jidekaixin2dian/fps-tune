@@ -59,6 +59,8 @@ public sealed class CaptureOrchestratorTests : IDisposable
         // 注入即接管：不触发真实解压与真实进程查找。
         CaptureOrchestrator.PresentMonOverride = () => Path.Combine(_root, "pm.exe");
         CaptureOrchestrator.FindProcessOverride = (_, _, _) => Process.GetCurrentProcess();
+        CaptureOrchestrator.TargetInstanceOverride = pid => pid == Environment.ProcessId
+            ? (Path.Combine(_root, "fixture.exe"), 42L, 1u) : null;
     }
 
     private void UseFrameSampler(int frames = 90, string header = "msBetweenPresents,msInPresentAPI") =>
@@ -528,16 +530,45 @@ public sealed class CaptureOrchestratorTests : IDisposable
             return new PresentMonSampler.CaptureOutcome(true);
         };
 
-        var first = CaptureOrchestrator.CaptureAsync(
-            new CaptureRequest("test-target", DurationSec: 1), CancellationToken.None);
-        await inGate.Task; // 第一个已持闸并进入采样
-        var second = await CaptureOrchestrator.CaptureAsync(
-            new CaptureRequest("test-target", DurationSec: 1), CancellationToken.None);
-        release.SetResult();
-        var firstResult = await first;
-
-        Assert.Equal("busy", second.ReasonCode);
+        CaptureOrchestrator.GpuReadOverride = GpuSnapshot;
+        CaptureOrchestrator.MetricsFactoryOverride = () => new(null, 1,
+            () => new(DateTime.Now, 10, 20, null, null, null));
+        var request = new CaptureRequest("test-target", DurationSec: 1);
+        var first = CaptureOrchestrator.CaptureAsync(request, CancellationToken.None);
+        try
+        {
+            // Preparation can fail before the sampler is entered. Surface that failure immediately.
+            if (await Task.WhenAny(inGate.Task, first).WaitAsync(TimeSpan.FromSeconds(5)) == first)
+                Assert.Fail("First capture ended before entering the sampler: " + (await first).Error);
+            var second = await CaptureOrchestrator.CaptureAsync(request, CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal("busy", second.ReasonCode);
+        }
+        finally { release.TrySetResult(); }
+        var firstResult = await first.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Null(firstResult.Error);
+    }
+
+    [Fact]
+    public async Task Fallback_context_cannot_extend_past_actual_trace_duration()
+    {
+        UseDefaultInjection();
+        var start = DateTimeOffset.UtcNow;
+        CaptureOrchestrator.GpuReadOverride = () => GpuSnapshot() with { At = start.AddMilliseconds(750) };
+        CaptureOrchestrator.SamplerOverride = (_, _, _, _, csv, _) =>
+        {
+            WriteFrameCsv(csv);
+            return Task.FromResult(new PresentMonSampler.CaptureOutcome(true)
+                { SampleStartedAt = start, SampleElapsedMs = 500 });
+        };
+        var run = await CaptureOrchestrator.CaptureAsync(
+            new("fixture", DurationSec: 1, IncludeBackground: false, IncludeResourceTimeline: true), default);
+
+        Assert.Null(run.Error);
+        Assert.Equal(500, run.SampleElapsedMs);
+        Assert.Null(run.ResourceTimelineAligned);
+        Assert.Null(run.Gpu);
+        Assert.Null(run.GpuTimeline);
     }
 
     [Fact]

@@ -60,6 +60,18 @@ public sealed class AsyncMetricsTests
         });
 
     [Fact]
+    public Task Async_request_from_worker_uses_the_existing_owner_dispatcher()
+        => OnDispatcher(async () =>
+        {
+            var owner = Environment.CurrentManagedThreadId;
+            using var sampler = new MetricsSampler(null, 2, Sample);
+            var callback = -1;
+            sampler.Sampled += _ => callback = Environment.CurrentManagedThreadId;
+            await Task.Run(sampler.SampleOnceAsync).WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(owner, callback);
+        });
+
+    [Fact]
     public Task Stop_invalidates_pending_sample_but_allows_later_sampling()
         => OnDispatcher(async () =>
         {

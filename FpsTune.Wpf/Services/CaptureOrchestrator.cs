@@ -336,7 +336,8 @@ public static class CaptureOrchestrator
 
                 // Windows Stopwatch and PresentMon's CPUStartQPCTime use the same system clock.
                 // Relative CSV timestamps and older traces can still carry raw context, without a matched timeline.
-                var window = new ProbeWindow(sampleStarted, seconds * 1000d);
+                // A shorter successful attempt must not admit context from after its actual end.
+                var window = new ProbeWindow(sampleStarted, Math.Min(sampleElapsed, seconds * 1000d));
                 if (request.IncludeResourceTimeline && series is { QpcOriginMs: { } origin, SpanMs: var span }
                     && origin >= traceStartMs - 1000 && origin + span <= traceEndMs + 50)
                     window = new(sampleStarted, span, origin);

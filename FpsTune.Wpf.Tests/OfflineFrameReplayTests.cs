@@ -67,6 +67,7 @@ public sealed class OfflineFrameReplayTests
         using var scope = new CaptureOrchestratorTests();
         CaptureOrchestrator.PresentMonOverride = () => "offline";
         CaptureOrchestrator.FindProcessOverride = (_, _, _) => Process.GetCurrentProcess();
+        CaptureOrchestrator.TargetInstanceOverride = pid => pid == Environment.ProcessId ? ("app.exe", 42L, 1u) : null;
         CaptureOrchestrator.SamplerOverride = (_, pid, _, seconds, path, _) =>
         {
             Assert.Equal(60, seconds);

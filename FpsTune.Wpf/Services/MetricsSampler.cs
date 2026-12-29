@@ -30,7 +30,9 @@ public sealed class MetricsSampler : IDisposable
     private readonly Dictionary<string, string> _unavailable = new();
     private IReadOnlyDictionary<string, string> _publishedReasons = new Dictionary<string, string>();
     private readonly object _counterGate = new();
-    private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
+    private readonly object _publicationGate = new();
+    // Capture/diagnostics call SampleOnce on pooled threads. Only a UI consumer needs a dispatcher.
+    private Dispatcher? _dispatcher = OperatingSystem.IsWindows() ? Dispatcher.FromThread(Thread.CurrentThread) : null;
     private readonly Func<MetricSample>? _readOverride;
     private int _sampling;
     private int _generation;
@@ -92,6 +94,7 @@ public sealed class MetricsSampler : IDisposable
         if (_timer is null)
         {
             var timer = new DispatcherTimer { Interval = _interval };
+            _dispatcher = timer.Dispatcher;
             timer.Tick += async (_, _) => await SampleOnceAsync();
             _timer = timer;
         }
@@ -125,6 +128,7 @@ public sealed class MetricsSampler : IDisposable
         var generation = Volatile.Read(ref _generation);
         try
         {
+            var dispatcher = _dispatcher ??= Dispatcher.CurrentDispatcher;
             var result = await Task.Run(() =>
             {
                 lock (_counterGate)
@@ -134,14 +138,14 @@ public sealed class MetricsSampler : IDisposable
                     return ((MetricSample?)ReadSample(), new Dictionary<string, string>(_unavailable));
                 }
             }).ConfigureAwait(false);
-            if (result.Item1 is null || _dispatcher.HasShutdownStarted) return;
-            await _dispatcher.InvokeAsync(() =>
+            if (result.Item1 is null || dispatcher.HasShutdownStarted) return;
+            await dispatcher.InvokeAsync(() =>
             {
                 if (Volatile.Read(ref _disposed) == 0 && generation == Volatile.Read(ref _generation))
                     Publish(result.Item1, result.Item2);
             });
         }
-        catch (OperationCanceledException) when (_dispatcher.HasShutdownStarted) { }
+        catch (OperationCanceledException) when (_dispatcher?.HasShutdownStarted == true) { }
         finally { Interlocked.Exchange(ref _sampling, 0); }
     }
 
@@ -168,23 +172,28 @@ public sealed class MetricsSampler : IDisposable
 
     private void Publish(MetricSample sample, IReadOnlyDictionary<string, string> reasons)
     {
-        _publishedReasons = reasons;
-        _publishedVramTotal = sample.VramTotalBytes;
-        _buffer.Add(sample);
-        while (_buffer.Count > _capacity)
-            _buffer.RemoveAt(0);
-
-        try
+        // Dispose must not wait on the driver lock. Serialize just the short commit with disposal.
+        lock (_publicationGate)
         {
-            Sampled?.Invoke(sample);
+            if (Volatile.Read(ref _disposed) != 0) return;
+            _publishedReasons = reasons;
+            _publishedVramTotal = sample.VramTotalBytes;
+            _buffer.Add(sample);
+            if (_buffer.Count > _capacity) _buffer.RemoveAt(0);
         }
-        catch
+
+        foreach (var subscriber in Delegate.EnumerateInvocationList(Sampled))
         {
-            // 订阅方异常不应中断采样循环，也不应把 listener 伪装成缺失指标。
+            if (Volatile.Read(ref _disposed) != 0) break;
+            try { subscriber(sample); }
+            catch { /* A failing preview must not starve the remaining consumers. */ }
         }
     }
 
-    public void ClearBuffer() => _buffer.Clear();
+    public void ClearBuffer()
+    {
+        lock (_publicationGate) _buffer.Clear();
+    }
 
     public void Dispose()
     {
@@ -192,8 +201,12 @@ public sealed class MetricsSampler : IDisposable
             return;
         Stop();
         Sampled = null;
-        _buffer.Clear();
-        _publishedReasons = new Dictionary<string, string>();
+        lock (_publicationGate)
+        {
+            _buffer.Clear();
+            _publishedReasons = new Dictionary<string, string>();
+            _publishedVramTotal = null;
+        }
         // 不能在 UI 线程等待一次慢的驱动查询结束；计数器只在后台锁内释放。
         _ = Task.Run(() =>
         {
