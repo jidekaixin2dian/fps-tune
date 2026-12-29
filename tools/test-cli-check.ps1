@@ -23,6 +23,15 @@ $reply = Invoke-Fixture '[Console]::Error.Write("x" * 100000); ''{"ok":true}'''
 if (($reply | ConvertFrom-Json).ok -isnot [bool]) { throw 'Legacy output was lost.' }
 
 . (Join-Path $PSScriptRoot 'cli-contract.ps1')
+$probe = [Diagnostics.ProcessStartInfo]::new()
+$probe.FileName = $hostExe
+$probe.Arguments = '-NoProfile -NonInteractive -Command "[Console]::Error.Write(''Inno Setup Command-Line Compiler''); exit 1"'
+$reply = Invoke-BoundedProbe -StartInfo $probe -Label 'compiler help' -TimeoutSeconds 15
+if ($reply.ExitCode -ne 1 -or $reply.ErrorText -notmatch 'Inno Setup.*Command-Line Compiler') {
+    throw 'Lost a compiler help reply on the error stream.'
+}
+$probe.Arguments = '-NoProfile -NonInteractive -Command "Start-Sleep -Seconds 30"'
+Assert-Rejected { Invoke-BoundedProbe -StartInfo $probe -Label 'compiler help' -TimeoutSeconds 1 } 'compiler help timed out'
 $root = Split-Path -Parent $PSScriptRoot
 $version = Get-ProductVersion -Root $root
 $detect = [ordered]@{

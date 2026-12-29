@@ -41,25 +41,15 @@ if (-not $iscc) {
 $iscc = (Get-Item -LiteralPath $iscc).FullName
 Write-Host "Using Inno Setup: $iscc"
 try {
-    $probe = New-Object System.Diagnostics.Process
-    $probe.StartInfo.FileName = $iscc
-    $probe.StartInfo.Arguments = '/?'
-    $probe.StartInfo.UseShellExecute = $false
-    $probe.StartInfo.CreateNoWindow = $true
-    $probe.StartInfo.RedirectStandardOutput = $true
-    $probe.StartInfo.RedirectStandardError = $true
-    [void]$probe.Start()
-    $stdout = $probe.StandardOutput.ReadToEndAsync()
-    $stderr = $probe.StandardError.ReadToEndAsync()
-    $probe.WaitForExit()
-    $compilerHelp = $stdout.Result + $stderr.Result
-    $compilerExit = $probe.ExitCode
+    $probe = [Diagnostics.ProcessStartInfo]::new()
+    $probe.FileName = $iscc
+    $probe.Arguments = '/?'
+    $help = Invoke-BoundedProbe -StartInfo $probe -Label 'ISCC.exe help' -TimeoutSeconds 30
+    $compilerHelp = $help.OutputText + $help.ErrorText
+    $compilerExit = $help.ExitCode
 }
 catch {
-    throw "ISCC.exe exists at '$iscc', but could not be started. Details: $($_.Exception.Message)"
-}
-finally {
-    if ($probe) { $probe.Dispose() }
+    throw "ISCC.exe probe failed at '$iscc'. Details: $($_.Exception.Message)"
 }
 if ($compilerExit -notin @(0, 1) -or ($compilerHelp -join "`n") -notmatch 'Inno Setup.*Command-Line Compiler') {
     throw "ISCC.exe probe failed (exit=$compilerExit): $compilerHelp"

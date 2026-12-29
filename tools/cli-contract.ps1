@@ -1,4 +1,47 @@
 #Requires -Version 5.1
+# Use one deadline for the child and both redirected streams. A descendant may have
+# inherited a pipe. The caller validates the tool-specific exit code and response.
+function Invoke-BoundedProbe {
+    param(
+        [Parameter(Mandatory)][Diagnostics.ProcessStartInfo]$StartInfo,
+        [Parameter(Mandatory)][string]$Label,
+        [Parameter(Mandatory)][ValidateRange(1,600)][int]$TimeoutSeconds
+    )
+    $StartInfo.UseShellExecute = $false
+    $StartInfo.CreateNoWindow = $true
+    $StartInfo.RedirectStandardOutput = $true
+    $StartInfo.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::new()
+    $process.StartInfo = $StartInfo
+    try {
+        $timeout = $TimeoutSeconds * 1000
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        if (!$process.Start()) { throw "$label did not start." }
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $remaining = [Math]::Max(0, [int]($timeout - $clock.ElapsedMilliseconds))
+        if (!$process.WaitForExit($remaining)) {
+            if (!$process.HasExited) {
+                try {
+                    if ($PSVersionTable.PSEdition -eq 'Core' -and $PSVersionTable.PSVersion.Major -ge 7) { $process.Kill($true) }
+                    else { $process.Kill() }
+                }
+                catch { if (!$process.HasExited) { throw } }
+                if (!$process.WaitForExit(5000)) { throw "$label timed out and could not be stopped." }
+            }
+            throw "$label timed out after $TimeoutSeconds seconds."
+        }
+        $remaining = [Math]::Max(0, [int]($timeout - $clock.ElapsedMilliseconds))
+        if (![Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($stdout, $stderr), $remaining)) {
+            throw "$label timed out draining redirected output."
+        }
+        $output = $stdout.GetAwaiter().GetResult()
+        $errors = $stderr.GetAwaiter().GetResult()
+        return [pscustomobject]@{ ExitCode = $process.ExitCode; OutputText = $output; ErrorText = $errors }
+    }
+    finally { $process.Dispose() }
+}
+
 # The machine protocol uses the numeric prefix. The human version also carries the prerelease suffix.
 function Get-ProductVersion {
     param([string]$Root)

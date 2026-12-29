@@ -113,7 +113,7 @@ jobs:
           $homeTab = New-Object System.Windows.Automation.PropertyCondition($element::AutomationIdProperty, 'DockHome')
           $app = Start-Process $exe -PassThru
           try {
-            $limit = [DateTime]::UtcNow.AddSeconds(75)
+            $elapsed = [Diagnostics.Stopwatch]::StartNew()
             do {
               Start-Sleep -Milliseconds 500
               $app.Refresh()
@@ -124,11 +124,15 @@ jobs:
                 $tab = $window.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $homeTab)
                 if ($tab -and -not $tab.Current.IsOffscreen) { break }
               } catch [System.Windows.Automation.ElementNotAvailableException] { continue }
-            } while ([DateTime]::UtcNow -lt $limit)
+            } while ($elapsed.Elapsed.TotalSeconds -lt 75)
             if (-not $tab -or $tab.Current.IsOffscreen) { throw 'Home tab did not appear in the installed app.' }
             Write-Host "Offline setup passed; installed app opened its home tab: $($tab.Current.Name)"
           } finally {
-            if (-not $app.HasExited) { $app.Kill(); $app.WaitForExit() }
+            if (-not $app.HasExited) {
+              $app.Kill()
+              if (-not $app.WaitForExit(5000)) { throw 'Installed test application did not exit.' }
+            }
+            $app.Dispose()
           }
 
       - name: Upload artifact
