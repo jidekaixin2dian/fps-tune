@@ -309,11 +309,11 @@ public static partial class BackupService
             {
                 try
                 {
-                    VerifyRestorableState(record);
                     // 逆序执行到此处时，同批的电源细项已经还原。指纹不符时尚未写系统，不留未决标记。
                     if (record.Kind == "power-plan" && record.CreatedPlanGuid is { } plan &&
                         (record.CreatedPlanFingerprint is null || NativePowerSettings.Fingerprint(plan) != record.CreatedPlanFingerprint))
                         throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+                    VerifyRestorableState(record);
                 }
                 catch (Exception ex) { result.Failures.Add($"{fileName} / {record.Id}: {ex.Message}"); continue; }
                 var recordIndex = records.IndexOf(record);
@@ -536,14 +536,25 @@ public static partial class BackupService
         if (string.IsNullOrWhiteSpace(r.OldActiveGuid))
             throw new InvalidOperationException("备份缺少原电源计划 GUID");
 
-        EnsureNativeSuccess(
-            NativeSystem.Run("powercfg.exe", "-setactive", r.OldActiveGuid),
-            "还原原电源计划");
+        // A switch may already have taken effect even if its reply was lost.
+        // Check again after publishing the journal and do not repeat that write.
+        var active = NativePowerSettings.RequireActiveGuid();
+        if (!active.Equals(r.OldActiveGuid, StringComparison.OrdinalIgnoreCase))
+        {
+            if (r.CreatedPlanGuid is not null &&
+                (!active.Equals(r.CreatedPlanGuid, StringComparison.OrdinalIgnoreCase) ||
+                 !active.Equals(r.PostActiveGuid, StringComparison.OrdinalIgnoreCase)))
+                throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
+            EnsureNativeSuccess(
+                NativeSystem.Run("powercfg.exe", "-setactive", r.OldActiveGuid),
+                "还原原电源计划");
+        }
         if (!string.Equals(NativePowerSettings.RequireActiveGuid(), r.OldActiveGuid, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException(Str.T("Str.PowerBackupTargetInvalid"));
         if (r.CreatedPlanGuid is not null)
         {
-            if (NativePowerSettings.Fingerprint(r.CreatedPlanGuid) != r.CreatedPlanFingerprint)
+            if (NativePowerSettings.Fingerprint(r.CreatedPlanGuid) != r.CreatedPlanFingerprint ||
+                !NativePowerSettings.RequireActiveGuid().Equals(r.OldActiveGuid, StringComparison.OrdinalIgnoreCase))
                 throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
             EnsureNativeSuccess(NativeSystem.Run("powercfg.exe", "-delete", r.CreatedPlanGuid), Str.T("Str.PowerRestoreSetting"));
         }

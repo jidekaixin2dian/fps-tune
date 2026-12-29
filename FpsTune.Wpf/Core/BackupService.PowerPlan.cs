@@ -15,7 +15,7 @@ public static partial class BackupService
 
     // Only the in-memory proposal changes here. Confirmation rebuilds the proposal
     // from disk and from fresh probes, and archives the original receipt and journal.
-    private static string ReviewPowerPlan(BackupRecord record, string created, bool marked, string file,
+    private static (string Summary, string Active) ReviewPowerPlan(BackupRecord record, string created, bool marked, string file,
         byte[] original, Func<IReadOnlyList<Guid>> powerPlans)
     {
         var active = NativePowerSettings.RequireActiveGuid();
@@ -36,7 +36,7 @@ public static partial class BackupService
                 throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
             record.Restored = true;
             if (!marked) record.MutationState = "unchanged";
-            return Str.T("Str.RecoveryReviewPlanAbsent", active, created);
+            return (Str.T("Str.RecoveryReviewPlanAbsent", active, created), active);
         }
 
         if (record.CreatedPlanFingerprint is { } expected)
@@ -54,9 +54,14 @@ public static partial class BackupService
                 throw new BackupCompatibilityException(Str.T("Str.BackupTargetChanged"));
             record.CreatedPlanFingerprint = current;
         }
-        record.MutationState = "uncertain";
-        record.PostActiveGuid = active;
+        // The pending restore journal identifies an already sealed receipt.
+        // Review observes the live plan but cannot rewrite its original target.
+        if (!marked)
+        {
+            record.MutationState = "uncertain";
+            record.PostActiveGuid = active;
+        }
         VerifyRestorableState(record);
-        return Str.T("Str.RecoveryReviewPlanPresent", active, created, current);
+        return (Str.T("Str.RecoveryReviewPlanPresent", active, created, current), active);
     }
 }

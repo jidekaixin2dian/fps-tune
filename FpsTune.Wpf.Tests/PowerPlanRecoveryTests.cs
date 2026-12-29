@@ -12,6 +12,7 @@ public sealed class PowerPlanRecoveryTests : IDisposable
     private const string Original = "381b4222-f694-41f0-9685-ff5bb260df2e";
     private const string Other = "a1841308-3541-4fab-bc81-f71556f20b4a";
     private readonly string _directory = Directory.CreateTempSubdirectory("plan-recovery-").FullName;
+    private readonly Func<bool>? _previousOverlay = NativePowerOverlay.SupportedOverride;
     private readonly List<string> _writes = [];
     private string _active = Original;
     private string? _created;
@@ -30,6 +31,8 @@ public sealed class PowerPlanRecoveryTests : IDisposable
     public PowerPlanRecoveryTests()
     {
         BackupService.BackupDirOverride = _directory;
+        NativePowerOverlay.SupportedOverride = () => false;
+        OptimizationCatalog.Invalidate();
         NativeSystem.RunOverride = Simulate;
         NativePowerSettings.FingerprintOverride = plan =>
         {
@@ -43,6 +46,8 @@ public sealed class PowerPlanRecoveryTests : IDisposable
     {
         NativeSystem.RunOverride = null;
         NativePowerSettings.FingerprintOverride = null;
+        NativePowerOverlay.SupportedOverride = _previousOverlay;
+        OptimizationCatalog.Invalidate();
         BackupService.RestoreProgressWriteOverride = null;
         BackupService.BackupDirOverride = null;
         Directory.Delete(_directory, recursive: true);
@@ -320,6 +325,63 @@ public sealed class PowerPlanRecoveryTests : IDisposable
         row.CreatedPlanGuid = id;
         row.PostActiveGuid = id;
         Assert.Throws<InvalidOperationException>(() => BackupService.ValidateRecord(row));
+    }
+
+    [Fact]
+    public void Reviewing_a_lost_switch_back_preserves_the_original_receipt_and_retry_only_deletes_the_copy()
+    {
+        Assert.True(Apply().Ok);
+        _timeout = "-setactive";
+        Assert.Single(BackupService.RestoreOperationBackup(_file, ["power-ultimate"]).Failures);
+        Assert.Equal(Original, _active);
+        Assert.True(_exists);
+        var receipt = File.ReadAllBytes(_file);
+        _writes.Clear();
+        var review = BackupService.ReviewInterrupted();
+        Assert.Equal(1, review.Count);
+        Assert.Equal(1, BackupService.ConfirmInterruptedReview(review));
+        Assert.False(File.Exists(Journal));
+        Assert.Equal(receipt, File.ReadAllBytes(_file));
+        Assert.Empty(_writes);
+        Assert.Empty(BackupService.RestoreOperationBackup(_file, ["power-ultimate"]).Failures);
+        Assert.Equal(new[] { "-delete" }, _writes);
+        Assert.False(_exists);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Restore_rechecks_the_active_plan_after_fingerprinting_before_each_write(bool beforeDelete)
+    {
+        Assert.True(Apply().Ok);
+        _writes.Clear();
+        NativePowerSettings.FingerprintOverride = _ =>
+        {
+            if (File.Exists(Journal) == beforeDelete) _active = Other;
+            return _fingerprint;
+        };
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(_file, ["power-ultimate"]).Failures);
+        Assert.Equal(Other, _active);
+        Assert.True(_exists);
+        Assert.False(Record.Restored);
+        if (beforeDelete) Assert.Equal(new[] { "-setactive" }, _writes);
+        else Assert.Empty(_writes);
+    }
+
+    [Fact]
+    public void Legacy_uncertain_receipts_from_a_different_origin_cannot_claim_a_local_plan()
+    {
+        Assert.True(Apply().Ok);
+        var document = JsonNode.Parse(File.ReadAllText(_file))!;
+        document["ImportedOriginId"] = Guid.NewGuid().ToString("N");
+        var row = document["Records"]![0]!;
+        row["MutationState"] = "uncertain";
+        row["CreatedPlanFingerprint"] = null;
+        File.WriteAllText(_file, document.ToJsonString());
+        _writes.Clear();
+        Assert.Throws<BackupCompatibilityException>(() => BackupService.ReviewInterrupted());
+        Assert.Null(Record.CreatedPlanFingerprint);
+        Assert.Empty(_writes);
     }
 
     [Fact]

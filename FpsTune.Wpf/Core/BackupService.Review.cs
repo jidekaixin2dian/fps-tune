@@ -10,10 +10,10 @@ public static partial class BackupService
 {
     internal sealed record InterruptedReview(string Fingerprint, string Summary, int Count);
     private sealed record ReviewedFile(string Path, byte[] Original, string Updated);
-    private sealed record ReviewPlan(List<ReviewedFile> Files, string? Journal, string Summary, int Count, bool ProgressOnly)
+    private sealed record ReviewPlan(List<ReviewedFile> Files, string? Journal, string Summary, int Count, string? JournalActivePlan)
     {
         internal string Fingerprint => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
-            JsonSerializer.Serialize(new { Files, Journal, ProgressOnly }))));
+            JsonSerializer.Serialize(new { Files, Journal, JournalActivePlan }))));
     }
 
     internal static InterruptedReview ReviewInterrupted() => ReviewInterrupted(NativePowerSettings.SchemeIds);
@@ -38,19 +38,18 @@ public static partial class BackupService
         if (plan.Journal is not null)
         {
             AtomicFile.WriteAllTextDurable(Path.Combine(history, RestoreJournalFileName), plan.Journal, new UTF8Encoding(false));
-            // Clear the old fingerprint only after retaining its exact bytes and explicit review.
-            // A crash here leaves the old receipts, whose ordinary ownership checks remain in force.
-            // When a completed delete only changes the Restored bit, the journal
-            // fingerprint remains valid. Do not unlock before persisting the bit.
-            if (!plan.ProgressOnly) ClearRestoreJournal();
+            // General review can change post-values and invalidate the old marker.
+            // A plan review preserves its fingerprint, so keep it until progress is durable.
+            if (plan.JournalActivePlan is null) ClearRestoreJournal();
         }
         foreach (var file in plan.Files)
         {
             if (!AtomicFile.Matches(file.Path, SHA256.HashData(file.Original)))
                 throw new InvalidOperationException(Str.T("Str.RecoveryReviewChanged"));
-            PersistRestoreProgress(file.Path, file.Updated);
+            if (!file.Original.AsSpan().SequenceEqual(Encoding.UTF8.GetBytes(file.Updated)))
+                PersistRestoreProgress(file.Path, file.Updated);
         }
-        if (plan.ProgressOnly) ClearRestoreJournal();
+        if (plan.JournalActivePlan is not null) ClearRestoreJournal();
         return plan.Count;
     }
 
@@ -58,7 +57,7 @@ public static partial class BackupService
     {
         if (!TryLoadRestoreJournal(out var marker, out var error)) throw new InvalidDataException(error);
         var journal = marker is null ? null : File.ReadAllText(RestoreJournalPath());
-        var progressOnly = false;
+        string? journalActivePlan = null;
         var files = new List<ReviewedFile>(); var text = new StringBuilder(); var count = 0; var matchedMarker = marker is null;
         foreach (var file in ListBackups())
         {
@@ -83,12 +82,13 @@ public static partial class BackupService
                 string? planSummary = null;
                 if (!record.Restored && record.Kind == "power-plan" && record.CreatedPlanGuid is { } created)
                 {
-                    planSummary = ReviewPowerPlan(record, created, marked, file, original, powerPlans);
-                    if (marked && record.Restored)
+                    var observed = ReviewPowerPlan(record, created, marked, file, original, powerPlans);
+                    planSummary = observed.Summary;
+                    if (marked)
                     {
                         if (RecordFingerprint(record) != marker!.RecordFingerprint)
                             throw new InvalidDataException(Str.T("Str.BackupTargetChanged"));
-                        progressOnly = true;
+                        journalActivePlan = observed.Active;
                     }
                 }
                 else if (!record.Restored)
@@ -112,7 +112,7 @@ public static partial class BackupService
             if (touched) files.Add(new(file, original, SerializeRecords(file, records)));
         }
         if (!matchedMarker) throw new InvalidDataException(Str.T("Str.BackupTargetChanged"));
-        return new(files, journal, text.ToString(), count, progressOnly);
+        return new(files, journal, text.ToString(), count, journalActivePlan);
     }
 
     private static string DescribeReviewValue(BackupRecord r, bool original) => r.Kind switch
