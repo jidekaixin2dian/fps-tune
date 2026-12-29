@@ -24,6 +24,7 @@ public static class OptimizationCatalog
 
         private readonly object _capabilityGate = new();
         private volatile IReadOnlyList<OptimizationItemDefinition>? _machineItems;
+        private volatile bool _displayProbeFailed;
 
         // Keep capability probes out of asset validation and preset/backup lookups.
         // Publish only a complete result. A transient I/O failure must be retryable.
@@ -31,6 +32,24 @@ public static class OptimizationCatalog
         {
             if (_machineItems is { } cached) return cached;
             lock (_capabilityGate) return _machineItems ??= CheckAvailability(Items);
+        }
+
+        // Never retry a failed probe once per binding. A fresh Detect/Apply uses
+        // ForCurrentMachine directly and can repopulate the live result.
+        public IReadOnlyList<OptimizationItemDefinition>? ForDisplay()
+        {
+            if (_machineItems is { } cached) return cached;
+            lock (_capabilityGate)
+            {
+                if (_displayProbeFailed || _machineItems is not null) return _machineItems;
+                try { return _machineItems = CheckAvailability(Items); }
+                catch (Exception ex) when (ex is not AssetIntegrityException && (ex is IOException or InvalidOperationException))
+                {
+                    _displayProbeFailed = true;
+                    FailureLog.Record("catalog.display-probe", ex);
+                    return null;
+                }
+            }
         }
     }
 
@@ -45,6 +64,9 @@ public static class OptimizationCatalog
         get { return Ensure().ForCurrentMachine(); }
     }
 
+    // Parse and verify the bundled asset before attempting the optional display probe.
+    internal static IReadOnlyList<OptimizationItemDefinition>? DisplayItems => Ensure().ForDisplay();
+
     public static IReadOnlyList<string> ItemOrder
     {
         get { return Ensure().Order; }
@@ -55,8 +77,10 @@ public static class OptimizationCatalog
     /// <summary>
     /// 仅用于静态目标校验、历史记录与展示。当前机器可用性由 Items 提供，检测和写入仍须经过能力检查。
     /// </summary>
+    internal static IReadOnlyList<OptimizationItemDefinition> Metadata => Ensure().Items;
+
     internal static OptimizationItemDefinition? MetadataFor(string id)
-        => Ensure().Items.FirstOrDefault(i => i.Id == id);
+        => Metadata.FirstOrDefault(i => i.Id == id);
 
     /// <summary>catalog 中定义的预设名（供 CLI 校验与帮助信息使用）。</summary>
     public static IReadOnlyList<string> PresetNames

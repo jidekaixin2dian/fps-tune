@@ -37,10 +37,11 @@ public partial class ConsoleView : UserControl
         // 指标卡"已优化"格：随检测状态刷新（原 RebuildRows 职责，优化项列表移除后并入此处）。
         if (TunedText is not null)
         {
-            var tuned = AppState.Items.Where(i => OptimizationCatalog.Items.FirstOrDefault(d => d.Id == i.Id)?.Available != false).ToArray();
-            var tunedCount = tuned.Count(i => i.Optimized);
-            TunedText.Text = tuned.Length > 0 ? tunedCount.ToString() : "—";
-            TunedText.ToolTip = TunedLabelText.ToolTip = Str.T("Str.GuardTunedDetail", tunedCount, tuned.Length);
+            var tuned = ConsoleDashboardData.TunedCounts(AppState.Items);
+            TunedText.Text = tuned is { Total: > 0 } total ? total.Optimized.ToString() : "—";
+            TunedText.ToolTip = TunedLabelText.ToolTip = tuned is { } values
+                ? Str.T("Str.GuardTunedDetail", values.Optimized, values.Total)
+                : Str.T("Str.Unavailable");
         }
         var count = DeltaPreparation.PendingItems(AppState.Items, GameReady).Count;
         var firstRun = !StateStore.HasSeenOnboarding;

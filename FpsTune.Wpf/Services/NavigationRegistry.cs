@@ -3,8 +3,11 @@ using FpsTune.Wpf.Views;
 
 namespace FpsTune.Wpf.Services;
 
+// 具名委托保留页面返回类型，读取路由和搜索元数据时无需初始化 WPF 泛型参数。
+internal delegate UserControl PageFactory();
+
 /// <summary>页面构造、搜索入口与底部 6 钮 Dock 分组。</summary>
-internal sealed record NavPage(string Key, Func<UserControl> Create, string? TitleKey = null, string SearchAlias = "");
+internal sealed record NavPage(string Key, PageFactory Create, string? TitleKey = null, string SearchAlias = "");
 
 internal sealed record SubNavItem(string Route, string LabelKey, bool IncludeCatalogCount = false);
 
@@ -64,7 +67,7 @@ internal static class NavigationRegistry
 
     internal static IReadOnlyDictionary<string, DockSection> DockByRoute { get; } = BuildDockByRoute();
 
-    internal static IReadOnlyDictionary<string, Func<UserControl>> Factories { get; } =
+    internal static IReadOnlyDictionary<string, PageFactory> Factories { get; } =
         Pages.ToDictionary(p => p.Key, p => p.Create, StringComparer.Ordinal);
 
     private static Dictionary<string, DockSection> BuildDockByRoute()

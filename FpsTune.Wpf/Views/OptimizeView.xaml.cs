@@ -64,7 +64,7 @@ public partial class OptimizeView : UserControl
         SetCustomMode();
         var selected = ids.ToHashSet(StringComparer.Ordinal);
         // 管理员重开或从游戏页直达时，可能尚未完成首次检测。
-        foreach (var def in OptimizationCatalog.Items)
+        foreach (var def in OptimizationCatalog.Metadata)
         {
             if (Items.Any(i => i.Id == def.Id)) continue;
             var vm = new OptimizationItemViewModel(new OptimizationItem(def.Id, def.DisplayName,
@@ -329,7 +329,7 @@ public partial class OptimizeView : UserControl
 
     private async void OneClickButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_operationBusy) return;
+        if (_operationBusy || !CheckAvailabilityForReview()) return;
 
         if (OptimizationCatalog.ResolvePreset("balanced").Any(id =>
                 AppState.Items.FirstOrDefault(i => i.Id == id)?.RequiresAdmin == true)
@@ -541,7 +541,7 @@ public partial class OptimizeView : UserControl
         string? lastGroup = null;
         foreach (var row in rows)
         {
-            var meta = OptimizationCatalog.Items.FirstOrDefault(x => x.Id == row.Id);
+            var meta = OptimizationCatalog.MetadataFor(row.Id);
             if (meta?.Group != lastGroup)
             {
                 lastGroup = meta?.Group;
@@ -577,7 +577,7 @@ public partial class OptimizeView : UserControl
         if (failed > 0)
         {
             var adminRows = rows.Where(r => !r.Ok && !r.Skipped
-                    && (OptimizationCatalog.Items.FirstOrDefault(x => x.Id == r.Id) is { Admin: true }
+                    && (OptimizationCatalog.MetadataFor(r.Id) is { Admin: true }
                         || r.Message == Str.T("Str.OptFailNeedAdmin")))
                 .Select(r => r.Name).ToArray();
             var next = NewPara(4);

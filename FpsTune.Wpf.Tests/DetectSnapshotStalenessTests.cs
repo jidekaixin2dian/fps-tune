@@ -52,6 +52,48 @@ public class DetectSnapshotStalenessTests
     }
 
     [Fact]
+    public void Historical_rows_and_dashboard_stay_readable_but_unselectable_when_availability_is_unknown()
+    {
+        var before = NativePowerOverlay.SupportedOverride;
+        var probes = 0;
+        try
+        {
+            NativePowerOverlay.SupportedOverride = () => { probes++; throw new IOException("power key changed"); };
+            OptimizationCatalog.Invalidate();
+            var items = new List<OptimizationItem>
+            {
+                new("transparency-off", "legacy name", "", "", false, false, true, "0", false, "visual")
+            };
+            var row = new OptimizationItemViewModel(items[0]);
+            Assert.Equal(OptimizationCatalog.MetadataFor(row.Id)!.DisplayName, row.Name);
+            Assert.False(row.Available);
+            row.IsChecked = true;
+            Assert.False(row.IsChecked);
+            Assert.Null(ConsoleDashboardData.TunedCounts(items));
+            Assert.Contains(WorkspaceCommands.Build(), command => command.Id == "item:transparency-off");
+            Assert.Equal(1, probes);
+            Assert.Throws<IOException>(() => OptimizationCatalog.Items);
+            Assert.Equal(2, probes);
+            var attempted = false;
+            Assert.Throws<IOException>(() => NativeOptimizationEngine.ApplyAll([row.Id], null, beforeApply: _ =>
+            {
+                attempted = true;
+                throw new InvalidOperationException("unexpected capture");
+            }));
+            Assert.False(attempted);
+            NativePowerOverlay.SupportedOverride = () => true;
+            Assert.NotEmpty(OptimizationCatalog.Items);
+            Assert.True(row.Available);
+            Assert.Equal((1, 1), ConsoleDashboardData.TunedCounts(items));
+        }
+        finally
+        {
+            NativePowerOverlay.SupportedOverride = before;
+            OptimizationCatalog.Invalidate();
+        }
+    }
+
+    [Fact]
     public void Saved_detection_and_diagnostic_counts_use_verified_metadata_without_unrelated_live_probes()
     {
         var root = Directory.CreateTempSubdirectory("fpstune-detect-meta-");

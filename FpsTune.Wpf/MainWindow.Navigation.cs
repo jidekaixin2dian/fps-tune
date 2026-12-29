@@ -28,7 +28,7 @@ public partial class MainWindow
     internal void NotifyHomeDataReady() => HomeDataReady?.Invoke(this, EventArgs.Empty);
 
     // 页面按需创建、创建后缓存：启动只构建首页，显著降低冷启动时间与常驻内存。
-    private readonly IReadOnlyDictionary<string, Func<UserControl>> _pageFactories = NavigationRegistry.Factories;
+    private readonly IReadOnlyDictionary<string, PageFactory> _pageFactories = NavigationRegistry.Factories;
     private readonly Dictionary<string, UserControl> _pageCache = new();
     private readonly Dictionary<string, string> _lastSectionRoute = new(StringComparer.Ordinal);
 
