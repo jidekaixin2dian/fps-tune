@@ -98,6 +98,6 @@ internal static class PreparationPlanStore
     }
     internal static string PresetLabel(string? preset)
         => Str.T(preset == "safe-only" ? "Str.PresetSafe" : "Str.PresetBalanced");
-    private static string PowerPlanLabel()
-        => OptimizationCatalog.Items.FirstOrDefault(i => i.Id == "power-ultimate")?.DisplayName ?? "power-ultimate";
+    internal static string PowerPlanLabel()
+        => OptimizationCatalog.MetadataFor("power-ultimate")?.DisplayName ?? "power-ultimate";
 }

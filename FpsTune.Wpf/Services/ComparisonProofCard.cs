@@ -85,7 +85,7 @@ public static class ComparisonProofCard
         var ids = result.AppliedIds ?? [];
         var names = itemDisplayNames is { Count: > 0 }
             ? itemDisplayNames.Select(TriageCardBuilder.Clean).ToArray()
-            : ids.Select(id => OptimizationCatalog.Items.FirstOrDefault(i => i.Id == id)?.DisplayName ?? id)
+            : ids.Select(id => OptimizationCatalog.MetadataFor(id)?.DisplayName ?? id)
                 .Select(TriageCardBuilder.Clean)
                 .ToArray();
         var isSingle = ids.Count == 1;

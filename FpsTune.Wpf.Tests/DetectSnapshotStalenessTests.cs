@@ -52,6 +52,33 @@ public class DetectSnapshotStalenessTests
     }
 
     [Fact]
+    public void Saved_plan_and_comparison_labels_stay_available_without_a_power_probe()
+    {
+        var previous = NativePowerOverlay.SupportedOverride;
+        var probes = 0;
+        try
+        {
+            NativePowerOverlay.SupportedOverride = () => { probes++; throw new IOException("unrelated power probe"); };
+            OptimizationCatalog.Invalidate();
+            var name = OptimizationCatalog.MetadataFor("power-ultimate")!.DisplayName;
+            var plan = new GamePreparationOptions { Configured = true, CleanMemory = false, ApplyPowerPlan = true };
+            Assert.Equal(name, PreparationPlanStore.DescribeActions(plan));
+            var comparison = new ComparisonResult(false, "cancelled", "cancel", null, null, null, null,
+                ["power-ultimate"], true, null);
+            var hardware = new TriageHardwareSummary("1.0", "cpu", "gpu", null, "ram", "display", null);
+            var proof = ComparisonProofCard.FromComparison(comparison, null, null, null, hardware);
+            Assert.Equal(name, proof.ItemSummary);
+            Assert.Equal(0, probes);
+            Assert.Throws<IOException>(() => OptimizationCatalog.Items);
+        }
+        finally
+        {
+            NativePowerOverlay.SupportedOverride = previous;
+            OptimizationCatalog.Invalidate();
+        }
+    }
+
+    [Fact]
     public void Historical_rows_and_dashboard_stay_readable_but_unselectable_when_availability_is_unknown()
     {
         var before = NativePowerOverlay.SupportedOverride;
