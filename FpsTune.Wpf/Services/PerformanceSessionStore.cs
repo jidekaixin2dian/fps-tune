@@ -542,7 +542,10 @@ public static class PerformanceSessionStore
             var snapshot = LoadActiveSnapshot();
             if (snapshot is null)
                 return null;
-            if (IsCommittedSnapshot(snapshot))
+            var original = ProbeHistory(snapshot, allowDrainedFps: true);
+            if (original == HistoryStatus.Unreadable)
+                return null;
+            if (original == HistoryStatus.Matching)
             {
                 // History was committed before a crash or a failed handled-marker write.
                 // A failed cleanup may be retried without re-importing the same session.
@@ -559,36 +562,29 @@ public static class PerformanceSessionStore
             }
 
             var recoveryId = RecoveryIdFor(snapshot);
-            var recoveryPath = Path.Combine(SessionsDir, FileNameFor(recoveryId));
-            if (TryLoadFile(recoveryPath, out var existing, out var existingError) && existing is not null)
-            {
-                // The historical copy was already promoted. Only retry clearing the
-                // source snapshot; a failed delete must not create another Id.
-                if (ownership.ClearSnapshot())
-                    ownership.ClearTombstone();
-                return existing;
-            }
-            if (existingError?.Contains("过新", StringComparison.Ordinal) == true)
-            {
-                // Never overwrite a newer build's historical file on an Id collision.
-                return null;
-            }
-
             var recovered = snapshot with
             {
                 Id = recoveryId,
                 Name = string.IsNullOrWhiteSpace(snapshot.Name) ? "（上次中断的会话）" : snapshot.Name + "（中断恢复）",
                 EndedAt = snapshot.Samples.Count > 0 ? snapshot.Samples[^1].T : snapshot.StartedAt
             };
-            try
-            {
-                // Save first. If the disk is full or the directory is unavailable,
-                // keeping _active.json preserves the only recoverable copy.
-                Save(recovered);
-            }
-            catch
-            {
+            var destination = ProbeHistory(recovered, allowDrainedFps: false);
+            if (destination is HistoryStatus.Unreadable or HistoryStatus.Different)
                 return null;
+            if (destination == HistoryStatus.Missing)
+            {
+                try
+                {
+                    EnsureValidSessionForSave(recovered);
+                    var path = Path.Combine(SessionsDir, FileNameFor(recoveryId));
+                    AtomicFile.WriteAllTextDurable(path, JsonSerializer.Serialize(recovered, JsonOpts),
+                        new UTF8Encoding(false), overwrite: false);
+                }
+                catch
+                {
+                    // A late collision or failed save must leave the source intact for retry.
+                    return null;
+                }
             }
             if (ownership.ClearSnapshot())
                 ownership.ClearTombstone();
@@ -596,19 +592,35 @@ public static class PerformanceSessionStore
         }
     }
 
-    private static bool IsCommittedSnapshot(PerformanceSession snapshot)
+    private enum HistoryStatus { Missing, Matching, Different, Unreadable }
+
+    private static HistoryStatus ProbeHistory(PerformanceSession snapshot, bool allowDrainedFps)
     {
-        // Legacy autosaves use "active-snapshot". A valid Id alone never authorizes deletion.
-        if (!IsValidSessionId(snapshot.Id)) return false;
+        // Legacy autosaves use "active-snapshot" and never had a target history path.
+        if (!IsValidSessionId(snapshot.Id)) return HistoryStatus.Missing;
         var path = Path.Combine(SessionsDir, FileNameFor(snapshot.Id));
-        if (!TryLoadFile(path, out var history, out _) || history is null) return false;
+        try
+        {
+            // File.Exists also returns false on access errors. Only confirmed absence
+            // allows promotion. A read-only probe must not quarantine a locked file.
+            if ((File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                return HistoryStatus.Unreadable;
+        }
+        catch (FileNotFoundException) { return HistoryStatus.Missing; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return HistoryStatus.Unreadable;
+        }
+        if (!TryLoadFileCore(path, preserveCorrupt: false, out var history, out _) || history is null)
+            return HistoryStatus.Unreadable;
 
         // Only FPS and its reason can arrive after the frozen hardware samples. Compare every
         // other field and each sample by value, including any FPS data already in the snapshot.
-        if (snapshot.Fps is null && snapshot.FpsNote is null)
+        if (allowDrainedFps && snapshot.Fps is null && snapshot.FpsNote is null)
             history = history with { Fps = null, FpsNote = null };
         return history with { Samples = snapshot.Samples } == snapshot
-            && history.Samples.SequenceEqual(snapshot.Samples);
+            && history.Samples.SequenceEqual(snapshot.Samples)
+            ? HistoryStatus.Matching : HistoryStatus.Different;
     }
 
     private static string RecoveryIdFor(PerformanceSession snapshot)

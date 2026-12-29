@@ -528,6 +528,73 @@ public sealed class SessionLifecycleTests : IDisposable
     }
 
     [Fact]
+    public void Create_only_history_publication_refuses_a_late_collision_and_removes_only_its_temporary_file()
+    {
+        var path = Path.Combine(_directory.FullName, "history.json");
+        File.WriteAllText(path, "saved");
+        Assert.Throws<IOException>(() =>
+            AtomicFile.WriteAllTextDurable(path, "incoming", System.Text.Encoding.UTF8, overwrite: false));
+        Assert.Equal("saved", File.ReadAllText(path));
+        Assert.Equal(path, Assert.Single(_directory.EnumerateFiles()).FullName);
+    }
+
+    [Fact]
+    public void Temporarily_unreadable_history_preserves_the_snapshot_without_importing_a_duplicate()
+    {
+        var feed = new Feed();
+        using var service = new PerformanceSessionService((_, _) => feed, NoFps);
+        Assert.True(service.Start("pending cleanup"));
+        for (var i = 0; i < 8; i++) feed.Publish();
+        var history = service.Stop()!;
+        PerformanceSessionStore.SaveActiveSnapshot(history);
+        var source = PerformanceSessionStore.ActiveSessionPath;
+        var before = File.ReadAllBytes(source);
+        var path = Path.Combine(_directory.FullName, PerformanceSessionStore.FileNameFor(history.Id));
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.Null(PerformanceSessionStore.RecoverInterruptedSession());
+            Assert.Equal(before, File.ReadAllBytes(source));
+            Assert.Empty(_directory.EnumerateFiles("*.corrupt*"));
+        }
+        Assert.Null(PerformanceSessionStore.RecoverInterruptedSession());
+        Assert.False(File.Exists(source));
+        Assert.Equal(history.Id, Assert.Single(PerformanceSessionStore.LoadAll()).Id);
+    }
+
+    [Theory]
+    [InlineData("other-content")]
+    [InlineData("invalid")]
+    [InlineData("future")]
+    public void A_conflicting_recovery_destination_is_neither_overwritten_nor_proof_of_promotion(string conflict)
+    {
+        var feed = new Feed();
+        using var service = new PerformanceSessionService((_, _) => feed, NoFps);
+        Assert.True(service.Start("keep both"));
+        for (var i = 0; i < 8; i++) feed.Publish();
+        var snapshot = service.Stop()! with { Id = "active-snapshot" };
+        PerformanceSessionStore.SaveActiveSnapshot(snapshot);
+        var source = PerformanceSessionStore.ActiveSessionPath;
+        var before = File.ReadAllBytes(source);
+        PerformanceSessionStore.DeleteFileOverride = _ => throw new IOException("locked");
+        PerformanceSession? recovered;
+        try { recovered = PerformanceSessionStore.RecoverInterruptedSession(); }
+        finally { PerformanceSessionStore.DeleteFileOverride = null; }
+        Assert.NotNull(recovered);
+        var path = Path.Combine(_directory.FullName, PerformanceSessionStore.FileNameFor(recovered.Id));
+        if (conflict == "other-content")
+            PerformanceSessionStore.Save(recovered with { Name = "different history" });
+        else
+            File.WriteAllText(path, conflict == "invalid" ? "{" : """{"SchemaVersion":999}""");
+        var destination = File.ReadAllBytes(path);
+
+        Assert.Null(PerformanceSessionStore.RecoverInterruptedSession());
+        Assert.Equal(before, File.ReadAllBytes(source));
+        Assert.Equal(destination, File.ReadAllBytes(path));
+        Assert.Empty(_directory.EnumerateFiles("*.corrupt*"));
+        Assert.False(PerformanceSessionStore.HasActiveSessionOwnership);
+    }
+
+    [Fact]
     public void Matching_id_without_matching_sample_data_does_not_authorize_discard()
     {
         var feed = new Feed();

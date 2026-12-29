@@ -40,7 +40,7 @@ internal static class AtomicFile
     /// 写入需要在崩溃恢复中作为事实依据的小文件。临时文件独占写入并
     /// Flush(true) 后才原子替换目标，避免 tombstone 只停留在缓存中。
     /// </summary>
-    public static void WriteAllTextDurable(string path, string content, Encoding encoding)
+    public static void WriteAllTextDurable(string path, string content, Encoding encoding, bool overwrite = true)
     {
         var dir = Path.GetDirectoryName(path);
         if (!string.IsNullOrEmpty(dir))
@@ -67,9 +67,8 @@ internal static class AtomicFile
                 stream.Flush(flushToDisk: true);
             }
 
-            // Moving a fully flushed file over the destination is the atomic
-            // publish step; no partially written marker can become visible.
-            File.Move(tmp, path, overwrite: true);
+            // Recovery may publish only if another writer has not won the name.
+            File.Move(tmp, path, overwrite);
         }
         finally
         {
