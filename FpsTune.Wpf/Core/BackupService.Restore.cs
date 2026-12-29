@@ -426,7 +426,8 @@ public static partial class BackupService
                 RestorePowerPlan(r);
                 break;
             case "power-setting":
-                PowerOption.For(r.Id).Set(r.TargetPlanGuid!, r.OldPowerValue!.Value);
+                PowerOption.For(r.Id).Set(r.TargetPlanGuid!, r.OldPowerValue!.Value,
+                    r.MutationState == "legacy" ? null : r.PostPowerValue ?? r.OldPowerValue);
                 break;
             case "power-overlay":
                 RestorePowerOverlay(r);

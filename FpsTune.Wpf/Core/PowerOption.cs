@@ -22,14 +22,36 @@ internal sealed record PowerOption(string Setting, int Target, string? Group = n
         if (value < 0 || value > Maximum) throw new InvalidOperationException("Invalid power value.");
         return value;
     }
-    internal bool Set(string plan, int value)
+    internal bool Set(string plan, int value, int? expected, Action<int, int>? saveIntent = null)
     {
         if (!Guid.TryParse(plan, out _) || value < 0 || value > Maximum)
             throw new InvalidOperationException("Invalid power target.");
-        if (Read(plan) == value) return false;
+        var current = Read(plan);
+        if (current == value) return false;
+        if (expected.HasValue && current != expected)
+            throw new NativeOptimizationEngine.BeforeWriteConflict();
+        if (saveIntent is not null)
+        {
+            // Apply to the captured scheme even if it has since become inactive.
+            // The durable write itself can take time. Recheck the exact index.
+            saveIntent(0, value);
+            try
+            {
+                if (Read(plan) != current) throw new NativeOptimizationEngine.BeforeWriteConflict();
+            }
+            catch
+            {
+                saveIntent(0, current);
+                throw new NativeOptimizationEngine.BeforeWriteConflict();
+            }
+        }
         var result = NativeSystem.Run("powercfg.exe", "-setacvalueindex", plan, Group ?? ProcessorGroup, Setting,
             value.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        if (result.ExitCode != 0) throw new NativeExecutionException(result);
+        if (!result.Success)
+        {
+            if (!result.Started) saveIntent?.Invoke(0, current);
+            throw new NativeExecutionException(result);
+        }
         if (string.Equals(NativePowerSettings.RequireActiveGuid(), plan, StringComparison.OrdinalIgnoreCase))
         {
             result = NativeSystem.Run("powercfg.exe", "-setactive", plan);

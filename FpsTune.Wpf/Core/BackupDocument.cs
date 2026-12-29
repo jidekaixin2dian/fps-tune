@@ -140,14 +140,16 @@ public static partial class BackupService
             }
             // Start with no authority to restore any field. Persist each intent separately
             // so an interruption after USB cannot claim an unrelated boost change.
-            if (record.Kind is "power-tuning" or "power-aspm")
+            if (record.Kind is "power-tuning" or "power-aspm" or "power-setting")
             {
+                record.PostPowerValue = record.OldPowerValue;
                 record.PostUsbValue = record.OldUsbValue;
                 record.PostBoostValue = record.OldBoostValue;
                 record.PostAspmValue = record.OldAspmValue;
                 record.SavePowerIntent = (index, value) =>
                 {
-                    if (record.Kind == "power-aspm") record.PostAspmValue = value;
+                    if (record.Kind == "power-setting") record.PostPowerValue = value;
+                    else if (record.Kind == "power-aspm") record.PostAspmValue = value;
                     else if (index == 0) record.PostUsbValue = value;
                     else record.PostBoostValue = value;
                     PersistIntent();
@@ -201,7 +203,12 @@ public static partial class BackupService
             }
             record.MutationState = result.Ok ? "applied" : "uncertain";
             // Keep the exact authorized power values, never an external readback on failure.
-            if (record.Kind is not ("power-tuning" or "power-aspm")) CapturePostState(record);
+            if (record.Kind == "power-setting")
+            {
+                if (result.Ok && PowerOption.For(record.Id).Read(record.TargetPlanGuid!) != record.PostPowerValue)
+                    throw new NativeOptimizationEngine.ReadbackFailure();
+            }
+            else if (record.Kind is not ("power-tuning" or "power-aspm")) CapturePostState(record);
             if (record.Kind == "power-plan" && record.CreatedPlanGuid is { } created &&
                 (!created.Equals(record.PostActiveGuid, StringComparison.OrdinalIgnoreCase) ||
                  record.CreatedPlanFingerprint is null || NativePowerSettings.Fingerprint(created) != record.CreatedPlanFingerprint ||

@@ -8,9 +8,11 @@ public sealed class ProcessorPowerTests : IDisposable
 {
     private readonly string _dir = Path.Combine(Path.GetTempPath(), "fpstune-cpu-" + Guid.NewGuid().ToString("N"));
     private const string Plan = "381b4222-f694-41f0-9685-ff5bb260df2e";
+    private readonly Func<bool>? _overlay = NativePowerOverlay.SupportedOverride;
     public ProcessorPowerTests()
     {
         BackupService.BackupDirOverride = _dir;
+        NativePowerOverlay.SupportedOverride = () => false;
         CpuTopology.EfficiencyClassesOverride = () => [1, 1, 0, 0];
         OptimizationCatalog.Invalidate();
     }
@@ -47,6 +49,7 @@ public sealed class ProcessorPowerTests : IDisposable
     {
         NativeSystem.RunOverride = null; NativePowerSettings.ReadOverride = null; BackupService.BackupDirOverride = null;
         CpuTopology.EfficiencyClassesOverride = null;
+        NativePowerOverlay.SupportedOverride = _overlay;
         OptimizationCatalog.Invalidate();
         if (Directory.Exists(_dir)) Directory.Delete(_dir, true);
     }
@@ -102,6 +105,111 @@ public sealed class ProcessorPowerTests : IDisposable
         if (externalChange) { Assert.Single(restored.Failures); Assert.Single(writes); Assert.Equal(external, value); }
         else { Assert.Empty(restored.Failures); Assert.Equal(original, value); Assert.Equal(2, writes.Count); }
         Assert.False(OptimizationCatalog.Items.Single(i => i.Id == id).Default);
+    }
+
+    [Fact]
+    public void A_value_changed_after_backup_is_not_overwritten_or_claimed()
+    {
+        var value = 70;
+        var writes = 0;
+        NativePowerSettings.ReadOverride = (_, _, _) => value;
+        NativeSystem.RunOverride = (_, args) =>
+        {
+            if (args[0] == "-getactivescheme") return new(0, Plan, "");
+            writes++;
+            if (args[0] == "-setacvalueindex") value = int.Parse(args[4]);
+            return new(0, "", "");
+        };
+        var file = BackupService.Capture([], null);
+        var result = Assert.Single(NativeOptimizationEngine.ApplyAll(["cpu-max-ac"], null, id =>
+        {
+            var rows = BackupService.AppendCapture(file, id, null);
+            value = 86;
+            return rows;
+        }, r => BackupService.CompleteCapture(file, r)));
+        Assert.Equal(0, writes);
+        Assert.Equal(86, value);
+        Assert.Equal(FailureKind.TargetChanged, result.Issue?.Cause);
+        Assert.False(result.StateUncertain);
+        Assert.True(Assert.Single(BackupService.ReadRecords(file)).Restored);
+        Assert.Empty(BackupService.RestoreOperationBackup(file, ["cpu-max-ac"]).Restored);
+        Assert.Equal(0, writes);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Finalization_cannot_grant_rollback_rights_over_an_external_index(bool lostReply)
+    {
+        var value = 70;
+        var writes = 0;
+        NativePowerSettings.ReadOverride = (_, _, _) => value;
+        NativeSystem.RunOverride = (_, args) =>
+        {
+            if (args[0] == "-getactivescheme") return new(0, Plan, "");
+            if (args[0] == "-setacvalueindex")
+            {
+                writes++;
+                value = int.Parse(args[4]);
+                if (lostReply) return new(1, "", "command interrupted");
+            }
+            return new(0, "", "");
+        };
+        var file = BackupService.Capture([], null);
+        var result = Assert.Single(NativeOptimizationEngine.ApplyAll(["cpu-max-ac"], null,
+            id => BackupService.AppendCapture(file, id, null), r =>
+            {
+                value = 91;
+                BackupService.CompleteCapture(file, r);
+            }));
+        Assert.False(result.Ok);
+        Assert.True(result.StateUncertain);
+        Assert.Equal(100, Assert.Single(BackupService.ReadRecords(file)).PostPowerValue);
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(file, ["cpu-max-ac"]).Failures);
+        Assert.Equal(1, writes);
+        Assert.Equal(91, value);
+    }
+
+    [Fact]
+    public void Restore_rechecks_the_index_after_persisting_its_journal()
+    {
+        var value = 70;
+        var writes = 0;
+        NativePowerSettings.ReadOverride = (_, _, _) =>
+        {
+            if (File.Exists(Path.Combine(_dir, ".restore-inflight.json"))) value = 83;
+            return value;
+        };
+        NativeSystem.RunOverride = (_, args) =>
+        {
+            if (args[0] == "-getactivescheme") return new(0, Plan, "");
+            if (args[0] == "-setacvalueindex") { writes++; value = int.Parse(args[4]); }
+            return new(0, "", "");
+        };
+        var file = BackupService.Capture([], null);
+        var result = Assert.Single(NativeOptimizationEngine.ApplyAll(["cpu-max-ac"], null,
+            id => BackupService.AppendCapture(file, id, null), r => BackupService.CompleteCapture(file, r)));
+        Assert.True(result.Ok);
+        Assert.Equal(100, value);
+        Assert.NotEmpty(BackupService.RestoreOperationBackup(file, ["cpu-max-ac"]).Failures);
+        Assert.Equal(1, writes);
+        Assert.Equal(83, value);
+        Assert.False(Assert.Single(BackupService.ReadRecords(file)).Restored);
+        Assert.Throws<BackupCompatibilityException>(() => BackupService.ReviewInterrupted());
+    }
+
+    [Fact]
+    public void An_interruption_before_the_first_command_cannot_claim_user_changes_to_the_same_target()
+    {
+        var value = 70;
+        NativePowerSettings.ReadOverride = (_, _, _) => value;
+        NativeSystem.RunOverride = (_, args) => args[0] == "-getactivescheme" ? new(0, Plan, "") :
+            throw new InvalidOperationException("Unexpected write.");
+        var file = BackupService.Capture([], null);
+        _ = BackupService.AppendCapture(file, "cpu-max-ac", null);
+        value = 100;
+        Assert.Throws<BackupCompatibilityException>(() => BackupService.ReviewInterrupted());
+        Assert.Equal(70, Assert.Single(BackupService.ReadRecords(file)).PostPowerValue);
     }
 
     [Fact]

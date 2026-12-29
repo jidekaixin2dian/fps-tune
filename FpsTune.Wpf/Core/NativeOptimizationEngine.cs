@@ -338,7 +338,7 @@ public static partial class NativeOptimizationEngine
                 var power = PowerOption.For(item.Id);
                 if (backup?.TargetPlanGuid is null || backup.OldPowerValue is null)
                     throw new InvalidOperationException(Str.T("Str.PowerBackupTargetInvalid"));
-                return (true, power.Set(backup.TargetPlanGuid, power.Target), false, "");
+                return (true, power.Set(backup.TargetPlanGuid, power.Target, backup.OldPowerValue, backup.SavePowerIntent), false, "");
             case "power-tuning":
                 return ApplyPowerTuning(backup);
             case "pcie-aspm-off":
